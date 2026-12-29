@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, ChevronDown, Copy, Download, EyeOff, ExternalLink, LogIn, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { Bot, Check, ChevronDown, Copy, Download, EyeOff, ExternalLink, LogIn, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { copyText } from "../lib/clipboard";
 import type { KlankerInstance, ProviderRow } from "../types/klanker";
 import { api, type AgentAuthSession } from "../services/api";
 import { isDesktopRuntime, openExternalUrl } from "../services/desktopApi";
@@ -202,12 +203,14 @@ export function ProvidersPanel({
   const [authOpen, setAuthOpen] = useState("");
   const [authStates, setAuthStates] = useState<Record<string, {
     starting?: boolean;
+    submitting?: boolean;
     session?: AgentAuthSession;
     error?: string;
     keyBusy?: boolean;
     keyError?: string;
   }>>({});
   const [authCodeInput, setAuthCodeInput] = useState("");
+  const [copiedAuthCode, setCopiedAuthCode] = useState("");
   const [authKeyInput, setAuthKeyInput] = useState("");
   const authTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const installTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -679,6 +682,7 @@ export function ProvidersPanel({
 
   const patchAuthState = (id: string, patch: Partial<{
     starting: boolean;
+    submitting: boolean;
     session: AgentAuthSession;
     error: string;
     keyBusy: boolean;
@@ -731,7 +735,7 @@ export function ProvidersPanel({
   };
 
   const startBrowserAuth = async (agent: CodingAgentEntry) => {
-    patchAuthState(agent.id, { starting: true, error: undefined });
+    patchAuthState(agent.id, { starting: true, submitting: false, error: undefined });
     try {
       const { session } = await api.startProviderAgentAuth(instance, agent.id);
       patchAuthState(agent.id, { starting: false, session });
@@ -778,18 +782,19 @@ export function ProvidersPanel({
     const state = authStates[agent.id];
     const session = state?.session;
     const code = authCodeInput.trim();
-    if (!session || !code) return;
+    if (!session || !code || state?.submitting) return;
     setNote(null);
+    patchAuthState(agent.id, { submitting: true, error: undefined });
     try {
       const out = await api.submitProviderAgentAuthCode(instance, agent.id, session.session_id, code);
-      patchAuthState(agent.id, { session: out.session });
+      patchAuthState(agent.id, { submitting: false, session: out.session });
       setAuthCodeInput("");
       if (finishAuthIfDone(agent.id, out.session)) return;
       if (out.session.status !== "error" && out.session.status !== "cancelled") {
         pollAuth(agent.id, session.session_id);
       }
     } catch (e) {
-      patchAuthState(agent.id, { error: e instanceof Error ? e.message : String(e) });
+      patchAuthState(agent.id, { submitting: false, error: e instanceof Error ? e.message : String(e) });
     }
   };
 
@@ -1082,6 +1087,8 @@ export function ProvidersPanel({
   const renderAgentAuthPanel = (agent: CodingAgentEntry) => {
     const state = authStates[agent.id] || {};
     const session = state.session;
+    const sessionEnded = session?.status === "error" || session?.status === "cancelled";
+    const sessionActive = Boolean(session && session.status !== "done" && !sessionEnded);
     const keyEnv = (agent.apiKeyEnv || "").trim();
     const browserFlow = agent.authKind !== "api_key" && agent.installed;
     return (
@@ -1091,7 +1098,7 @@ export function ProvidersPanel({
             {state.starting ? (
               <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />{tr("starting sign-in…")}</div>
             ) : null}
-            {!state.starting && !session && keyEnv ? (
+            {!state.starting && (!session || sessionEnded) && (keyEnv || sessionEnded) ? (
               <button
                 type="button"
                 onClick={() => void startBrowserAuth(agent)}
@@ -1100,7 +1107,7 @@ export function ProvidersPanel({
                 <LogIn className="h-3 w-3" />{tr("Sign in with browser")}
               </button>
             ) : null}
-            {session?.url ? (
+            {sessionActive && session?.url ? (
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={session.url}
@@ -1119,16 +1126,23 @@ export function ProvidersPanel({
                 {session.user_code ? (
                   <button
                     type="button"
-                    onClick={() => void navigator.clipboard?.writeText(session.user_code || "").catch(() => {})}
-                    title={tr("copy code")}
+                    onClick={() => {
+                      const code = session.user_code || "";
+                      void copyText(code).then((ok) => {
+                        if (!ok) return;
+                        setCopiedAuthCode(code);
+                        window.setTimeout(() => setCopiedAuthCode((prev) => (prev === code ? "" : prev)), 1500);
+                      });
+                    }}
+                    title={copiedAuthCode === session.user_code ? tr("Copied") : tr("copy code")}
                     className="inline-flex items-center gap-1 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary hover:text-ink-primary"
                   >
-                    {session.user_code}<Copy className="h-3 w-3" />
+                    {session.user_code}{copiedAuthCode === session.user_code ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                   </button>
                 ) : null}
               </div>
             ) : null}
-            {session?.needs_code && session.status !== "done" ? (
+            {sessionActive && session?.needs_code ? (
               <div className="flex items-center gap-1.5">
                 <input
                   value={authCodeInput}
@@ -1141,15 +1155,16 @@ export function ProvidersPanel({
                   aria-label={tr("{label} sign-in code", { label: agent.label })}
                   autoFocus
                   spellCheck={false}
-                  className={inputClass}
+                  disabled={Boolean(state.submitting)}
+                  className={`${inputClass} disabled:opacity-50`}
                 />
-                <button type="button" onClick={() => void submitAgentAuthCode(agent)} disabled={!authCodeInput.trim()} className="shrink-0 rounded-md bg-accent px-2.5 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{tr("Submit")}</button>
+                <button type="button" onClick={() => void submitAgentAuthCode(agent)} disabled={Boolean(state.submitting) || !authCodeInput.trim()} className="shrink-0 rounded-md bg-accent px-2.5 py-1.5 text-[10px] text-accent-ink disabled:bg-hover disabled:text-ink-dim">{tr("Submit")}</button>
               </div>
             ) : null}
             {session && !session.needs_code && session.status === "awaiting_browser" ? (
               <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />{tr("Waiting for browser sign-in…")}</div>
             ) : null}
-            {session?.status === "verifying" ? (
+            {state.submitting || session?.status === "verifying" ? (
               <div className="flex items-center gap-1.5 text-[10px] text-ink-dim"><RefreshCw className="h-3 w-3 animate-spin" />{tr("verifying…")}</div>
             ) : null}
             {state.error ? <div className="text-[10px] text-danger">{state.error}</div> : null}

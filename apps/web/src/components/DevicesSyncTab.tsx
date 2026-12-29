@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { AlertTriangle, Laptop, Link2, Pencil, RefreshCw, Smartphone, Trash2 } from "lucide-react";
+import { AlertTriangle, Laptop, Link2, Pencil, RefreshCw, Server, Smartphone, Trash2, Unlink } from "lucide-react";
 import type { HubDevice, HubLink, KlankerInstance, WorkspaceRow } from "../types/klanker";
 import {
   api,
@@ -314,6 +314,59 @@ export function DevicesSyncTab({
     }
   }, [busy, instance, refresh, onChanged]);
 
+  const disconnectDevice = useCallback(async (device: OwnerDeviceRow) => {
+    const targetId = device.is_self ? "self" : (device.host_id || device.device_id);
+    const key = `disconnect:${targetId}`;
+    if (busy) return;
+    const prompt = device.is_self
+      ? tr("Disconnect this device from its hub? You can reconnect afterwards.")
+      : tr("Disconnect from {name}? You can reconnect afterwards.", { name: deviceDisplayName(device) });
+    if (!(await dialogs.confirm(prompt, { danger: true }))) return;
+    setBusy(key);
+    setNote("");
+    try {
+      await api.disconnectOwnerDevice(instance, targetId, managementOptions);
+      await refresh();
+      onChanged?.();
+    } catch (e) {
+      const msg = messageOf(e);
+      if (/\b404\b|unknown/i.test(msg)) {
+        await refresh();
+        onChanged?.();
+      } else {
+        setNote(msg);
+      }
+    } finally {
+      setBusy("");
+    }
+  }, [busy, instance, refresh, onChanged]);
+
+  const makeHub = useCallback(async (device: OwnerDeviceRow) => {
+    const targetId = device.is_self ? "self" : (device.host_id || device.device_id);
+    const key = `hub-switch:${targetId}`;
+    if (busy) return;
+    const name = deviceDisplayName(device);
+    if (!(await dialogs.confirm(tr("Switch hub to {name}? All devices will sync through it.", { name })))) return;
+    setBusy(key);
+    setNote("");
+    try {
+      const res = await api.makeDeviceHub(instance, targetId, undefined, managementOptions);
+      if (!res.ok) {
+        setNote(res.error || tr("Hub switch failed."));
+        return;
+      }
+      if (res.pending) {
+        setNote(tr("Hub switch requested — waiting for {name} to connect.", { name }));
+      }
+      await refresh();
+      onChanged?.();
+    } catch (e) {
+      setNote(messageOf(e));
+    } finally {
+      setBusy("");
+    }
+  }, [busy, instance, refresh, onChanged]);
+
   const deleteRevoked = useCallback(async (device: OwnerDeviceRow) => {
     if (busy) return;
     const name = deviceDisplayName(device);
@@ -321,11 +374,17 @@ export function DevicesSyncTab({
     setBusy(device.device_id);
     setNote("");
     try {
-      await api.deleteOwnerDevice(instance, device.device_id, managementOptions);
+      await api.deleteOwnerDevice(instance, device.host_id || device.device_id, managementOptions);
       await refresh();
       onChanged?.();
     } catch (e) {
-      setNote(messageOf(e));
+      const msg = messageOf(e);
+      if (/\b404\b|unknown device/i.test(msg)) {
+        await refresh();
+        onChanged?.();
+      } else {
+        setNote(msg);
+      }
     } finally {
       setBusy("");
     }
@@ -342,7 +401,13 @@ export function DevicesSyncTab({
       await refresh();
       onChanged?.();
     } catch (e) {
-      setTransportNote(messageOf(e));
+      const msg = messageOf(e);
+      if (/\b404\b|unknown hub/i.test(msg)) {
+        await refresh();
+        onChanged?.();
+      } else {
+        setTransportNote(msg);
+      }
     } finally {
       setBusy("");
     }
@@ -359,7 +424,13 @@ export function DevicesSyncTab({
       await refresh();
       onChanged?.();
     } catch (e) {
-      setTransportNote(messageOf(e));
+      const msg = messageOf(e);
+      if (/\b404\b|unknown/i.test(msg)) {
+        await refresh();
+        onChanged?.();
+      } else {
+        setTransportNote(msg);
+      }
     } finally {
       setBusy("");
     }
@@ -415,19 +486,31 @@ export function DevicesSyncTab({
     String(device.role || "").toLowerCase() !== "ws_member" && !listedIds.has(device.id) && !listedIds.has(device.host_id || "")
   ));
 
+  const hasRemoteHubRow = activeDevices.some((d) => !d.is_self && (d.is_hub === true || d.role === "hub"));
+  const canManageTopology = activeDevices.length > 1 || hubLinks.length > 0;
+
   const renderDevice = (device: OwnerDeviceRow) => {
     const revoked = !active(device);
     const key = canonicalMachineKey(device) || device.device_id;
     const name = deviceDisplayName(device);
     const isSelf = device.is_self === true;
     const isHub = device.is_hub === true || device.role === "hub";
+    const isServer = device.is_server === true || device.host_kind === "server";
     const renaming = renameKey === key;
     const renameBusy = busy === `rename:${key}`;
+    const hubBusy = busy === `hub-switch:${isSelf ? "self" : (device.host_id || device.device_id)}`;
+    const disconnectBusy = busy === `disconnect:${isSelf ? "self" : (device.host_id || device.device_id)}`;
     const platformText = `${device.platform || ""} ${device.os || ""}`.toLowerCase();
+    const showMakeHub = !revoked && !isHub && canManageTopology;
+    const showDisconnect = !revoked && ((isHub && !isSelf) || (isSelf && hubLinks.length > 0 && !hasRemoteHubRow));
     return (
       <article key={key} data-device-row={device.device_id} data-machine-key={key} data-device-status={device.status || "active"} className="border-b border-subtle px-3 py-2 last:border-b-0">
-        <div className="flex min-h-8 min-w-0 items-center gap-2">
-          {platformText.includes("phone") || platformText.includes("ios") || platformText.includes("android") ? <Smartphone className="h-4 w-4 shrink-0 text-ink-dim" /> : <Laptop className="h-4 w-4 shrink-0 text-ink-dim" />}
+        <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
+          {isServer
+            ? <Server className="h-4 w-4 shrink-0 text-ink-dim" />
+            : platformText.includes("phone") || platformText.includes("ios") || platformText.includes("android")
+              ? <Smartphone className="h-4 w-4 shrink-0 text-ink-dim" />
+              : <Laptop className="h-4 w-4 shrink-0 text-ink-dim" />}
           <div className="min-w-0 flex-1">
             {renaming && !revoked ? (
               <form
@@ -485,7 +568,8 @@ export function DevicesSyncTab({
             )}
           </div>
           {isSelf && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">{tr("This device")}</span>}
-          {isHub && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">{tr("Hub")}</span>}
+          {isServer && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-secondary">{tr("Server")}</span>}
+          {isHub && <span className="shrink-0 rounded-full border border-accent/70 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-primary">{tr("Hub")}</span>}
           {!revoked && typeof device.online === "boolean" && (
             <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-ink-dim">
               <span className={`h-1.5 w-1.5 rounded-full ${device.online ? "bg-accent" : "border border-ink-dim"}`} aria-hidden />
@@ -493,8 +577,34 @@ export function DevicesSyncTab({
             </span>
           )}
           {device.os && <span className="hidden shrink-0 text-[10px] text-ink-dim sm:inline">{device.os}</span>}
+          {showMakeHub && (
+            <button
+              type="button"
+              onClick={() => void makeHub(device)}
+              disabled={busy !== ""}
+              data-testid={`make-hub-${key}`}
+              aria-label={tr("Make {name} the hub", { name })}
+              className="inline-flex h-7 shrink-0 items-center rounded-md border border-subtle px-2 text-[10px] text-ink-secondary hover:border-strong hover:text-ink-primary disabled:opacity-50"
+            >
+              {hubBusy ? tr("Switching…") : tr("Make hub")}
+            </button>
+          )}
+          {showDisconnect && (
+            <button
+              type="button"
+              onClick={() => void disconnectDevice(device)}
+              disabled={busy !== ""}
+              data-testid={`disconnect-device-${key}`}
+              aria-label={tr("Disconnect {name}", { name })}
+              title={tr("Disconnect")}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-subtle px-2 text-[10px] text-ink-secondary hover:border-danger hover:text-danger disabled:opacity-50"
+            >
+              <Unlink className="h-3 w-3" />
+              {disconnectBusy ? tr("Disconnecting…") : tr("Disconnect")}
+            </button>
+          )}
           {revoked && (
-            <span className="shrink-0 rounded-md border border-danger px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-danger">
+            <span className="shrink-0 rounded-full bg-danger/10 px-2 py-0.5 text-[10px] text-danger/80">
               {tr("revoked")}
             </span>
           )}
@@ -506,9 +616,10 @@ export function DevicesSyncTab({
               data-testid={`delete-revoked-device-${device.device_id}`}
               aria-label={tr("Delete revoked device {name}", { name })}
               title={tr("Delete revoked device")}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-danger text-danger hover:bg-elevated disabled:opacity-50"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-danger px-2 text-[10px] text-danger hover:bg-elevated disabled:opacity-50"
             >
               <Trash2 className="h-3 w-3" />
+              {tr("Delete")}
             </button>
           )}
           {!revoked && !isSelf && !isHub && (
@@ -517,10 +628,11 @@ export function DevicesSyncTab({
               onClick={() => void revoke(device)}
               disabled={busy === device.device_id}
               aria-label={tr("Revoke device {name}", { name })}
-              title={tr("Remove device")}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-danger disabled:opacity-50"
+              title={tr("Disconnect")}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-subtle px-2 text-[10px] text-ink-secondary hover:border-danger hover:text-danger disabled:opacity-50"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-3 w-3" />
+              {tr("Disconnect")}
             </button>
           )}
         </div>

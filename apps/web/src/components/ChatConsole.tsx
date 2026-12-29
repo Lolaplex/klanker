@@ -18,6 +18,7 @@ const LazyChatCard = React.lazy(() => import("./ChatCards").then((m) => ({ defau
 const LazyJobRows = React.lazy(() => import("./ChatCards").then((m) => ({ default: m.JobRows })));
 const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
 import { CopyButton } from "./CopyButton";
+import { copyText } from "../lib/clipboard";
 const LazyDelegationChips = React.lazy(() => import("./DelegationChips").then((m) => ({ default: m.DelegationChips })));
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
@@ -1099,7 +1100,7 @@ export const MessageBubble = React.memo(function MessageBubble({
     }
   };
   const copyMarkdown = () => {
-    void navigator.clipboard?.writeText(message.content || "");
+    void copyText(message.content || "");
   };
   const openMessageMenu = (e: React.MouseEvent) => {
     const items: ContextMenuItem[] = [

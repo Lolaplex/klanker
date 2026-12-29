@@ -683,6 +683,10 @@ export interface HubConnectResult {
   ws?: string;
   /** True when the hub was already linked — the grant refreshed in place. */
   reused?: boolean;
+  /** True when the connecting server automatically took over as hub. */
+  role_flipped?: boolean;
+  hub_host_id?: string;
+  hub_elected?: string;
   error?: string;
 }
 
@@ -883,6 +887,9 @@ export interface OwnerDeviceRow {
   display_name?: string;
   role?: "hub" | "host" | "client" | string;
   is_hub?: boolean;
+  host_kind?: "server" | "desktop" | string;
+  is_server?: boolean;
+  advertised_url?: string;
   is_self?: boolean;
   online?: boolean;
   os?: string;

@@ -4,6 +4,7 @@ import type { DiscoveredPeer, KlankerInstance, PairCreateResult } from "../types
 import { api, caps, localRelayBaseUrl } from "../services/api";
 import { encodeQrMatrix, qrSvgPath } from "../qr";
 import { guessScheme, pairLinkView, parseBareCode, parsePairInput } from "../pairLink";
+import { copyText } from "../lib/clipboard";
 import { Dialog } from "./ui/Dialog";
 import { t, useI18n } from "../i18n";
 
@@ -84,17 +85,29 @@ function hasLoopbackWarning(pair: PairCreateResult | null, baseUrl: string): boo
 }
 
 const CopyTextButton: React.FC<{ text: string; label: string }> = ({ text, label }) => {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const id = window.setTimeout(() => setState("idle"), 1500);
+    return () => window.clearTimeout(id);
+  }, [state]);
+  const title = state === "copied" ? t("Copied") : state === "failed" ? t("Copy failed") : label;
   return (
     <button
       type="button"
       aria-label={label}
+      title={title}
+      data-copy-state={state}
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(() => {});
+        void copyText(text).then((ok) => setState(ok ? "copied" : "failed"));
       }}
-      className="shrink-0 rounded-md border border-strong px-2 py-1 text-[11px] text-ink-secondary hover:text-ink-primary"
+      className={`shrink-0 rounded-md border px-2 py-1 text-[11px] ${
+        state === "failed"
+          ? "border-danger text-danger"
+          : "border-strong text-ink-secondary hover:text-ink-primary"
+      }`}
     >
-      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      {state === "copied" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
     </button>
   );
 };
@@ -295,7 +308,7 @@ const ThisDeviceSection: React.FC<{
   );
 };
 
-const OtherDeviceSection: React.FC<{ onClose: () => void; onConnected?: () => void }> = ({ onClose, onConnected }) => {
+const OtherDeviceSection: React.FC<{ instance: KlankerInstance; onClose: () => void; onConnected?: () => void }> = ({ instance, onClose, onConnected }) => {
   const [codeOrLink, setCodeOrLink] = useState("");
   const [address, setAddress] = useState("");
   const [addressRevealed, setAddressRevealed] = useState(false);
@@ -375,10 +388,13 @@ const OtherDeviceSection: React.FC<{ onClose: () => void; onConnected?: () => vo
     }
     setBusy(true);
     try {
+      const localOrigin = effectiveOrigin(instance);
+      const localCheck = localOrigin ? pairLinkView(`${localOrigin.replace(/\/+$/, "")}/#pair=test`) : { loopback: true };
       const res = await api.connectHub({
         url: origin,
         code: credential,
         label: hostLabel.trim(),
+        ...(localOrigin && !localCheck.loopback ? { local_advertised_url: localOrigin.replace(/\/+$/, "") } : {}),
       });
       if (!res.ok) throw new Error(res.error || t("device connect failed"));
       writeRecentHub(origin);
@@ -463,7 +479,7 @@ export const ConnectDeviceModal: React.FC<ConnectDeviceModalProps> = ({
   const showCode = (
     <ThisDeviceSection key="this-device" instance={instance} onLoopbackChange={handleLoopbackChange} onEnableLan={onEnableLan} />
   );
-  const enterCode = <OtherDeviceSection key="other-device" onClose={onClose} onConnected={onConnected} />;
+  const enterCode = <OtherDeviceSection key="other-device" instance={instance} onClose={onClose} onConnected={onConnected} />;
   const enterFirst = loopbackWarning && !onEnableLan;
 
   return (

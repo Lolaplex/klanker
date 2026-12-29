@@ -562,6 +562,7 @@ class UserSync:
 
                 from .ownership import (
                     apply_replicated_machine_labels,
+                    read_user_machines,
                     reconcile_user_machine_directory,
                 )
 
@@ -572,8 +573,40 @@ class UserSync:
                     _emit_local_event(
                         "devices.changed",
                         {"source": "sync", "user": self.uid, "machine_labels": True})
+                own_hid = str(host.host_id() or "").strip()
+                if own_hid:
+                    own_row = next(
+                        (m for m in read_user_machines(host, self.uid, strict=False)
+                         if str(m.get("host_id") or "") == own_hid),
+                        None,
+                    )
+                    transfer = (own_row or {}).get("hub_transfer")
+                    if isinstance(transfer, dict) and str(transfer.get("target_host_id") or "") == own_hid:
+                        from . import mgmt as _mgmt
+
+                        _mgmt.schedule_incoming_hub_transfer(transfer)
             except Exception:  # noqa: BLE001 - machine materialization retries on tick/redelivery
                 log.debug("user %s: machine directory materialize failed", self.uid, exc_info=True)
+        if _batch_touches(envelopes, ("user_ws:",)):
+            try:
+                from agents_workspace import Host
+
+                from .ownership import reconcile_user_wide_state
+
+                host = Host.from_env()
+                res = reconcile_user_wide_state(host, node=self.local_node)
+                if res.get("changed"):
+                    try:
+                        from agents_relay.workspaces import invalidate_workspace_read_cache
+
+                        invalidate_workspace_read_cache()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    _emit_local_event(
+                        "workspace.changed",
+                        {"source": "sync", "user": self.uid, "catalog": True})
+            except Exception:  # noqa: BLE001 - catalog reconcile retries on tick/redelivery
+                log.debug("user %s: workspace catalog materialize failed", self.uid, exc_info=True)
         if _batch_touches(envelopes, ("notif_pref:",)):
             try:
                 from agents_workspace import Host

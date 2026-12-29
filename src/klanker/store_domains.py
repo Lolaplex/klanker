@@ -25,6 +25,8 @@ USER_MACHINE_ATTRS = {
     "user_machine:host_id": ("text", "one"),
     "user_machine:display_name": ("text", "one"),
     "user_machine:role": ("text", "one"),
+    "user_machine:host_kind": ("text", "one"),
+    "user_machine:advertised_url": ("text", "one"),
     "user_machine:os": ("text", "one"),
     "user_machine:pubkey": ("text", "one"),
     "user_machine:credential_ids": ("json", "one"),
@@ -34,6 +36,9 @@ USER_MACHINE_ATTRS = {
     "user_machine:excluded_workspaces": ("json", "one"),
     "user_machine:paired_at": ("instant", "one"),
     "user_machine:revoked_at": ("instant", "one"),
+    "user_machine:dismissed": ("bool", "one"),
+    "user_machine:dismissed_at": ("instant", "one"),
+    "user_machine:hub_transfer": ("json", "one"),
     "user_machine:updated_at": ("instant", "one"),
 }
 
@@ -52,6 +57,7 @@ MAIN_CLIENT_ATTRS = {
 KLANKER_ATTRS = {
     **USER_MACHINE_ATTRS,
     "msg:event_id": ("text", "one"),
+    "user_ws:label": ("text", "one"),
     "user_ws:deleted_at": ("text", "one"),
     "user_ws:lifecycle_epoch": ("int", "one"),
     "user_ws:origin_host_id": ("text", "one"),

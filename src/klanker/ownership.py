@@ -666,6 +666,13 @@ def _user_machine_attrs(host_id: str, existing: Mapping[str, Any], row: Mapping[
     role = str(_value("role", "host") or "host")
     if role not in ("hub", "host", "client"):
         role = "host"
+    host_kind = str(_value("host_kind", "") or "").strip().lower()
+    if host_kind not in ("server", "desktop"):
+        host_kind = ""
+    advertised_url = str(_value("advertised_url", "") or "").strip().rstrip("/")
+    hub_transfer = _value("hub_transfer", None)
+    if not isinstance(hub_transfer, dict):
+        hub_transfer = None
     os_name = str(_value("os", "") or "")
     if os_name not in ("macos", "windows", "linux"):
         # Remote legacy rows carry no OS proof. Empty is honest unknown; the
@@ -685,6 +692,8 @@ def _user_machine_attrs(host_id: str, existing: Mapping[str, Any], row: Mapping[
         "user_machine:host_id": str(host_id),
         "user_machine:display_name": display,
         "user_machine:role": role,
+        "user_machine:host_kind": host_kind,
+        "user_machine:advertised_url": advertised_url,
         "user_machine:os": os_name,
         "user_machine:pubkey": str(_value("pubkey", "") or ""),
         "user_machine:credential_ids": sorted(credentials),
@@ -696,6 +705,7 @@ def _user_machine_attrs(host_id: str, existing: Mapping[str, Any], row: Mapping[
         "user_machine:revoked_at": _value("revoked_at", None) or None,
         "user_machine:dismissed": bool(_value("dismissed", False)),
         "user_machine:dismissed_at": _value("dismissed_at", None) or None,
+        "user_machine:hub_transfer": hub_transfer,
         "user_machine:updated_at": str(_value("updated_at", now) or now),
     }
 
@@ -711,6 +721,10 @@ def _normalize_user_machine_rows(rows: list[dict], uid: str) -> list[dict]:
         row["label"] = row["display_name"]
         row["role"] = str(row.get("user_machine:role") or "host")
         row["is_hub"] = row["role"] == "hub"
+        host_kind = str(row.get("user_machine:host_kind") or "").strip().lower()
+        row["host_kind"] = host_kind if host_kind in ("server", "desktop") else ""
+        row["is_server"] = row["host_kind"] == "server"
+        row["advertised_url"] = str(row.get("user_machine:advertised_url") or "").strip().rstrip("/")
         row["os"] = str(row.get("user_machine:os") or "")
         row["pubkey"] = str(row.get("user_machine:pubkey") or "")
         credentials = row.get("user_machine:credential_ids")
@@ -724,6 +738,8 @@ def _normalize_user_machine_rows(rows: list[dict], uid: str) -> list[dict]:
         row["revoked_at"] = str(row.get("user_machine:revoked_at") or "")
         row["dismissed"] = bool(row.get("user_machine:dismissed"))
         row["dismissed_at"] = str(row.get("user_machine:dismissed_at") or "")
+        hub_transfer = row.get("user_machine:hub_transfer")
+        row["hub_transfer"] = dict(hub_transfer) if isinstance(hub_transfer, dict) else None
         row["updated_at"] = str(row.get("user_machine:updated_at") or "")
         row["device_id"] = row["credential_ids"][0] if row["credential_ids"] else row["host_id"]
         out.append(row)
@@ -787,12 +803,12 @@ def upsert_user_machine(host, uid: str, host_id: str, *, node: str = "local", **
 def merge_user_machine(host, uid: str, host_id: str, *, node: str = "local", **patch) -> bool:
     rows = [row for row in read_user_machines(host, uid) if row.get("host_id") == host_id]
     base = dict(rows[0]) if rows else {"host_id": host_id}
-    for key in ("display_name", "role", "os", "pubkey", "credential_ids",
-                "capabilities", "status", "sync_mode", "excluded_workspaces",
-                "paired_at", "revoked_at", "dismissed", "dismissed_at"):
+    for key in ("display_name", "role", "host_kind", "advertised_url", "os", "pubkey",
+                "credential_ids", "capabilities", "status", "sync_mode", "excluded_workspaces",
+                "paired_at", "revoked_at", "dismissed", "dismissed_at", "hub_transfer"):
         if key in patch:
             base[key] = patch[key]
-    for internal in ("uid", "host_id", "entity", "label", "is_hub", "device_id", "updated_at"):
+    for internal in ("uid", "host_id", "entity", "label", "is_hub", "is_server", "device_id", "updated_at"):
         base.pop(internal, None)
     base["updated_at"] = utc_now()
     return upsert_user_machine(host, uid, host_id, node=node, **base)
@@ -1094,8 +1110,18 @@ def upsert_user_workspace(host, uid: str, workspace_id: str, *, node: str = "loc
     existing_origin = str(existing.get("origin_host_id")
                           or existing.get("user_ws:origin_host_id") or "").strip()
     incoming_origin = str(row.get("origin_host_id") or "").strip()
+    existing_label = str(existing.get("label") or existing.get("user_ws:label") or "").strip()
+    incoming_label = str(row.get("label") or "").strip()
+    force_label = bool(row.get("_force_label") or row.get("force_label"))
+    if force_label and incoming_label:
+        effective_label = incoming_label
+    elif incoming_label and (not existing_label or (existing_label == workspace_id and incoming_label != workspace_id)):
+        effective_label = incoming_label
+    else:
+        effective_label = existing_label
     attrs = {
         "user_ws:workspace_id": workspace_id,
+        "user_ws:label": effective_label,
         "user_ws:origin_host_id": existing_origin or incoming_origin,
         "user_ws:role": str(_value("role", "owner") or "owner"),
         "user_ws:hub_url": str(_value("hub_url", "") or ""),
@@ -1168,6 +1194,7 @@ def read_user_workspaces(host, uid: str) -> list[dict]:
             row = dict(row)
             row["uid"] = uid
             row["workspace_id"] = str(row.get("user_ws:workspace_id") or row["entity"].rsplit("/", 1)[-1])
+            row["label"] = str(row.get("user_ws:label") or "").strip()
             row["role"] = str(row.get("user_ws:role") or "")
             row["status"] = str(row.get("user_ws:status") or "active")
             row["hub_url"] = str(row.get("user_ws:hub_url") or "")
@@ -1566,12 +1593,40 @@ def reconcile_user_machine_directory(
         local_cfg = cfg.get(host_id) if isinstance(cfg.get(host_id), dict) else {}
         if not local_cfg and first_cred:
             local_cfg = cfg.get(first_cred) if isinstance(cfg.get(first_cred), dict) else {}
+        local_profile = None
+        if host_id == own:
+            try:
+                from .hub_topology import detect_host_kind
+
+                local_profile = detect_host_kind(host)
+            except Exception:  # noqa: BLE001 - classification is additive
+                local_profile = None
+        own_serves_hub = host_id == own and _host_serves_inbound_hub(host)
+        own_has_outbound_owner_hub = bool(
+            host_id == own and owner_link_device_ids(host)[0]
+        )
+        resolved_role = (
+            "hub"
+            if own_serves_hub
+            else (
+                "host"
+                if host_id == own and own_has_outbound_owner_hub and not own_serves_hub
+                else str(existing.get("role") or "host")
+            )
+        )
         row = {
             "display_name": display,
-            "role": (
-                "hub"
-                if host_id == own and _host_serves_inbound_hub(host)
-                else str(existing.get("role") or "host")
+            "role": resolved_role,
+            "host_kind": (
+                str((local_profile or {}).get("host_kind") or "")
+                if host_id == own
+                else str(existing.get("host_kind") or "")
+            ),
+            "advertised_url": (
+                str((local_profile or {}).get("advertised_url") or "")
+                or str(existing.get("advertised_url") or "")
+                if host_id == own
+                else str(existing.get("advertised_url") or "")
             ),
             "os": _machine_host_os() if host_id == own else str(existing.get("os") or ""),
             "pubkey": pubkey,
@@ -1580,6 +1635,10 @@ def reconcile_user_machine_directory(
             "sync_mode": str(local_cfg.get("sync_mode") or existing.get("sync_mode") or "full"),
             "excluded_workspaces": list(local_cfg.get("excluded_workspaces") or existing.get("excluded_workspaces") or []),
         }
+        if not row.get("host_kind"):
+            row.pop("host_kind", None)
+        if not row.get("advertised_url"):
+            row.pop("advertised_url", None)
         if not display:
             row.pop("display_name", None)
         if not row.get("os"):
@@ -1885,6 +1944,168 @@ def revoke_device_transport_and_control(host, device_id: str, *, node: str = "lo
     }
 
 
+def remove_transport_credential_only(device_id: str) -> bool:
+    """Drop an inbound relay transport credential without marking the machine revoked.
+
+    Used during clean hub role-flips / hub switches where the peer remains an
+    active owner-fleet machine and simply flips from inbound spoke to outbound
+    hub. Calling the wrapped ``devices.revoke_device`` would wrongly write
+    ``status='revoked'`` into the control plane.
+    """
+    did = str(device_id or "").strip()
+    if not did:
+        return False
+    try:
+        import agents_relay.devices as devices
+
+        fn = getattr(devices, "revoke_device", None)
+        original = getattr(fn, "_klanker_original_revoke", None) if callable(fn) else None
+        if callable(original):
+            return bool(original(did))
+        if callable(fn) and not getattr(fn, "_klanker_uid_revoke_wrapped", False):
+            return bool(fn(did))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("device %s transport-only credential cleanup failed: %s", did, exc)
+    return False
+
+
+def revoke_owner_machine(host, uid: str, target_id: str, *, node: str = "local") -> dict:
+    """Revoke one owner-fleet machine across ALL its credentials and control rows.
+
+    Accepts canonical ``host_id``, primary ``device_id``, or any secondary
+    ``credential_id`` so multi-credential and credential-less machines never
+    fail with 404 or leave an active sibling credential behind.
+    """
+    uid = str(uid or "").strip()
+    target = str(target_id or "").strip()
+    if not uid or not target:
+        raise KeyError(f"unknown owner-fleet device: {target_id}")
+
+    reconcile_user_machine_directory(host, strict=False)
+    reconcile_user_device_directory(host, strict=False)
+
+    def _matches(row: Mapping[str, Any]) -> bool:
+        return target in {
+            str(row.get("host_id") or ""),
+            str(row.get("device_id") or ""),
+        } or target in [str(c) for c in (row.get("credential_ids") or [])]
+
+    machines = [m for m in list_user_machines(host, uid, strict=False) if _matches(m)]
+    devices = [d for d in read_user_devices(host, uid, strict=False)
+               if str(d.get("device_id") or "") == target]
+    if not machines and not devices:
+        raise KeyError(f"unknown owner-fleet device: {target_id}")
+
+    cred_ids: set[str] = set()
+    host_ids: set[str] = set()
+    for m in machines:
+        hid = str(m.get("host_id") or "").strip()
+        if hid:
+            host_ids.add(hid)
+        for cid in (m.get("credential_ids") or []):
+            cid = str(cid or "").strip()
+            if cid:
+                cred_ids.add(cid)
+    for d in devices:
+        did = str(d.get("device_id") or "").strip()
+        if did:
+            cred_ids.add(did)
+    if not cred_ids and target:
+        cred_ids.add(target)
+
+    now = utc_now()
+    transport_revoked = False
+    control_changed = False
+    for cid in sorted(cred_ids):
+        res = revoke_device_transport_and_control(host, cid, node=node)
+        transport_revoked = transport_revoked or bool(res.get("transport_revoked"))
+        control_changed = control_changed or bool(res.get("control_changed"))
+    for hid in sorted(host_ids):
+        control_changed = merge_user_machine(
+            host, uid, hid, status="revoked", revoked_at=now, node=node
+        ) or control_changed
+    compiled = reconcile_user_sync_hosts(host, node=node, force=True)
+    _wake_user_sync()
+    return {
+        "ok": True,
+        "device_id": sorted(cred_ids)[0] if cred_ids else target,
+        "host_id": sorted(host_ids)[0] if host_ids else "",
+        "credential_ids": sorted(cred_ids),
+        "status": "revoked",
+        "transport_revoked": transport_revoked,
+        "control_changed": control_changed,
+        "sync_hosts": list(compiled.get("hosts") or []),
+    }
+
+
+def set_user_machine_hub_role(host, uid: str, hub_host_id: str, *, node: str = "local") -> bool:
+    """Set ``hub_host_id`` to ``role='hub'`` and demote other active owner machines to ``host``."""
+    uid = str(uid or "").strip()
+    hub_hid = str(hub_host_id or "").strip()
+    if not uid or not hub_hid:
+        return False
+    changed = False
+    for row in read_user_machines(host, uid, strict=False):
+        hid = str(row.get("host_id") or "").strip()
+        if not hid:
+            continue
+        if hid == hub_hid:
+            changed = merge_user_machine(
+                host, uid, hid, role="hub", status="active",
+                hub_transfer=None, node=node) or changed
+        elif str(row.get("role") or "") == "hub":
+            changed = merge_user_machine(
+                host, uid, hid, role="host", node=node) or changed
+    if not any(str(r.get("host_id") or "") == hub_hid for r in read_user_machines(host, uid, strict=False)):
+        changed = merge_user_machine(
+            host, uid, hub_hid, role="hub", status="active", node=node) or changed
+    if changed:
+        _wake_user_sync()
+    return changed
+
+
+def request_hub_transfer(
+    host,
+    uid: str,
+    target_host_id: str,
+    *,
+    from_host_id: str,
+    target_url: str = "",
+    node: str = "local",
+) -> dict:
+    """Write a signed owner-plane hub-transfer request for ``target_host_id``."""
+    import uuid as _uuid
+
+    uid = str(uid or "").strip()
+    target = str(target_host_id or "").strip()
+    if not uid or not target:
+        raise ValueError("uid and target_host_id are required")
+    req = {
+        "target_host_id": target,
+        "from_host_id": str(from_host_id or "").strip(),
+        "target_url": str(target_url or "").strip().rstrip("/"),
+        "requested_at": utc_now(),
+        "nonce": _uuid.uuid4().hex[:16],
+    }
+    patch: dict[str, Any] = {"hub_transfer": req}
+    if req["target_url"]:
+        patch["advertised_url"] = req["target_url"]
+    merge_user_machine(host, uid, target, node=node, **patch)
+    _wake_user_sync()
+    return req
+
+
+def clear_hub_transfer(host, uid: str, target_host_id: str, *, node: str = "local") -> bool:
+    uid = str(uid or "").strip()
+    target = str(target_host_id or "").strip()
+    if not uid or not target:
+        return False
+    changed = merge_user_machine(host, uid, target, hub_transfer=None, node=node)
+    if changed:
+        _wake_user_sync()
+    return changed
+
+
 def dismiss_revoked_device(host, uid: str, target_id: str) -> dict:
     """Dismiss one revoked machine/device row without reopening its negative ACL."""
     uid = str(uid or "").strip()
@@ -1902,17 +2123,32 @@ def dismiss_revoked_device(host, uid: str, target_id: str) -> dict:
                 if matches_machine(row)]
     actual_machines = [row for row in read_user_machines(host, uid, strict=False)
                        if matches_machine(row)]
+
+    related_ids: set[str] = {target}
+    for row in [*machines, *actual_machines]:
+        hid = str(row.get("host_id") or "").strip()
+        did = str(row.get("device_id") or "").strip()
+        if hid:
+            related_ids.add(hid)
+        if did:
+            related_ids.add(did)
+        for cid in (row.get("credential_ids") or []):
+            cid = str(cid or "").strip()
+            if cid:
+                related_ids.add(cid)
+
     devices = [row for row in read_user_devices(host, uid, strict=False)
-               if str(row.get("device_id") or "") == target]
+               if str(row.get("device_id") or "") in related_ids]
     if not machines and not actual_machines and not devices:
         raise KeyError(f"unknown device: {target_id}")
-    matched = []
-    for row in [*machines, *actual_machines, *devices]:
-        entity = str(row.get("entity") or id(row))
-        if all(str(old.get("entity") or "") != entity for old in matched):
-            matched.append(row)
-    if any(str(row.get("status") or "active") != "revoked" for row in matched):
-        raise ValueError("revoke device before deleting")
+
+    canonical_revoked = bool(machines) and all(
+        str(row.get("status") or "active") == "revoked" for row in machines
+    )
+    if not canonical_revoked:
+        matched = [*actual_machines, *devices]
+        if not matched or any(str(row.get("status") or "active") != "revoked" for row in matched):
+            raise ValueError("revoke device before deleting")
 
     now = utc_now()
     try:
@@ -1920,22 +2156,42 @@ def dismiss_revoked_device(host, uid: str, target_id: str) -> dict:
     except Exception:  # noqa: BLE001 - local projection actor fallback
         node = "local"
     changed = False
-    machine_row = dict(actual_machines[0]) if actual_machines else None
-    device_row = dict(devices[0]) if devices else None
-    if machine_row is not None:
-        changed = merge_user_machine(
-            host, uid, str(machine_row.get("host_id") or ""),
-            dismissed=True, dismissed_at=now, node=node) or changed
-    if device_row is not None:
-        changed = merge_user_device(
-            host, uid, str(device_row.get("device_id") or ""),
-            dismissed=True, dismissed_at=now, node=node) or changed
+    for machine_row in actual_machines:
+        hid = str(machine_row.get("host_id") or "").strip()
+        if hid:
+            changed = merge_user_machine(
+                host, uid, hid,
+                status="revoked",
+                revoked_at=str(machine_row.get("revoked_at") or now),
+                dismissed=True, dismissed_at=now, node=node) or changed
+    if not actual_machines and machines:
+        for synth in machines:
+            hid = str(synth.get("host_id") or "").strip()
+            if hid:
+                changed = merge_user_machine(
+                    host, uid, hid,
+                    display_name=str(synth.get("display_name") or hid),
+                    credential_ids=list(synth.get("credential_ids") or []),
+                    status="revoked",
+                    revoked_at=str(synth.get("revoked_at") or now),
+                    dismissed=True, dismissed_at=now, node=node) or changed
+    for device_row in devices:
+        did = str(device_row.get("device_id") or "").strip()
+        if did:
+            changed = merge_user_device(
+                host, uid, did,
+                status="revoked",
+                revoked_at=str(device_row.get("revoked_at") or now),
+                dismissed=True, dismissed_at=now, node=node) or changed
     _wake_user_sync()
+    primary_host = str(
+        (actual_machines[0] if actual_machines else (machines[0] if machines else {})).get("host_id") or ""
+    )
     return {
         "ok": True,
         "changed": bool(changed),
         "device_id": target,
-        "host_id": str((machine_row or (machines[0] if machines else {})).get("host_id") or ""),
+        "host_id": primary_host,
         "dismissed": True,
         "dismissed_at": now,
     }
@@ -2064,6 +2320,7 @@ def install_device_revoke_compat() -> None:
         return revoked
 
     wrapped._klanker_uid_revoke_wrapped = True  # type: ignore[attr-defined]
+    wrapped._klanker_original_revoke = original  # type: ignore[attr-defined]
     devices.revoke_device = wrapped
 
 
@@ -2279,8 +2536,9 @@ def enroll_local_workspaces(host=None, *, node: str = "local") -> dict:
             if not role:
                 role = "owner" if _workspace_owned_by_local_user(host, ws, uid) else "member"
             origin_host_id = str(getattr(ws, "origin_host_id", "") or _own_host_id(host))
+            ws_label = str(getattr(ws, "label", "") or "").strip()
             if upsert_user_workspace(host, uid, str(ws.id), node=node, role=role,
-                                     origin_host_id=origin_host_id):
+                                     origin_host_id=origin_host_id, label=ws_label):
                 changed = True
             enrolled.append(str(ws.id))
         except Exception as exc:  # noqa: BLE001
@@ -2677,18 +2935,34 @@ def reconcile_user_wide_state(host=None, *, node: str = "local") -> dict:
         try:
             catalog_row = catalog_by_id.get(ws_id) or {}
             catalog_origin = str(catalog_row.get("origin_host_id") or "").strip()
+            catalog_label = str(catalog_row.get("label") or "").strip()
             catalog_epoch = catalog_row.get("lifecycle_epoch") or 0
             if not host.workspace_exists(ws_id):
                 if _has_unrestored_local_tombstone(host, uid, ws_id, catalog_epoch):
                     continue
-                create_kwargs = {"label": ws_id, "sync_policy": "synced", "sync_hosts": []}
+                create_kwargs = {
+                    "label": catalog_label or ws_id,
+                    "sync_policy": "synced",
+                    "sync_hosts": [],
+                }
                 if catalog_origin:
                     create_kwargs["origin_host_id"] = catalog_origin
                 host.create(ws_id, **create_kwargs)
                 stats["created"].append(ws_id)
                 stats["changed"] = True
-            elif catalog_origin and repair_self_stamped_origin(host, ws_id, catalog_origin):
-                stats["changed"] = True
+            else:
+                if catalog_origin and repair_self_stamped_origin(host, ws_id, catalog_origin):
+                    stats["changed"] = True
+                if catalog_label:
+                    ws_existing = host.workspace(ws_id)
+                    current_label = str(getattr(ws_existing, "label", "") or "").strip()
+                    if current_label != catalog_label and (
+                        current_label in ("", ws_id) or catalog_label != ws_id
+                    ):
+                        update_fn = getattr(host, "update_workspace", None)
+                        if callable(update_fn):
+                            update_fn(ws_id, label=catalog_label)
+                            stats["changed"] = True
             ws = host.workspace(ws_id)
             effective = compile_workspace_devices(host, ws)
             if project_workspace_devices(host, ws, effective, cataloged=True):

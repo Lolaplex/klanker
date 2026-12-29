@@ -37,6 +37,7 @@ import {
   type WorkbenchFileEntry,
 } from "../../services/workbenchApi";
 import { t as tr } from "../../i18n";
+import { copyText } from "../../lib/clipboard";
 import { FileList } from "../ArtifactStrip";
 import { inputClass } from "../ui/inputClass";
 import type { WorkbenchTabProps } from "./types";
@@ -52,7 +53,7 @@ function workbenchRowItems(path: string, open: () => void, notify: (message: str
   return [
     { id: "open-detail", label: "Open in Detail", icon: <ExternalLink className="h-3.5 w-3.5" />, onSelect: open },
     { id: "copy-path", label: "Copy path", icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => {
-      void navigator.clipboard?.writeText(path).then(() => notify("path copied", "success"), () => notify("copy failed", "error"));
+      void copyText(path).then((ok) => notify(ok ? "path copied" : "copy failed", ok ? "success" : "error"));
     } },
     { id: "mention-path", label: "Mention @path in Composer", icon: <AtSign className="h-3.5 w-3.5" />, onSelect: () => {
       window.dispatchEvent(new CustomEvent("klanker:insert-mention", { detail: { mention: `@${path}`, path } }));

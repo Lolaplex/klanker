@@ -3320,6 +3320,28 @@ class SyncRuntime:
                 with self._lock:
                     self._lifecycle_attempts.pop(ws_id, None)
                 return True
+            if not archived and not deleted and live_exists:
+                synced_label = str(state.get("label") or "").strip()
+                if synced_label:
+                    try:
+                        ws_obj = host.workspace(ws_id)
+                        cur_label = str(getattr(ws_obj, "label", "") or "").strip()
+                        if cur_label != synced_label and (cur_label in ("", ws_id) or synced_label != ws_id):
+                            update_fn = getattr(host, "update_workspace", None)
+                            if callable(update_fn):
+                                update_fn(ws_id, label=synced_label)
+                                try:
+                                    from agents_relay.workspaces import invalidate_workspace_read_cache
+
+                                    invalidate_workspace_read_cache()
+                                except Exception:  # noqa: BLE001
+                                    pass
+                                _emit_local_event(
+                                    "workspace.changed",
+                                    {"source": "sync", "action": "rename", "ws": ws_id, "label": synced_label},
+                                    workspace=ws_id)
+                    except Exception:  # noqa: BLE001
+                        log.debug("ws %s: synced label update skipped", ws_id, exc_info=True)
             converged = bool(state) and archived != active
             with self._lock:
                 self._lifecycle_attempts.pop(ws_id, None)

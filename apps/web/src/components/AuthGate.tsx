@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, caps, localInstance, rememberSecret, secretAccount } from "../services/api";
 import { classifyPairHash, fullInviteUrl } from "../pairLink";
+import { copyText } from "../lib/clipboard";
 import {
   fetchAuthStatus,
   isPasskeyCancellation,
@@ -210,7 +211,7 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
             type="button"
             onClick={() => {
               const inviteUrl = fullInviteUrl(window.location.origin, pairPrompt.hash);
-              void navigator.clipboard?.writeText(inviteUrl).then(() => setPairCopied(true)).catch(() => {});
+              void copyText(inviteUrl).then((ok) => setPairCopied(ok));
             }}
             className="rounded-md border border-strong px-3 py-2 text-left hover:bg-hover"
           >
