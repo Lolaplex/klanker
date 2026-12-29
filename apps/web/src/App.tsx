@@ -2853,9 +2853,11 @@ export function App() {
           // Transport/HTTP send rejection: keep the user's text available as
           // a draft instead of losing it behind the error bubble. A server
           // TurnError already accepted the user turn, so that transcript owns it.
-          input: e instanceof TurnError ? item.input : text,
+          input: e instanceof TurnError || limitText !== undefined ? item.input : text,
           messages: item.messages.map((m) =>
-            m.id === assistantId ? { ...m, content: failure, error: true, ownerOffline: !!offline || undefined, thinking: thoughtBuf || undefined } : m
+            m.id === assistantId ? limitText !== undefined
+              ? { ...m, interrupted: "limit" as const, reason: limitText || undefined, thinking: thoughtBuf || undefined }
+              : { ...m, content: failure, error: true, ownerOffline: !!offline || undefined, thinking: thoughtBuf || undefined } : m
           ),
         }))
       );

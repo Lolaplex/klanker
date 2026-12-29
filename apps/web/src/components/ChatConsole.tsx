@@ -965,10 +965,11 @@ function InterruptedNote({ instance, message, chat }: { instance: KlankerInstanc
     <div className={`${message.content ? "mt-2 " : ""}text-[11px] text-ink-muted`} data-testid="turn-interrupted">
       {tr(message.interrupted === "stopped" ? "Stopped."
         : message.interrupted === "restart" ? "Interrupted by a restart."
-          : limit ? "The usage limit is reached." : "The answer broke off.")} {message.reason}
-      {resumeAt ? (
+          : limit ? "The usage limit is reached." : "The answer broke off.")}
+      {resumeAt && chat ? (
         <span data-testid="continues-at"> {tr("Continues by itself at {time}.", { time: new Date(resumeAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</span>
       ) : null}
+      {message.reason ? <div className="break-words">{message.reason}</div> : null}
       {chat ? (
         <div className="mt-2 flex flex-wrap gap-2">
           <button type="button" data-testid="continue-turn" className={`${button} bg-elevated`}
