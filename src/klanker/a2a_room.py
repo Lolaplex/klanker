@@ -16,9 +16,13 @@ Stdlib only. No harness internals.
 from __future__ import annotations
 
 import hashlib
+import logging
 import time
 import uuid
+from pathlib import Path
 from typing import Callable, Dict, List, Optional
+
+log = logging.getLogger(__name__)
 
 
 def a2a_conversation_key(persona_a: str, persona_b: str) -> str:
@@ -102,6 +106,190 @@ class TeamNoExchangeError(RuntimeError):
     """Parallel child sessions never exchanged results — oracle says no."""
 
 
+def team_spawn_record(
+    *,
+    parent_session_id: str,
+    child_session_id: str,
+    task: str,
+    task_id: str = "",
+    mission_id: str = "",
+    specialist: str = "",
+) -> dict:
+    """Canonical ``team:spawn`` trace record (pure builder)."""
+    record = {
+        "kind": "team:spawn",
+        "parent_session_id": parent_session_id,
+        "child_session_id": child_session_id,
+        "task": task,
+    }
+    if task_id:
+        record["task_id"] = task_id
+    if mission_id:
+        record["mission_id"] = mission_id
+    if specialist:
+        record["specialist"] = specialist
+    return record
+
+
+def team_handoff_record(
+    *,
+    parent_session_id: str,
+    child_session_id: str,
+    result: str,
+    task_id: str = "",
+    mission_id: str = "",
+    specialist: str = "",
+    status: str = "",
+) -> dict:
+    """Canonical ``team:handoff`` trace record (pure builder)."""
+    record = {
+        "kind": "team:handoff",
+        "parent_session_id": parent_session_id,
+        "child_session_id": child_session_id,
+        "result": result,
+    }
+    if task_id:
+        record["task_id"] = task_id
+    if mission_id:
+        record["mission_id"] = mission_id
+    if specialist:
+        record["specialist"] = specialist
+    if status:
+        record["status"] = status
+    return record
+
+
+def team_join_record(
+    *,
+    parent_session_id: str,
+    exchanged: int,
+    child_session_ids: Optional[List[str]] = None,
+    wave: Optional[int] = None,
+    mission_ids: Optional[List[str]] = None,
+) -> dict:
+    """Canonical ``team:join`` trace record (pure builder)."""
+    record = {
+        "kind": "team:join",
+        "parent_session_id": parent_session_id,
+        "child_session_id": None,
+        "exchanged": int(exchanged),
+    }
+    if child_session_ids is not None:
+        record["child_session_ids"] = list(child_session_ids)
+    if wave is not None:
+        record["wave"] = wave
+    if mission_ids is not None:
+        record["mission_ids"] = list(mission_ids)
+    return record
+
+
+def _traces_dir_for(ws, session_id: str):
+    """Resolve the traces directory for a workspace/session."""
+    try:
+        from agents_relay.temporary import traces_dir
+
+        return traces_dir(ws, session_id)
+    except Exception:
+        return getattr(ws, "traces", None) or (Path(ws.dir) / "traces")
+
+
+def record_team_event(ws, session_id: str, record: dict) -> bool:
+    """Append one team trace record to the session's TraceStore.
+
+    Never raises — a tracing failure must not break execution.
+    """
+    if ws is None or not session_id:
+        return False
+    try:
+        from agents_traces.models import TraceEvent
+        from agents_traces.store import TraceStore
+
+        store = TraceStore(_traces_dir_for(ws, session_id))
+        store.append(
+            TraceEvent(session=str(session_id), type="team", metadata=dict(record))
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - tracing must never break execution
+        log.debug("record_team_event failed for %s: %s", session_id, exc)
+        return False
+
+
+def record_team_spawn(
+    ws,
+    *,
+    parent_session_id: str,
+    child_session_id: str,
+    task: str,
+    task_id: str = "",
+    mission_id: str = "",
+    specialist: str = "",
+    origin_ws=None,
+) -> dict:
+    """Build a ``team:spawn`` record and emit it to child and lead sessions."""
+    record = team_spawn_record(
+        parent_session_id=parent_session_id,
+        child_session_id=child_session_id,
+        task=task,
+        task_id=task_id,
+        mission_id=mission_id,
+        specialist=specialist,
+    )
+    record_team_event(ws, child_session_id, record)
+    if parent_session_id:
+        record_team_event(origin_ws or ws, parent_session_id, record)
+    return record
+
+
+def record_team_join(
+    origin_ws,
+    *,
+    parent_session_id: str,
+    handoffs: List[dict],
+    wave: int = 1,
+) -> Optional[dict]:
+    """Emit handoff records plus one join record for exchanged results.
+
+    Zero exchange means no join event at all — returns ``None``.
+    """
+    exchanged_items = [
+        item
+        for item in handoffs
+        if str(item.get("result") or "").strip()
+    ]
+    if not exchanged_items:
+        return None
+
+    child_session_ids: List[str] = []
+    mission_ids = set()
+    for item in exchanged_items:
+        handoff = team_handoff_record(
+            parent_session_id=parent_session_id,
+            child_session_id=item.get("child_session_id", ""),
+            result=item["result"],
+            task_id=item.get("task_id", ""),
+            mission_id=item.get("mission_id", ""),
+            specialist=item.get("specialist", ""),
+            status=item.get("status", ""),
+        )
+        record_team_event(origin_ws, parent_session_id, handoff)
+        child_session_id = item.get("child_session_id", "")
+        if child_session_id:
+            record_team_event(item.get("ws") or origin_ws, child_session_id, handoff)
+            child_session_ids.append(child_session_id)
+        if item.get("mission_id"):
+            mission_ids.add(item["mission_id"])
+
+    join = team_join_record(
+        parent_session_id=parent_session_id,
+        exchanged=len(exchanged_items),
+        child_session_ids=child_session_ids,
+        wave=wave,
+        mission_ids=sorted(mission_ids),
+    )
+    record_team_event(origin_ws, parent_session_id, join)
+    return join
+
+
 class TeamOrchestrator:
     """Lead session spawning child sessions with explicit trace linkage.
 
@@ -120,12 +308,11 @@ class TeamOrchestrator:
     def spawn_child(self, task: str) -> str:
         """Mint a child session id and record explicit parent/child linkage."""
         child_id = f"ses_{uuid.uuid4().hex[:24]}"
-        self.trace_records.append({
-            "kind": "team:spawn",
-            "parent_session_id": self.lead_session_id,
-            "child_session_id": child_id,
-            "task": task,
-        })
+        self.trace_records.append(team_spawn_record(
+            parent_session_id=self.lead_session_id,
+            child_session_id=child_id,
+            task=task,
+        ))
         return child_id
 
     def run(
@@ -153,12 +340,11 @@ class TeamOrchestrator:
             result = worker(task)
             if result is not None:
                 exchanged += 1
-                self.trace_records.append({
-                    "kind": "team:handoff",
-                    "parent_session_id": self.lead_session_id,
-                    "child_session_id": child_id,
-                    "result": result,
-                })
+                self.trace_records.append(team_handoff_record(
+                    parent_session_id=self.lead_session_id,
+                    child_session_id=child_id,
+                    result=result,
+                ))
                 child_results.append({
                     "child_session_id": child_id,
                     "task": task,
@@ -176,10 +362,8 @@ class TeamOrchestrator:
             "child_results": child_results,
             "joined": "\n".join(r["result"] for r in child_results),
         }
-        self.trace_records.append({
-            "kind": "team:join",
-            "parent_session_id": self.lead_session_id,
-            "child_session_id": None,
-            "exchanged": exchanged,
-        })
+        self.trace_records.append(team_join_record(
+            parent_session_id=self.lead_session_id,
+            exchanged=exchanged,
+        ))
         return outcome

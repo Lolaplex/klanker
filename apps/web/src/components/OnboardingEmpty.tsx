@@ -132,7 +132,7 @@ export function OnboardingEmpty({
 
   return (
     <div
-      className="mx-auto flex w-full max-w-xl flex-col items-center justify-center gap-6 px-4 py-6 font-mono"
+      className="mx-auto flex w-full max-w-xl flex-col items-center justify-center gap-6 px-4 py-6 font-mono max-md:gap-5 max-md:px-0 max-md:py-2"
       data-testid="empty-chat-canvas"
     >
       <div className="flex flex-col items-center gap-2.5 text-center">
@@ -180,24 +180,24 @@ export function OnboardingEmpty({
         )}
       </div>
 
-      <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2" data-testid="empty-chat-starters">
+      <div className="grid w-full grid-cols-2 gap-2.5" data-testid="empty-chat-starters">
         {starters.map((s) => (
           <button
             key={s.title}
             type="button"
             onClick={() => onPrompt(tr(s.prompt))}
-            className="group flex min-h-14 items-start justify-between gap-2.5 rounded-xl border border-subtle bg-surface p-3.5 text-left transition-colors hover:border-strong hover:bg-hover"
+            className="group flex min-h-14 items-start justify-between gap-2.5 rounded-xl border border-subtle bg-surface p-3.5 text-left max-md:items-center max-md:p-3 transition-colors hover:border-strong hover:bg-hover"
           >
             <div className="flex min-w-0 flex-col gap-1">
               <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink-primary">
                 <Sparkles className="h-3 w-3 shrink-0 text-ink-dim transition-colors group-hover:text-ink-primary" />
-                <span className="truncate">{tr(s.title)}</span>
+                <span className="min-w-0 break-words md:truncate">{tr(s.title)}</span>
               </span>
-              <span className="line-clamp-2 text-[10px] leading-relaxed text-ink-dim group-hover:text-ink-secondary">
+              <span className="line-clamp-2 text-[10px] max-md:hidden leading-relaxed text-ink-dim group-hover:text-ink-secondary">
                 {tr(s.hint)}
               </span>
             </div>
-            <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-dim opacity-0 transition-opacity group-hover:opacity-100" />
+            <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-dim opacity-0 max-md:hidden transition-opacity group-hover:opacity-100" />
           </button>
         ))}
       </div>
