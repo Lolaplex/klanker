@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: a re-org plan exists in evidence/ listing every user-facing surface, its proposed apps/ home, and no surface left unfiled
 surface: web
-status: landed
+status: open
 evidence: M
 provenance: follow-up session (Cypoe: no real apps/ folder in klanker, everything a bit all over the place — like hermes or backplane repos)
 ---
@@ -37,3 +37,5 @@ a double-filed one makes the row wrong.
   a parallel `src/protocols/` re-org there was discussed; keep the two
   plans consistent but separate repos, separate commits.
 - The daemon's API surface (`/v1/*`) should NOT move — only presentation.
+
+Reopened 2026-12-29: `evidence/surface-map.md` violates 'no surface left unfiled' — `apps/web/src/components/ui/` and >12 user-facing components (`TemporaryChat.tsx`, `OrchestratorWorkspacesStrip.tsx`, `ShortcutsModal.tsx`, etc.) are neither mapped nor excluded.

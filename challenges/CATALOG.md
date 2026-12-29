@@ -19,14 +19,14 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | agent-switch-mid-chat | relay | — | any | landed | V |
 | agent-teams | brain | — | any | open | M |
 | agents-ears | cli | — | daemon | landed | M |
-| apps-reorg | serve | — | web | landed | M |
-| board-followups | docs | — | any | landed | M |
+| apps-reorg | serve | — | web | open | M |
+| board-followups | docs | — | any | open | M |
 | cfg-dead-lane-removal | serve | — | any | landed | M |
 | chat-files-and-photos | serve | — | web | open | M |
 | chat-temporary | serve | — | web | open | M |
 | coding-comfort | serve | — | web | open | C |
 | coding-context | brain | — | any | open | D |
-| cold-start-auth | serve | — | web | landed | V |
+| cold-start-auth | serve | — | web | open | V |
 | compiled-core | store | — | any | open | M |
 | critic-loop | harness | — | any | open | M |
 | deepseek-chat-demo-harvest | serve | — | web | open | D |
@@ -41,13 +41,13 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | git-guards-terminal | brain | — | any | landed | D |
 | goblin-harvest | serve | — | desktop | open | D |
 | icm-ecosystem-system-map | docs | — | daemon | landed | M |
-| icm-workspace-router-and-staged-missions | brain | icm-ecosystem-system-map | daemon | landed | M |
+| icm-workspace-router-and-staged-missions | brain | icm-ecosystem-system-map | daemon | open | M |
 | image-generation | serve | plugin-invocation-bridge | any | open | M |
 | intent-ui | serve | — | web | open | D |
 | jarvis-continuum-threads | serve | — | web | open | D |
-| macos-keychain-read-cache | serve | — | daemon | landed | M |
+| macos-keychain-read-cache | serve | — | daemon | open | M |
 | mail-and-connectors | serve | plugin-invocation-bridge | any | open | M |
-| memory-abi-conformance | brain | — | any | landed | M |
+| memory-abi-conformance | brain | — | any | open | M |
 | memory-index-plane-ownership | brain | — | any | landed | M |
 | mixed-host-privacy-heal | serve | — | cli | landed | D |
 | mobile-header-ws-host-parity | cli | — | web | landed | M |
@@ -55,7 +55,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | mobile-secondary-surface-geometry | cli | — | web | landed | M |
 | mobile-surface-labels-density | cli | — | web | landed | M |
 | monorepo-one-release | docs | — | any | open | D |
-| onboarding-host-step-redesign | cli | — | web | landed | M |
+| onboarding-host-step-redesign | cli | — | web | open | M |
 | onboarding-interview | cli | — | web | open | D |
 | one-search | brain | — | any | landed | M |
 | oplog-frame-signing | wire | pairing-challenge-response | any | landed | M |
@@ -91,7 +91,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | plugin-web-shell-host | serve | — | web | landed | M |
 | plugin-workshop-migration | serve | plugin-web-shell-host | web | claimed | D |
 | plugin-world-map | serve | plugin-web-shell-host | web | open | D |
-| portable-actor-identity | brain | — | any | landed | M |
+| portable-actor-identity | brain | — | any | open | M |
 | pull-request-tool | brain | — | any | open | D |
 | room-conversation-context | relay | — | relay | landed | M |
 | sandboxed-desktop-stream | serve | — | web | open | D |
@@ -125,7 +125,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```a2a-persona-room, agent-identity-github-app, agent-native-extras, agent-teams, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, generative-spaces, goblin-harvest, image-generation, intent-ui, jarvis-continuum-threads, mail-and-connectors, monorepo-one-release, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, pull-request-tool, sandboxed-desktop-stream, scanned-documents, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ws-signing-keys
+```a2a-persona-room, agent-identity-github-app, agent-native-extras, agent-teams, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, image-generation, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, mail-and-connectors, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-notes, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scanned-documents, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ws-signing-keys
 ```
 
 <!-- board:end -->

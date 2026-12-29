@@ -4,7 +4,7 @@ area: serve
 needs: []
 accept: "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib secrets::tests"
 surface: daemon
-status: landed
+status: open
 evidence: M
 provenance: klanker@05574c5
 ---
@@ -24,3 +24,5 @@ On macOS `tauri dev` (`Darwin`), launching the unsigned desktop binary triggers 
 - Long-term release fix: sign macOS `.app` bundles with a stable Apple Developer ID and Designated Requirement so Keychain ACLs survive updates without re-prompting.
 - Dev builds also benefit from the in-memory cache immediately, regardless of code signing.
 - Keep `secrets.rs` cross-platform (Windows/macOS/Linux); never bypass or downgrade keyring storage to plaintext.
+
+Reopened 2026-12-29: Only unit tests ran; Acceptance #3 (manual macOS cold-start check on unsigned `target/debug/Klanker` showing <=1 Keychain prompt) was never demonstrated or recorded.

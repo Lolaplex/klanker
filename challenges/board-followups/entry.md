@@ -4,7 +4,7 @@ area: docs
 needs: []
 accept: each of the twelve open cards of the agents-board project has one line here saying taken over, done or dropped, with the reason
 surface: any
-status: landed
+status: open
 evidence: M
 provenance: board agents-board#21, #23, #27 to #36
 ---
@@ -30,3 +30,5 @@ an entry of their own.
 
 Nothing here blocks other entries. If the board product goes on, its cards
 belong into its own repository.
+
+Reopened 2026-12-29: Cards #21, #35, #36 use 'spin-out' instead of the closed set {taken over, done, dropped}, and taken-over cards #28/#31/#32 were not spun into their own challenge entries.
