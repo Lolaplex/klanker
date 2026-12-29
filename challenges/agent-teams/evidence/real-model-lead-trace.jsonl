@@ -1,0 +1,18 @@
+{"ts": "2026-12-29T13:27:53Z", "type": "message", "role": "user"}
+{"ts": "2026-12-29T13:27:57Z", "type": "tool_call", "tool": "call_job", "status": "error"}
+{"ts": "2026-12-29T13:27:59Z", "type": "tool_call", "tool": "list_catalog", "status": "ok"}
+{"ts": "2026-12-29T13:28:01Z", "type": "tool_call", "tool": "list_catalog", "status": "ok"}
+{"ts": "2026-12-29T13:28:04Z", "type": "tool_call", "tool": "call_job", "name": "specialist.list", "status": "ok"}
+{"ts": "2026-12-29T13:28:08Z", "type": "team", "kind": "team:spawn", "child_session_id": "a2a-task-005c05e6473b46b4", "specialist": "planner"}
+{"ts": "2026-12-29T13:28:08Z", "type": "tool_call", "tool": "call_job", "name": "specialist.delegate", "specialist": "planner", "status": "ok"}
+{"ts": "2026-12-29T13:28:13Z", "type": "team", "kind": "team:spawn", "child_session_id": "a2a-task-c5de8dc1a2ec471b", "specialist": "critic"}
+{"ts": "2026-12-29T13:28:13Z", "type": "tool_call", "tool": "call_job", "name": "specialist.delegate", "specialist": "critic", "status": "ok"}
+{"ts": "2026-12-29T13:28:14Z", "type": "message", "role": "assistant"}
+{"ts": "2026-12-29T13:33:22Z", "type": "team", "kind": "team:handoff", "child_session_id": "a2a-task-005c05e6473b46b4", "specialist": "planner", "status": "done"}
+{"ts": "2026-12-29T13:33:22Z", "type": "team", "kind": "team:handoff", "child_session_id": "a2a-task-c5de8dc1a2ec471b", "specialist": "critic", "status": "done"}
+{"ts": "2026-12-29T13:33:22Z", "type": "team", "kind": "team:join", "child_session_ids": ["a2a-task-005c05e6473b46b4", "a2a-task-c5de8dc1a2ec471b"], "exchanged": 2}
+{"ts": "2026-12-29T13:33:24Z", "type": "message", "role": "user"}
+{"ts": "2026-12-29T13:33:26Z", "type": "tool_call", "tool": "call_job", "name": "mcp.terminal.read", "status": "error"}
+{"ts": "2026-12-29T13:33:27Z", "type": "tool_call", "tool": "call_job", "name": "mcp.terminal.list", "status": "error"}
+{"ts": "2026-12-29T13:33:30Z", "type": "tool_call", "tool": "call_job", "name": "mcp.terminal.read", "status": "ok"}
+{"ts": "2026-12-29T13:33:42Z", "type": "message", "role": "assistant"}

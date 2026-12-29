@@ -205,7 +205,7 @@ def deliver_ready(host, send) -> int:
                         "result": result_text(job).strip()[:1000],
                     }
                     for ws, row_origin, job in rows
-                    if job.get("status") != "canceled" and result_text(job).strip()
+                    if job.get("status") == "done" and result_text(job).strip()
                 ]
                 try:
                     from .a2a_room import record_team_join

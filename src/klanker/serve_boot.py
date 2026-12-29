@@ -159,6 +159,17 @@ def module_available(module: str) -> bool:
         return False
 
 
+def local_api(port: int) -> dict[str, str]:
+    """Where and how this process calls its own API.
+
+    The bearer is the relay secret. It equals the web token only where nobody
+    has set both.
+    """
+    from agents_relay.config import RelayConfig
+
+    return {"base_url": f"http://127.0.0.1:{port}", "token": RelayConfig.from_env().relay_secret}
+
+
 def _serve_relay_process(
     *,
     no_telegram: bool,
@@ -915,10 +926,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             from .interrupted_turns import recover_on_boot
             from .job_results import ResultDelivery
 
-            local = {
-                "base_url": f"http://127.0.0.1:{bind_port}",
-                "token": os.environ.get("RELAY_WEB_TOKEN", "").strip(),
-            }
+            local = local_api(bind_port)
             recover_on_boot(host, **local)
             cleanup_state["job_results"] = ResultDelivery(host, **local).start()
         except BaseException as exc:  # noqa: BLE001 - loud warming failure
