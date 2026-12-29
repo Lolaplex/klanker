@@ -12,6 +12,7 @@ import {
   emptySetup,
   parseStartRecord,
   probeRemoteHost,
+  providerConnected,
   setupSavePlan,
   type StartRecord,
 } from "./onboarding.ts";
@@ -117,6 +118,31 @@ describe("phase6 onboarding pure helpers", () => {
     assert.equal(plan.answers.tts_provider, "azure");
     assert.equal("key" in plan.answers, false);
     assert.deepEqual(plan.secret, { keyEnv: "ECHO_API_KEY", key: "secret" });
+  });
+});
+
+describe("is an AI provider connected", () => {
+  // What a brand-new host lists.
+  const fresh = [
+    { name: "anthropic", kind: "openai_compat", key_required: true, key_configured: false },
+    { name: "echo", kind: "echo", key_required: false, key_configured: true },
+    { name: "lmstudio", kind: "openai_compat", key_required: false, key_configured: true, models: [] },
+    { name: "ollama", kind: "openai_compat", key_required: false, key_configured: true },
+    { name: "openrouter", kind: "openai_compat", key_required: true, key_configured: false },
+    { name: "scripted.tool", kind: "scripted", key_required: false, key_configured: true },
+    { name: "acp.codex", kind: "acp-agent", key_required: false, key_present: false },
+  ];
+  const codex = { providerName: "acp.codex", installed: true, authenticated: false };
+
+  it("says no on a fresh computer", () => {
+    assert.deepEqual(fresh.filter((row) => providerConnected(row, [codex])), []);
+  });
+
+  it("says yes for a key, a local model and a signed-in agent", () => {
+    const [cloud, , , ollama, , , agent] = fresh;
+    assert.ok(providerConnected({ ...cloud, key_present: true }));
+    assert.ok(providerConnected({ ...ollama, models: ["qwen3"] }));
+    assert.ok(providerConnected(agent, [{ ...codex, authenticated: true }]));
   });
 });
 

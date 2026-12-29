@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The first start says "AI provider already connected" only when one is: a stored key, a local server that showed models, or an agent someone signed in to. On every new computer it counted Ollama, LM Studio and the test provider.
+
 ### Changed
 - Auto-recall finds notes that use other words or another language: a small model names the search terms, in all projects, and small talk searches nothing. `recall.provider` and `recall.model` in the workspace config choose that model, else the model of the chat is asked. Shared rooms get no recall. After 2.5 seconds the turn goes on without it.
 
