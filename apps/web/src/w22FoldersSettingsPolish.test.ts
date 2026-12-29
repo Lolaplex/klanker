@@ -401,6 +401,28 @@ describe("WorkspaceModal workdir lock boundary", () => {
     }
   });
 
+  it("does not take the owner's own computers and hub for other people", async () => {
+    const base = modalFetchHandler({});
+    const lock = async (role: string) => {
+      const fx = stubFetch((url: string, init?: RequestInit) => url.includes("/hosts")
+        ? { ok: true, sync_policy: "synced", hosts: [
+            { device_id: "pc", label: "PC", role: "host", self: true, online: true },
+            { device_id: "other", label: "Other", role, self: false, online: true },
+          ] }
+        : base(url, init));
+      const r = await renderModal(wsRow({ id: `ws-${role}`, sync_policy: "synced" }));
+      try {
+        const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement;
+        return sw.hasAttribute("disabled") || sw.hasAttribute("data-disabled");
+      } finally {
+        r.unmount();
+        fx.restore();
+      }
+    };
+    for (const role of ["host", "hub", "default", "owner"]) assert.equal(await lock(role), false, role);
+    assert.equal(await lock("ws_member"), true);
+  });
+
   it("stays toggleable on local workspaces without the forced caption", async () => {
     const fx = stubFetch(modalFetchHandler({}));
     const r = await renderModal(wsRow({ sync_policy: "local" }));

@@ -236,6 +236,19 @@ def _terminal_call(mod, args) -> tuple[list[str], str] | None:
     return words, line
 
 
+def _writes_outside(name: str, args) -> bool:
+    """Whether a file tool changes something that is not in the work folder."""
+    from pathlib import Path
+
+    from runner.approval import _extract_terminal_op
+
+    if not name.startswith("mcp.terminal"):
+        return False
+    path = str(_extract_terminal_op(name, args)[1].get("path") or "")
+    root = Path(os.environ.get("AGENTS_WORKDIR") or os.getcwd()).expanduser().resolve()
+    return not (root / path).resolve().is_relative_to(root)
+
+
 def _waived(mod, args) -> bool:
     from runner.approval import _verb_arg_rearms
 
@@ -273,6 +286,8 @@ def turn_mode_action_classifier(mod, args):
         name = str(mod.get("name") or "")
         if call is not None:
             risky = risk.command_needs_yes(*call)
+        elif _writes_outside(name, args):
+            risky = risk.tool_needs_yes(name, args)
         else:
             risky = name in risk.JUDGED_TOOLS and risk.tool_needs_yes(name, args)
         return [MUTATING_ACTION, asks] if risky else [MUTATING_ACTION]

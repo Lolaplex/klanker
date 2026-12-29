@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
 
 from . import side_model
@@ -142,6 +143,8 @@ def _looks(part: list[str]) -> bool:
 
 
 def only_looks(argv: list[str], line: str = "") -> bool:
+    if sys.platform == "win32" and re.search(r"\\[\"']|`", " ".join([line, *argv])):
+        return False  # PowerShell ends a quoted text where a Unix shell does not
     parts = commands(argv, line)
     return bool(parts) and all(_looks(part) for part in parts)
 

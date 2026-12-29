@@ -179,14 +179,13 @@ class TestExtractAndPrune(unittest.TestCase):
                 py / "Lib" / "pydoc_data",
                 py / "Lib" / "venv",
                 py / "Lib" / "turtle.py",
-                sp / "pip",
-                sp / "pip-24.0.dist-info",
                 sp / "setuptools",
                 py / "Scripts" / "pip.exe",
             ):
                 self.assertFalse(gone.exists(), f"expected {gone} to be pruned")
             self.assertTrue((py / "DLLs" / "sqlite3.dll").is_file())
             self.assertTrue((sp / "tzdata" / "zoneinfo.py").is_file())
+            self.assertTrue((sp / "pip").is_dir() and (sp / "pip-24.0.dist-info").is_dir())
 
     def test_prune_strips_tcl_dead_stdlib_and_pip_unix(self):
         with tempfile.TemporaryDirectory() as td:
@@ -215,7 +214,7 @@ class TestExtractAndPrune(unittest.TestCase):
             self.assertFalse((py / "lib" / "python3.12" / "tkinter").exists())
             self.assertFalse((py / "lib" / "python3.12" / "idlelib").exists())
             self.assertFalse((py / "lib" / "python3.12" / "lib-dynload" / "_tkinter.cpython-312-darwin.so").exists())
-            self.assertFalse((sp / "pip").exists())
+            self.assertTrue((sp / "pip").is_dir())
             self.assertFalse((py / "bin" / "pip3").exists())
             self.assertTrue((py / "lib" / "python3.12" / "lib-dynload" / "_sqlite3.cpython-312-darwin.so").is_file())
             self.assertTrue((sp / "klanker" / "__init__.py").is_file())

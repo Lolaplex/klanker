@@ -330,7 +330,8 @@ def prune(out: Path) -> int:
         for match in unix_bin.glob("pip*"):
             _rm(match)
 
-    # 4. Installer-only packages in site-packages (Windows + Unix)
+    # 4. Build-only packages in site-packages (Windows + Unix). pip stays:
+    # agents install the packages a task needs with it.
     site_pkg_dirs: list[Path] = []
     win_sp = py_root / "Lib" / "site-packages"
     if win_sp.is_dir():
@@ -341,8 +342,6 @@ def prune(out: Path) -> int:
                 site_pkg_dirs.append(sp)
     for sp in site_pkg_dirs:
         for pattern in (
-            "pip",
-            "pip-*.dist-info",
             "setuptools",
             "setuptools-*.dist-info",
             "pkg_resources",

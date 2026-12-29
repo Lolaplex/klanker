@@ -136,3 +136,25 @@ def test_every_way_to_write_a_command_is_judged(judge, args) -> None:
 def test_writing_a_file_of_the_project_is_no_question(judge) -> None:
     assert turn_mode_action_classifier(TERMINAL, {"argv": ["write", "a.txt", "hi"]}) == [MUTATING_ACTION]
     assert judge[1] == []
+
+
+def test_a_write_outside_the_workspace_is_judged(judge, monkeypatch, tmp_path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    monkeypatch.setenv("AGENTS_WORKDIR", str(root))
+    judge[0]["answer"] = "ASK"
+    write = {"name": "mcp.terminal.write", "mutates": True}
+    for inside in ("a.txt", str(root / "sub" / "a.txt")):
+        assert turn_mode_action_classifier(write, {"path": inside, "content": "x"}) == [MUTATING_ACTION]
+    for outside in ("../a.txt", str(tmp_path / "a.txt")):
+        assert HIGH_RISK_ACTION in turn_mode_action_classifier(write, {"path": outside, "content": "x"})
+        assert HIGH_RISK_ACTION in turn_mode_action_classifier(
+            TERMINAL, {"command": "edit", "path": outside, "old": "a", "new": "b"})
+
+
+def test_powershell_reads_quotes_differently(monkeypatch) -> None:
+    line = 'ls "\\"; rm a; echo "\\"'
+    assert risk.only_looks([], line)
+    monkeypatch.setattr("sys.platform", "win32")
+    assert not risk.only_looks([], line)
+    assert risk.only_looks([], "git status")

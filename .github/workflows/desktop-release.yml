@@ -154,8 +154,7 @@ jobs:
               root / "Lib" / "tkinter",
               root / "Lib" / "idlelib",
               root / "Lib" / "ensurepip",
-              root / "Lib" / "site-packages" / "pip",
-          ] + list(root.glob("lib/tcl*")) + list(root.glob("lib/python3.*/site-packages/pip"))
+          ] + list(root.glob("lib/tcl*"))
           found = [str(p) for p in forbidden if p.exists()]
           if found:
               raise SystemExit(f"bloat gate failed — forbidden paths present: {found}")
