@@ -399,3 +399,113 @@ def test_naming_the_workspace_is_no_reason_to_join_a_topic(conn, ws):
     rows = mission_router.suggest_missions(
         conn, "Baue im Workspace Default einen Kalender mit Erinnerungen", workspace_id="w1")
     assert not rows or rows[0]["score"] < mission_router.SEMANTIC_ATTACH_THRESHOLD
+
+
+# --- WORKSPACE.md router card (icm-workspace-router-and-staged-missions) ---
+
+from pathlib import Path
+
+from klanker.workspace_router import (
+    render_workspace_router_card,
+    sync_workspace_router_card,
+)
+
+
+def _scaffold_topic(ws_dir: Path, topic_id: str, stages=("01_research", "02_build"), title=""):
+    for stage in stages:
+        stage_dir = ws_dir / "topics" / topic_id / stage
+        stage_dir.mkdir(parents=True)
+        (stage_dir / "CONTEXT.md").write_text(
+            f"# {stage}\n\n## Inputs\n- x\n\n## Process\n- y\n\n## Outputs\n- out/summary.md\n\n## Check\n- z\n",
+            encoding="utf-8")
+    if title:
+        (ws_dir / "topics" / topic_id / "README.md").write_text(f"# {title}\n", encoding="utf-8")
+
+
+def test_router_card_capped_at_60_lines_with_many_topics(tmp_path):
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    for i in range(45):
+        _scaffold_topic(ws_dir, f"topic{i:02d}", title=f"Topic number {i}")
+    for extra in ("rules", "skills", "schedules", "calendars", "plugins"):
+        (ws_dir / extra).mkdir()
+        (ws_dir / extra / "f.md").write_text("x", encoding="utf-8")
+    card = render_workspace_router_card(ws_dir)
+    assert len(card.splitlines()) <= 60
+    # custom cap is respected too
+    small = render_workspace_router_card(ws_dir, max_lines=30)
+    assert len(small.splitlines()) <= 30
+    # overflow collapses to a pointer, never a content dump
+    assert "more topics" in card
+
+
+def test_router_card_empty_workspace_stays_capped(tmp_path):
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    card = render_workspace_router_card(ws_dir)
+    assert len(card.splitlines()) <= 60
+    assert "Staged topics" in card
+
+
+def test_sync_router_card_idempotent_and_lists_stages(tmp_path):
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    _scaffold_topic(ws_dir, "alpha", stages=("01_research", "02_build"), title="Alpha mission")
+    # stage one passed, stage two is the active one
+    (ws_dir / "topics" / "alpha" / "01_research" / "check.md").write_text("pass", encoding="utf-8")
+
+    target = sync_workspace_router_card(ws_dir)
+    assert target == ws_dir / "WORKSPACE.md"
+    card = target.read_text(encoding="utf-8")
+    assert "alpha" in card
+    assert "02_build" in card  # active stage, since 01 passed
+    assert "CONTEXT.md" in card
+    assert "check.md" in card
+
+    first_bytes = target.read_bytes()
+    first_mtime = target.stat().st_mtime_ns
+    sync_workspace_router_card(ws_dir)
+    assert target.read_bytes() == first_bytes
+    assert target.stat().st_mtime_ns == first_mtime  # untouched when content unchanged
+
+    # a surface change rewrites the card deterministically
+    (ws_dir / "topics" / "alpha" / "02_build" / "check.md").write_text("pass", encoding="utf-8")
+    sync_workspace_router_card(ws_dir)
+    updated = target.read_text(encoding="utf-8")
+    assert "done" in updated
+    again = render_workspace_router_card(ws_dir)
+    assert again == updated  # deterministic
+
+
+def test_router_card_walk_test_cold_specialist(tmp_path):
+    """A cold specialist reaches exact work in <= 3 file reads."""
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    _scaffold_topic(ws_dir, "beta", stages=("01_research", "02_spec"), title="Beta mission")
+    out_dir = ws_dir / "topics" / "beta" / "01_research" / "out"
+    out_dir.mkdir(parents=True)
+    (out_dir / "summary.md").write_text("# exact work artifact\n", encoding="utf-8")
+
+    sync_workspace_router_card(ws_dir)
+    reads: list[Path] = []
+
+    def cold_read(path: Path) -> str:
+        reads.append(path)
+        return path.read_text(encoding="utf-8")
+
+    # read 1: the router card names the topic and its active stage
+    card = cold_read(ws_dir / "WORKSPACE.md")
+    assert "beta" in card
+    assert "01_research" in card
+    stage_dir = ws_dir / "topics" / "beta" / "01_research"
+
+    # read 2: the stage contract tells the specialist what to do and check
+    context = cold_read(stage_dir / "CONTEXT.md")
+    for section in ("## Inputs", "## Process", "## Outputs", "## Check"):
+        assert section in context
+
+    # read 3: the verdict/artifact is exactly where the card pattern points
+    artifact = cold_read(out_dir / "summary.md")
+    assert "exact work artifact" in artifact
+
+    assert len(reads) <= 3

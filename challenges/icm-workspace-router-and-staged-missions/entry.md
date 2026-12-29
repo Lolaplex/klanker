@@ -4,8 +4,8 @@ area: brain
 needs: [icm-ecosystem-system-map]
 accept: ".venv/bin/python -m pytest -q -W default tests/test_prompt.py tests/test_mission_router.py"
 surface: daemon
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: klanker@3c5c5f1
 ---
 

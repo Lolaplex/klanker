@@ -281,3 +281,177 @@ def pick_workspace(index: list[dict], *, text: str, current: str = "",
         if routed is not None:
             return routed
     return _unclear()
+
+
+# ---------------------------------------------------------------------------
+# Auto-maintained WORKSPACE.md router card (ICM router-first context)
+# ---------------------------------------------------------------------------
+
+_STAGE_DIR_RE = re.compile(r"^[0-9]{2}[a-z]?_[a-z0-9][a-z0-9_-]*$")
+_ENTRYPOINT_DIRS = ("rules", "skills", "topics", "schedules", "calendars", "plugins")
+
+
+def _stage_check_status(stage_dir: Path) -> str:
+    check = stage_dir / "check.md"
+    if not check.is_file():
+        return "pending"
+    try:
+        text = check.read_text(encoding="utf-8", errors="replace").strip().lower()
+    except OSError:
+        return "pending"
+    if text == "pass":
+        return "pass"
+    if text.startswith("fail"):
+        return "fail"
+    return "invalid"
+
+
+def _scan_staged_topics(workspace_dir: Path) -> list[dict]:
+    """Deterministic filesystem scan of staged topic workflows under topics/."""
+    topics_root = Path(workspace_dir) / "topics"
+    rows: list[dict] = []
+    if not topics_root.is_dir():
+        return rows
+    for topic_dir in sorted(p for p in topics_root.iterdir() if p.is_dir()):
+        stages = sorted(
+            p for p in topic_dir.iterdir()
+            if p.is_dir() and _STAGE_DIR_RE.match(p.name))
+        if not stages:
+            continue
+        title = topic_dir.name
+        readme = topic_dir / "README.md"
+        if readme.is_file():
+            try:
+                for line in readme.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.startswith("# "):
+                        title = line[2:].strip() or title
+                        break
+            except OSError:
+                pass
+        stage_info = []
+        for stage in stages:
+            stage_info.append({
+                "name": stage.name,
+                "status": _stage_check_status(stage),
+                "has_context": (stage / "CONTEXT.md").is_file(),
+            })
+        unfinished = next((s for s in stage_info if s["status"] != "pass"), None)
+        active = unfinished["name"] if unfinished else stage_info[-1]["name"]
+        done = all(s["status"] == "pass" for s in stage_info)
+        rows.append({
+            "topic_id": topic_dir.name,
+            "title": title,
+            "stages": stage_info,
+            "active_stage": active,
+            "done": done,
+        })
+    return rows
+
+
+def _workspace_label(workspace_dir: Path) -> str:
+    meta = Path(workspace_dir) / "workspace.json"
+    if meta.is_file():
+        try:
+            import json
+
+            data = json.loads(meta.read_text(encoding="utf-8", errors="replace"))
+            label = str(data.get("label") or "").strip()
+            if label:
+                return label
+        except Exception:  # noqa: BLE001 - a broken meta file is no label
+            pass
+    return Path(workspace_dir).name
+
+
+def render_workspace_router_card(workspace_dir: Path, *, max_lines: int = 60) -> str:
+    """Render the deterministic ``WORKSPACE.md`` router card, capped at max_lines.
+
+    The card carries pointers only — never raw content dumps — so a cold
+    specialist passes the ICM walk test in at most three file reads:
+    this card, the active stage ``CONTEXT.md``, then ``check.md`` / ``out/``.
+    """
+    ws_dir = Path(workspace_dir)
+    label = _workspace_label(ws_dir)
+    topics = _scan_staged_topics(ws_dir)
+    entrypoints = [d for d in _ENTRYPOINT_DIRS if (ws_dir / d).is_dir()]
+
+    lines: list[str] = [
+        "# Workspace Router",
+        "",
+        "> Auto-maintained by klanker. Pointers only — pull deeper files on demand.",
+        "",
+        f"Workspace: {label}",
+        "",
+        "## Staged topics",
+    ]
+    topic_lines: list[str] = []
+    for row in topics:
+        state = "done" if row["done"] else f"active stage `{row['active_stage']}`"
+        topic_lines.append(f"- `{row['topic_id']}` — {row['title']} — {state}")
+        if not row["done"]:
+            base = f"topics/{row['topic_id']}/{row['active_stage']}"
+            topic_lines.append(f"  - read `{base}/CONTEXT.md` · verdict `{base}/check.md` · outputs `{base}/out/`")
+    if not topic_lines:
+        topic_lines.append("- none — scaffold one under `topics/<id>/01_…/`")
+    lines.extend(topic_lines)
+    lines += [
+        "",
+        "## Surface entrypoints",
+    ]
+    if entrypoints:
+        lines.extend(f"- `{name}/`" for name in entrypoints)
+    else:
+        lines.append("- none yet")
+    lines += [
+        "",
+        "## Walk test (<= 3 reads)",
+        "",
+        "1. This file — pick a topic and its active stage.",
+        "2. `topics/<id>/<stage>/CONTEXT.md` — inputs, process, outputs, check.",
+        "3. `topics/<id>/<stage>/check.md` or `out/` — verdict and exact work.",
+        "",
+    ]
+
+    # Hard cap: topics share a fixed line budget (2 lines per active topic,
+    # 1 per done topic); overflow collapses into a single "+N more" pointer.
+    head = lines[:7]
+    tail = lines[7 + len(topic_lines):]
+
+    def assemble(rows: list[str]) -> list[str]:
+        return head + rows + tail
+
+    detail = list(topic_lines)
+    compact = [l for l in topic_lines if not l.startswith("  - read ")]
+    full = assemble(detail)
+    if len(full) > max_lines:
+        full = assemble(compact)
+    if len(full) > max_lines:
+        budget = max_lines - len(head) - len(tail) - 1
+        kept_rows: list[str] = []
+        used = 0
+        for line in compact:
+            if line.startswith("- `") and used >= budget:
+                continue
+            if line.startswith("- `"):
+                used += 1
+            kept_rows.append(line)
+        dropped = len([l for l in compact if l.startswith("- `")]) - used
+        if dropped > 0:
+            kept_rows.append(f"- \u2026 +{dropped} more topics under `topics/`")
+        full = assemble(kept_rows)
+    text = "\n".join(full[:max_lines]).rstrip("\n") + "\n"
+    return text
+
+
+def sync_workspace_router_card(workspace_dir: Path, *, max_lines: int = 60) -> Path:
+    """Write ``<workspace_dir>/WORKSPACE.md`` only when content changed (idempotent)."""
+    ws_dir = Path(workspace_dir)
+    target = ws_dir / "WORKSPACE.md"
+    content = render_workspace_router_card(ws_dir, max_lines=max_lines)
+    try:
+        if target.is_file() and target.read_text(encoding="utf-8") == content:
+            return target
+    except OSError:
+        pass
+    target.write_text(content, encoding="utf-8")
+    return target
