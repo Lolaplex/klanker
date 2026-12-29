@@ -17,6 +17,7 @@ export function Dialog({
   fixedHeight = false,
   maxWidth,
   mobileFullScreen = false,
+  zClass = "z-[60]",
 }: {
   open: boolean;
   onClose: () => void;
@@ -29,6 +30,8 @@ export function Dialog({
   maxWidth?: string;
   /** Native mobile geometry: edge-to-edge on <768px, unchanged desktop dialog. */
   mobileFullScreen?: boolean;
+  /** Layer class for backdrop + viewport; confirmation dialogs raise above modals. */
+  zClass?: string;
 }) {
   useBackDismiss(open, onClose);
   const compactWidth = maxWidth === "max-w-3xl" ? "sm:max-w-3xl" : maxWidth === "max-w-lg" ? "sm:max-w-lg" : wide ? "sm:max-w-2xl" : "sm:max-w-md";
@@ -41,8 +44,8 @@ export function Dialog({
   return (
     <BaseDialog.Root open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-[2px] klanker-backdrop-enter" />
-        <BaseDialog.Viewport className={`fixed inset-0 z-[60] flex items-center justify-center ${mobileFullScreen ? "p-0 md:p-4" : "p-4"}`}>
+        <BaseDialog.Backdrop className={`fixed inset-0 ${zClass} bg-black/75 backdrop-blur-[2px] klanker-backdrop-enter`} />
+        <BaseDialog.Viewport className={`fixed inset-0 ${zClass} flex items-center justify-center ${mobileFullScreen ? "p-0 md:p-4" : "p-4"}`}>
           <BaseDialog.Popup className={popupClass}>
             <div className={`sticky top-0 z-10 flex min-h-14 shrink-0 items-center justify-between border-b border-subtle bg-surface px-4 py-2 md:min-h-0 md:py-3 ${mobileFullScreen ? "pt-[env(safe-area-inset-top)] md:pt-3" : ""}`}>
               <BaseDialog.Title className="truncate text-ink-primary tracking-wider uppercase">

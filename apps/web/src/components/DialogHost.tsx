@@ -19,7 +19,7 @@ export const DialogHost: React.FC = () => {
   // ui/Dialog owns Esc-close, focus trap and the backdrop (klanker#170
   // U16) — the host only renders the dynamic confirm/prompt body.
   return (
-    <Dialog open={!!pending} onClose={cancel} title={req?.kind === "prompt" ? tr("INPUT") : tr("CONFIRM")}>
+    <Dialog open={!!pending} onClose={cancel} title={req?.kind === "prompt" ? tr("INPUT") : tr("CONFIRM")} zClass="z-[80]">
       {req && (
         <form
           className="p-4 space-y-4"

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, ChevronDown, Copy, Download, EyeOff, ExternalLink, LogIn, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { Bot, Check, ChevronDown, Copy, Download, EyeOff, ExternalLink, LogIn, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { copyText } from "../lib/clipboard";
 import type { KlankerInstance, ProviderRow } from "../types/klanker";
 import { api, type AgentAuthSession } from "../services/api";
 import { isDesktopRuntime, openExternalUrl } from "../services/desktopApi";
@@ -208,6 +209,7 @@ export function ProvidersPanel({
     keyError?: string;
   }>>({});
   const [authCodeInput, setAuthCodeInput] = useState("");
+  const [copiedAuthCode, setCopiedAuthCode] = useState("");
   const [authKeyInput, setAuthKeyInput] = useState("");
   const authTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const installTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -1119,11 +1121,18 @@ export function ProvidersPanel({
                 {session.user_code ? (
                   <button
                     type="button"
-                    onClick={() => void navigator.clipboard?.writeText(session.user_code || "").catch(() => {})}
-                    title={tr("copy code")}
+                    onClick={() => {
+                      const code = session.user_code || "";
+                      void copyText(code).then((ok) => {
+                        if (!ok) return;
+                        setCopiedAuthCode(code);
+                        window.setTimeout(() => setCopiedAuthCode((prev) => (prev === code ? "" : prev)), 1500);
+                      });
+                    }}
+                    title={copiedAuthCode === session.user_code ? tr("Copied") : tr("copy code")}
                     className="inline-flex items-center gap-1 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary hover:text-ink-primary"
                   >
-                    {session.user_code}<Copy className="h-3 w-3" />
+                    {session.user_code}{copiedAuthCode === session.user_code ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                   </button>
                 ) : null}
               </div>

@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 import type { WsInvite } from "../types/klanker";
 import { api, caps, localRelayBaseUrl } from "../services/api";
 import { encodeQrMatrix, qrSvgPath } from "../qr";
+import { copyText } from "../lib/clipboard";
 import { wsInviteView } from "../wsShare";
 
 interface WsInviteCardProps {
@@ -141,7 +142,10 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 86400 }
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard?.writeText(view.code).then(() => setCopied(true)).catch(() => {});
+                void copyText(view.code).then((ok) => {
+                  setCopied(ok);
+                  if (ok) window.setTimeout(() => setCopied(false), 1500);
+                });
               }}
               className="px-2 py-1 border border-strong rounded-md text-[11px] text-ink-secondary hover:text-ink-primary"
             >
@@ -155,7 +159,10 @@ export const WsInviteCard: React.FC<WsInviteCardProps> = ({ ws, ttlSec = 86400 }
               <button
                 type="button"
                 onClick={() => {
-                  void navigator.clipboard?.writeText(view.link).then(() => setCopiedLink(true)).catch(() => {});
+                  void copyText(view.link).then((ok) => {
+                    setCopiedLink(ok);
+                    if (ok) window.setTimeout(() => setCopiedLink(false), 1500);
+                  });
                 }}
                 className="px-2 py-1 border border-strong rounded-md text-[11px] text-ink-secondary hover:text-ink-primary shrink-0"
               >

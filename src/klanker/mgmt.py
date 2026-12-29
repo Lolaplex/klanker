@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import gc
 import stat
@@ -698,11 +699,423 @@ def hub_connect(body: dict) -> dict:
            "ws": row.get("ws") or "",
            "reused": bool(row.get("reused")),
            "connected": connected}
+    if not ws_grant and hub_id and not bool(body.get("no_auto_flip")):
+        local_adv = str(body.get("local_advertised_url") or "").strip().rstrip("/")
+        if local_adv:
+            try:
+                from agents_workspace import Host
+
+                from .hub_topology import is_reachable_url
+                from .ownership import merge_user_machine, owner_uid
+
+                if is_reachable_url(local_adv):
+                    _h = Host.from_env()
+                    _uid = owner_uid(_h, create=False)
+                    _hid = str(_h.host_id() or "")
+                    if _uid and _hid:
+                        merge_user_machine(_h, _uid, _hid, advertised_url=local_adv, node=_hid)
+            except Exception:  # noqa: BLE001 - best-effort persistence
+                pass
+        flip = _maybe_auto_flip_hub(
+            remote_url=url,
+            remote_hub_id=hub_id,
+            local_advertised_url=local_adv,
+        )
+        if isinstance(flip, dict):
+            if flip.get("role_flipped"):
+                out["role_flipped"] = True
+                out["hub_host_id"] = str(flip.get("hub_host_id") or "")
+                out["hub_elected"] = "local"
+            elif flip.get("warning"):
+                warnings.append(str(flip["warning"]))
     if attach_error:
         out["attach_error"] = attach_error
     if warnings:
         out["warnings"] = warnings
     return out
+
+
+_HANDLED_HUB_TRANSFERS_LOCK = threading.Lock()
+_HANDLED_HUB_TRANSFERS: set[str] = set()
+_HUB_TRANSFER_WAIT_SEC = 5.0
+
+
+def hub_profile_payload(host=None, *, advertised_url: str = "", bind_host: str = "") -> dict:
+    """Return this host's server/desktop hub-election profile."""
+    from agents_workspace import Host
+
+    from .hub_topology import detect_host_kind
+    from .ownership import _host_serves_inbound_hub, list_user_machines, owner_uid
+
+    host_obj = host or Host.from_env()
+    hid = str(host_obj.host_id() or "")
+    label_fn = getattr(host_obj, "host_label", None)
+    hlbl = str(label_fn() if callable(label_fn) else "") or hid
+    profile = detect_host_kind(
+        host_obj,
+        advertised_url=advertised_url,
+        bind_host=bind_host,
+    )
+    is_hub = bool(_host_serves_inbound_hub(host_obj))
+    has_server_hub = bool(is_hub and profile.get("is_server"))
+    try:
+        uid = owner_uid(host_obj, create=False)
+        if uid and not has_server_hub:
+            for row in list_user_machines(host_obj, uid, strict=False):
+                if str(row.get("status") or "active") == "active" \
+                        and (row.get("is_hub") or row.get("role") == "hub") \
+                        and str(row.get("host_kind") or "") == "server":
+                    has_server_hub = True
+                    break
+    except Exception:  # noqa: BLE001 - best-effort check
+        pass
+    return {
+        "ok": True,
+        "host_id": hid,
+        "host_label": hlbl,
+        "host_kind": profile["host_kind"],
+        "is_server": bool(profile["is_server"]),
+        "hub_score": int(profile["hub_score"]),
+        "advertised_url": str(profile["advertised_url"] or ""),
+        "reasons": list(profile.get("reasons") or []),
+        "is_hub": is_hub,
+        "has_server_hub": has_server_hub,
+    }
+
+
+def _emit_devices_changed(payload: dict | None = None) -> None:
+    try:
+        from agents_relay import events as _events
+
+        _events.emit_event("devices.changed", dict(payload or {"source": "api"}))
+    except Exception:  # noqa: BLE001 - event bus is additive
+        pass
+
+
+def _wake_sync_runtimes() -> None:
+    for getter in (_runtime, _user_runtime):
+        rt = getter()
+        if rt is not None:
+            try:
+                rt.notify()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _maybe_auto_flip_hub(
+    *,
+    remote_url: str,
+    remote_hub_id: str,
+    local_advertised_url: str = "",
+) -> dict | None:
+    """When a server connects outbound to a desktop/PC, automatically flip so the server becomes hub."""
+    from agents_relay import pairing
+    from agents_relay.channel_client import hub_token
+    from agents_workspace import Host
+
+    from .hub_topology import is_reachable_url, should_flip_hub_to_local
+    from .ownership import owner_uid, set_user_machine_hub_role
+
+    host = Host.from_env()
+    local_profile = hub_profile_payload(host, advertised_url=local_advertised_url)
+    local_url = str(local_profile.get("advertised_url") or "").strip().rstrip("/")
+    if not local_profile.get("is_server") or not is_reachable_url(local_url):
+        return None
+    token = hub_token(remote_hub_id)
+    if not token:
+        return None
+    st, remote_profile = _http_json(
+        f"{remote_url.rstrip('/')}/v1/klanker/hub/profile",
+        token=token,
+        timeout=5.0,
+    )
+    if st != 200 or not isinstance(remote_profile, dict):
+        return None
+    if not should_flip_hub_to_local(local_profile, remote_profile):
+        return None
+
+    own_hid = str(local_profile.get("host_id") or "")
+    own_label = str(local_profile.get("host_label") or own_hid)
+    try:
+        pair_data = pairing.create_pair(
+            mode="remote",
+            ttl_sec=60,
+            host_id=own_hid,
+            base_url=local_url,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {"warning": f"auto hub election pair mint failed: {exc}"}
+    code = str(pair_data.get("token") or pair_data.get("code") or "").strip()
+    if not code:
+        return {"warning": "auto hub election pair mint returned empty code"}
+
+    adopt_status, adopt_body = _http_json(
+        f"{remote_url.rstrip('/')}/v1/klanker/hub/adopt",
+        token=token,
+        method="POST",
+        body={
+            "hub_url": local_url,
+            "code": code,
+            "hub_label": own_label,
+            "switch_hub": True,
+        },
+        timeout=15.0,
+    )
+    if adopt_status != 200 or not isinstance(adopt_body, dict) or not adopt_body.get("ok"):
+        detail = str((adopt_body or {}).get("error") or f"HTTP {adopt_status}")
+        return {"warning": f"server could not take over as hub ({detail}); kept existing link"}
+
+    hub_disconnect(remote_hub_id)
+    uid = owner_uid(host, create=False)
+    if uid and own_hid:
+        try:
+            set_user_machine_hub_role(host, uid, own_hid, node=own_hid)
+        except Exception:  # noqa: BLE001
+            pass
+    _wake_sync_runtimes()
+    _emit_devices_changed({"source": "auto-hub-flip", "hub_host_id": own_hid})
+    return {"role_flipped": True, "hub_host_id": own_hid}
+
+
+def _is_active_owner_device_caller(host, device_id: str) -> bool:
+    did = str(device_id or "").strip()
+    if not did:
+        return False
+    from .ownership import owner_uid, read_user_devices_with_machines
+
+    uid = owner_uid(host, create=False)
+    if not uid:
+        try:
+            from agents_relay.devices import load_devices
+
+            meta = (load_devices() or {}).get(did)
+            return isinstance(meta, dict) and str(meta.get("role") or "") == "host"
+        except Exception:  # noqa: BLE001
+            return False
+    rows = read_user_devices_with_machines(host, uid, strict=False)
+    for row in rows:
+        if str(row.get("device_id") or "") == did:
+            return str(row.get("status") or "active") == "active" and not row.get("dismissed")
+    try:
+        from agents_relay.devices import load_devices
+
+        meta = (load_devices() or {}).get(did)
+        return isinstance(meta, dict) and str(meta.get("role") or "") == "host"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def hub_adopt(
+    body: dict,
+    *,
+    caller_device_id: str = "",
+    caller_role: str = "",
+    is_operator: bool = False,
+) -> dict:
+    """POST /v1/klanker/hub/adopt — switch this host to connect outbound to a new hub."""
+    from agents_workspace import Host
+
+    from .ownership import (
+        owner_uid,
+        remove_transport_credential_only,
+        set_user_machine_hub_role,
+    )
+
+    host = Host.from_env()
+    if not is_operator:
+        if str(caller_role or "").lower() != "host" or not _is_active_owner_device_caller(host, caller_device_id):
+            return {"ok": False, "error": "owner host authorization required", "status": 403}
+
+    hub_url = str((body or {}).get("hub_url") or (body or {}).get("url") or "").strip().rstrip("/")
+    code = str((body or {}).get("code") or (body or {}).get("token") or "").strip()
+    hub_label = str((body or {}).get("hub_label") or "").strip()
+    if not hub_url or not code:
+        return {"ok": False, "error": "hub_url and code are required", "status": 400}
+
+    previous_links = list(_hub_rows().keys())
+    res = hub_connect({
+        "url": hub_url,
+        "code": code,
+        "hub_label": hub_label,
+        "no_auto_flip": True,
+    })
+    if not res.get("ok"):
+        return res
+
+    new_hub_id = str(res.get("hub_id") or "").strip()
+    own_hid = str(host.host_id() or "").strip()
+    if new_hub_id and own_hid and new_hub_id == own_hid:
+        hub_disconnect(new_hub_id)
+        return {"ok": False, "error": "cannot adopt self as hub", "status": 400}
+
+    to_drop: set[str] = set()
+    if caller_device_id:
+        to_drop.add(caller_device_id)
+    if new_hub_id:
+        try:
+            from agents_relay.devices import load_devices
+
+            for did, meta in (load_devices() or {}).items():
+                if isinstance(meta, dict) and str(meta.get("host_id") or "") == new_hub_id:
+                    to_drop.add(str(did))
+        except Exception:  # noqa: BLE001
+            pass
+    for did in sorted(to_drop):
+        remove_transport_credential_only(did)
+
+    if bool((body or {}).get("switch_hub")):
+        from .usersync import owner_link_state
+
+        rows = _hub_rows()
+        for old_hid in previous_links:
+            if old_hid != new_hub_id and owner_link_state(rows.get(old_hid) or {}) == "owner":
+                hub_disconnect(old_hid)
+
+    uid = owner_uid(host, create=False)
+    if uid and new_hub_id:
+        try:
+            set_user_machine_hub_role(host, uid, new_hub_id, node=own_hid or "local")
+        except Exception:  # noqa: BLE001
+            pass
+    _wake_sync_runtimes()
+    _emit_devices_changed({"source": "hub-adopt", "hub_host_id": new_hub_id})
+    return {
+        "ok": True,
+        "adopted": True,
+        "hub_id": new_hub_id,
+        "device_id": res.get("device_id") or "",
+        "connected": bool(res.get("connected")),
+    }
+
+
+def promote_self_to_hub(
+    host=None,
+    *,
+    advertised_url: str = "",
+    hub_id_filter: str = "",
+    allow_loopback: bool = False,
+) -> dict:
+    """Promote THIS host to become the fleet hub by having existing owner hubs adopt us."""
+    from agents_relay import pairing
+    from agents_relay.channel_client import hub_token
+    from agents_workspace import Host
+
+    from .hub_topology import is_reachable_url
+    from .ownership import clear_hub_transfer, owner_uid, set_user_machine_hub_role
+    from .usersync import owner_link_state
+
+    host_obj = host or Host.from_env()
+    own_hid = str(host_obj.host_id() or "").strip()
+    label_fn = getattr(host_obj, "host_label", None)
+    own_label = str(label_fn() if callable(label_fn) else "") or own_hid
+    profile = hub_profile_payload(host_obj, advertised_url=advertised_url)
+    target_url = str(profile.get("advertised_url") or "").strip().rstrip("/")
+    if not target_url or (not allow_loopback and not is_reachable_url(target_url)):
+        return {
+            "ok": False,
+            "error": "This device has no reachable network address to act as hub. Enable LAN or configure a public URL first.",
+            "status": 400,
+        }
+
+    owner_links: list[tuple[str, dict]] = []
+    for hid, row in sorted(_hub_rows().items()):
+        if not isinstance(row, dict):
+            continue
+        if hub_id_filter and hid != hub_id_filter:
+            continue
+        if owner_link_state(row) != "owner":
+            continue
+        owner_links.append((hid, row))
+
+    adopted_peers: list[str] = []
+    for old_hid, row in owner_links:
+        old_url = str(row.get("hub_url") or "").strip().rstrip("/")
+        token = hub_token(old_hid)
+        if not old_url or not token:
+            continue
+        pair_data = pairing.create_pair(
+            mode="remote",
+            ttl_sec=60,
+            host_id=own_hid,
+            base_url=target_url,
+        )
+        code = str(pair_data.get("token") or pair_data.get("code") or "").strip()
+        if not code:
+            return {"ok": False, "error": "failed to mint hub switch pair code", "status": 500}
+        st, resp = _http_json(
+            f"{old_url}/v1/klanker/hub/adopt",
+            token=token,
+            method="POST",
+            body={
+                "hub_url": target_url,
+                "code": code,
+                "hub_label": own_label,
+                "switch_hub": True,
+            },
+            timeout=15.0,
+        )
+        if st != 200 or not isinstance(resp, dict) or not resp.get("ok"):
+            detail = str((resp or {}).get("error") or f"HTTP {st}")
+            return {
+                "ok": False,
+                "error": f"hub switch refused by {row.get('label') or old_hid}: {detail}",
+                "status": 502,
+            }
+        hub_disconnect(old_hid)
+        adopted_peers.append(old_hid)
+
+    uid = owner_uid(host_obj, create=False)
+    if uid and own_hid:
+        set_user_machine_hub_role(host_obj, uid, own_hid, node=own_hid)
+        clear_hub_transfer(host_obj, uid, own_hid, node=own_hid)
+    _wake_sync_runtimes()
+    _emit_devices_changed({"source": "hub-switch", "hub_host_id": own_hid})
+    return {
+        "ok": True,
+        "hub_host_id": own_hid,
+        "switched": True,
+        "adopted_peers": adopted_peers,
+    }
+
+
+def schedule_incoming_hub_transfer(transfer: dict) -> bool:
+    """Execute one replicated owner-plane hub-transfer request asynchronously."""
+    if not isinstance(transfer, dict):
+        return False
+    nonce = str(transfer.get("nonce") or "").strip()
+    target = str(transfer.get("target_host_id") or "").strip()
+    if not nonce or not target:
+        return False
+    req_at = str(transfer.get("requested_at") or "").strip()
+    if req_at:
+        try:
+            from datetime import datetime, timezone
+
+            dt = datetime.fromisoformat(req_at.replace("Z", "+00:00"))
+            age = (datetime.now(timezone.utc) - dt).total_seconds()
+            if age > 120:
+                return False
+        except Exception:  # noqa: BLE001
+            pass
+    with _HANDLED_HUB_TRANSFERS_LOCK:
+        if nonce in _HANDLED_HUB_TRANSFERS:
+            return False
+        _HANDLED_HUB_TRANSFERS.add(nonce)
+
+    def _run() -> None:
+        try:
+            res = promote_self_to_hub(
+                advertised_url=str(transfer.get("target_url") or ""),
+                hub_id_filter=str(transfer.get("from_host_id") or ""),
+            )
+            if not res.get("ok"):
+                log.warning("incoming hub transfer %s failed: %s", nonce, res.get("error"))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("incoming hub transfer %s error: %s", nonce, exc)
+
+    t = threading.Thread(target=_run, name=f"klanker-hub-transfer-{nonce[:8]}", daemon=True)
+    t.start()
+    return True
 
 
 def hub_disconnect(hub_id: str) -> dict:
@@ -717,6 +1130,7 @@ def hub_disconnect(hub_id: str) -> dict:
         user_rt.detach_client(hub_id)
     if not disconnect_hub(hub_id):
         return {"ok": False, "error": "unknown hub", "status": 404}
+    _emit_devices_changed({"source": "hub-disconnect", "hub_id": hub_id})
     return {"ok": True, "hub_id": hub_id}
 
 
@@ -3689,6 +4103,19 @@ def _canonical_machine_rows(host, uid: str, *, strict: bool = True) -> list[dict
                 local_cfg = value
                 break
         role = str(machine.get("role") or "host")
+        host_kind = str(machine.get("host_kind") or "").strip().lower()
+        advertised_url = str(machine.get("advertised_url") or "").strip().rstrip("/")
+        if host_id == own_host and (not host_kind or not advertised_url):
+            try:
+                from .hub_topology import detect_host_kind
+
+                prof = detect_host_kind(host)
+                if not host_kind:
+                    host_kind = str(prof.get("host_kind") or "")
+                if not advertised_url:
+                    advertised_url = str(prof.get("advertised_url") or "")
+            except Exception:  # noqa: BLE001
+                pass
         row = {
             "host_id": host_id,
             "device_id": device_id,
@@ -3696,6 +4123,9 @@ def _canonical_machine_rows(host, uid: str, *, strict: bool = True) -> list[dict
             "display_name": display,
             "role": role,
             "is_hub": role == "hub",
+            "host_kind": host_kind,
+            "is_server": host_kind == "server",
+            "advertised_url": advertised_url,
             "is_self": bool(machine.get("is_self")) or host_id == own_host,
             "os": str(machine.get("os") or ""),
             "pubkey": str(machine.get("pubkey") or ""),
@@ -3727,7 +4157,7 @@ def _device_workspace_catalog(host, uid: str) -> list[dict]:
                 ws_id = str(row.get("workspace_id") or "")
                 if ws_id and str(row.get("status") or "active") == "active" \
                         and not row.get("deleted_at"):
-                    out[ws_id] = {"id": ws_id, "label": ws_id}
+                    out[ws_id] = {"id": ws_id, "label": str(row.get("label") or ws_id)}
         except Exception:  # noqa: BLE001 - local registry union below remains truthful
             pass
     try:
@@ -3736,8 +4166,14 @@ def _device_workspace_catalog(host, uid: str) -> list[dict]:
         for ws in Workspace.list_all():
             ws_id = str(getattr(ws, "id", "") or "")
             if ws_id:
-                out[ws_id] = {"id": ws_id,
-                              "label": str(getattr(ws, "label", "") or ws_id)}
+                local_label = str(getattr(ws, "label", "") or "").strip()
+                prev_label = str((out.get(ws_id) or {}).get("label") or "").strip()
+                chosen = (
+                    local_label
+                    if local_label and (local_label != ws_id or not prev_label)
+                    else (prev_label or ws_id)
+                )
+                out[ws_id] = {"id": ws_id, "label": chosen}
     except Exception:  # noqa: BLE001 - catalog read is additive
         pass
     return [out[key] for key in sorted(out)]
@@ -4216,6 +4652,17 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
         if uid:
             reconcile_user_machine_directory(host, strict=True)
             reconcile_user_device_directory(host, strict=True)
+            try:
+                from .hub_topology import is_reachable_url
+                from .ownership import merge_user_machine
+
+                pair_base, _meta = _remote_pair_url_parts(h)
+                if is_reachable_url(pair_base):
+                    own_hid = str(host.host_id() or "")
+                    if own_hid:
+                        merge_user_machine(host, uid, own_hid, advertised_url=pair_base, node=own_hid)
+            except Exception:  # noqa: BLE001 - additive advertised URL capture
+                pass
         out = _canonical_machine_rows(host, uid, strict=True) if uid else []
         h._write_json({
             "ok": True,
@@ -4234,6 +4681,8 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
         except ValueError as exc:
             h._write_json({"ok": False, "error": str(exc)}, 409)
             return True
+        _wake_sync_runtimes()
+        _emit_devices_changed({"source": "api", "action": "delete", "device_id": target_id})
         h._write_json({"ok": True, "deleted": True, "device_id": target_id}, 200)
         return True
     if method == "POST" and clean == "/v1/devices/pair":
@@ -4257,26 +4706,139 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
         h._write_json({"ok": True, **data, **pair_meta}, 201)
         return True
     if method == "POST" and len(parts) == 5 and parts[4] == "revoke":
+        from .ownership import revoke_owner_machine
+
         device_id = urllib.parse.unquote(parts[3])
-        reconcile_user_device_directory(host, strict=True)
-        rows = [row for row in read_user_devices(host, uid, strict=True)
-                if row.get("device_id") == device_id] if uid else []
-        if not rows:
+        try:
+            revoked = revoke_owner_machine(host, uid, device_id, node=str(host.host_id()))
+        except KeyError:
             h.send_error(404, "unknown owner-fleet device")
             return True
-        revoked = revoke_device_transport_and_control(
-            host, device_id, node=str(host.host_id()))
-        compiled = reconcile_user_sync_hosts(host, node=str(host.host_id()))
-        rt = _runtime()
-        if rt is not None:
-            try:
-                rt.notify()
-            except Exception:  # noqa: BLE001
-                pass
+        _wake_sync_runtimes()
+        _emit_devices_changed({"source": "api", "action": "revoke", "device_id": device_id})
+        h._write_json(revoked, 200)
+        return True
+    if method == "POST" and len(parts) == 5 and parts[4] == "disconnect":
+        from .ownership import revoke_owner_machine
+
+        target_id = urllib.parse.unquote(parts[3])
+        own_hid = str(host.host_id() or "")
+        rows = _hub_rows()
+        if target_id in ("self", own_hid):
+            disconnected = []
+            for hid in list(rows.keys()):
+                res = hub_disconnect(hid)
+                if res.get("ok"):
+                    disconnected.append(hid)
+            _wake_sync_runtimes()
+            h._write_json({"ok": True, "disconnected": "self", "hub_ids": disconnected}, 200)
+            return True
+
+        machine_row = _canonical_device_row(host, uid, target_id) if uid else None
+        candidate_ids = {target_id}
+        if machine_row:
+            if machine_row.get("host_id"):
+                candidate_ids.add(str(machine_row["host_id"]))
+            if machine_row.get("device_id"):
+                candidate_ids.add(str(machine_row["device_id"]))
+            for cid in (machine_row.get("credential_ids") or []):
+                if cid:
+                    candidate_ids.add(str(cid))
+        matched_hub = ""
+        for hid, hrow in rows.items():
+            if hid in candidate_ids or str((hrow or {}).get("device_id") or "") in candidate_ids:
+                matched_hub = hid
+                break
+        if matched_hub:
+            res = hub_disconnect(matched_hub)
+            if not res.get("ok"):
+                h._write_json(res, int(res.get("status") or 404))
+                return True
+            _wake_sync_runtimes()
+            h._write_json({"ok": True, "disconnected": "hub_link", "hub_id": matched_hub}, 200)
+            return True
+
+        try:
+            revoked = revoke_owner_machine(host, uid, target_id, node=own_hid)
+        except KeyError:
+            h._write_json({"ok": False, "error": f"unknown device: {target_id}"}, 404)
+            return True
+        _wake_sync_runtimes()
+        _emit_devices_changed({"source": "api", "action": "disconnect", "device_id": target_id})
+        h._write_json({**revoked, "disconnected": "device"}, 200)
+        return True
+    if method == "POST" and len(parts) == 5 and parts[4] == "make-hub":
+        from .hub_topology import is_reachable_url
+        from .ownership import request_hub_transfer, set_user_machine_hub_role
+
+        target_id = urllib.parse.unquote(parts[3])
+        body = {}
+        try:
+            content_len = int((getattr(h, "headers", None) or {}).get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            content_len = 0
+        if content_len > 0:
+            body = h._read_json()
+            if body is None:
+                return True
+        body_url = str((body or {}).get("hub_url") or "").strip().rstrip("/")
+        own_hid = str(host.host_id() or "")
+        if uid:
+            reconcile_user_machine_directory(host, strict=False)
+        machine_row = _canonical_device_row(host, uid, target_id) if uid else None
+        is_self_target = target_id in ("self", own_hid) or bool(machine_row and machine_row.get("is_self"))
+        if is_self_target:
+            pair_base = ""
+            if not body_url:
+                try:
+                    pair_base, _meta = _remote_pair_url_parts(h)
+                except Exception:  # noqa: BLE001
+                    pair_base = ""
+            res = promote_self_to_hub(host, advertised_url=body_url or pair_base)
+            h._write_json(res, int(res.get("status") or (200 if res.get("ok") else 400)))
+            return True
+
+        if machine_row is None:
+            h._write_json({"ok": False, "error": f"unknown device: {target_id}"}, 404)
+            return True
+        if str(machine_row.get("status") or "active") != "active":
+            h._write_json({"ok": False, "error": "revoked device cannot become hub"}, 409)
+            return True
+        target_hid = str(machine_row.get("host_id") or "")
+        if target_hid in _hub_rows():
+            set_user_machine_hub_role(host, uid, target_hid, node=own_hid)
+            _wake_sync_runtimes()
+            _emit_devices_changed({"source": "hub-switch", "hub_host_id": target_hid})
+            h._write_json({"ok": True, "hub_host_id": target_hid, "unchanged": True}, 200)
+            return True
+
+        target_url = body_url or str(machine_row.get("advertised_url") or "").strip().rstrip("/")
+        if not target_url or not is_reachable_url(target_url):
+            h._write_json({
+                "ok": False,
+                "error": "Target device has no reachable network address. Open Klanker on that device or supply hub_url.",
+            }, 400)
+            return True
+
+        request_hub_transfer(
+            host, uid, target_hid,
+            from_host_id=own_hid,
+            target_url=target_url,
+            node=own_hid,
+        )
+        _wake_sync_runtimes()
+        deadline = time.monotonic() + float(_HUB_TRANSFER_WAIT_SEC)
+        flipped = False
+        while time.monotonic() < deadline:
+            if target_hid in _hub_rows():
+                flipped = True
+                break
+            time.sleep(0.2)
         h._write_json({
-            "ok": True, "device_id": device_id, "status": "revoked",
-            "transport_revoked": bool(revoked.get("transport_revoked")),
-            "sync_hosts": list(compiled.get("hosts") or []),
+            "ok": True,
+            "hub_host_id": target_hid,
+            "switched": flipped,
+            "pending": not flipped,
         }, 200)
         return True
     if method == "PATCH" and len(parts) == 4 and parts[3] != "sync-config":
@@ -4720,6 +5282,39 @@ def _dispatch(h: Any, method: str) -> bool:
             and parts[4] == "members" and parts[6] == "profile":
         _member_profile_route(h, method, path.rstrip("/"), query)
         return True
+    if clean_path == "/v1/klanker/hub/profile" and method == "GET":
+        if not _check_secret(h, h.relay_secret, query):
+            h.send_error(401, "unauthorized")
+            return True
+        ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+        if ctx.get("kind") == "device" and str(ctx.get("role") or "").lower() != "host":
+            h.send_error(403, "owner host or operator authorization required")
+            return True
+        pair_base = ""
+        bind_host = ""
+        try:
+            pair_base, meta = _remote_pair_url_parts(h)
+            bind_host = str(meta.get("bind_host") or "")
+        except Exception:  # noqa: BLE001
+            pass
+        h._write_json(hub_profile_payload(advertised_url=pair_base, bind_host=bind_host), 200)
+        return True
+    if clean_path == "/v1/klanker/hub/adopt" and method == "POST":
+        if not _check_secret(h, h.relay_secret, query):
+            h.send_error(401, "unauthorized")
+            return True
+        ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
+        body = h._read_json()
+        if body is None:
+            return True
+        res = hub_adopt(
+            body,
+            caller_device_id=str(ctx.get("device_id") or ""),
+            caller_role=str(ctx.get("role") or ""),
+            is_operator=(ctx.get("kind") != "device"),
+        )
+        h._write_json(res, int(res.get("status") or (200 if res.get("ok") else 400)))
+        return True
     if not (path.startswith(_PREFIX) or path == "/v1/onboarding" or path.startswith("/v1/onboarding/")):
         return False
     if not _check_secret(h, h.relay_secret, query):
@@ -4752,6 +5347,54 @@ def _dispatch(h: Any, method: str) -> bool:
     except Exception as exc:
         h.send_error(500, str(exc))
     return True
+
+
+def _sync_workspace_catalog_after_write(h: Any, method: str) -> None:
+    """Propagate newly created or renamed workspace labels to user_ws immediately."""
+    try:
+        raw_path = urllib.parse.urlsplit(str(getattr(h, "path", "") or "")).path.rstrip("/")
+    except Exception:  # noqa: BLE001
+        return
+    parts = raw_path.split("/")
+    if len(parts) < 3 or parts[1] != "v1" or parts[2] != "workspaces":
+        return
+    try:
+        from agents_workspace import Host
+
+        from .ownership import enroll_local_workspaces, owner_uid, upsert_user_workspace
+
+        host_obj = Host.from_env()
+        uid = owner_uid(host_obj, create=False)
+        if not uid:
+            return
+        own_hid = str(host_obj.host_id() or "local")
+        if method == "POST" and len(parts) == 3:
+            enroll_local_workspaces(host_obj, node=own_hid)
+            _wake_sync_runtimes()
+        elif method == "PATCH" and len(parts) == 4 and parts[3]:
+            ws_id = urllib.parse.unquote(parts[3])
+            if not host_obj.workspace_exists(ws_id):
+                return
+            ws = host_obj.workspace(ws_id)
+            label = str(getattr(ws, "label", "") or "").strip()
+            if label:
+                upsert_user_workspace(
+                    host_obj, uid, ws_id,
+                    label=label, force_label=True, node=own_hid,
+                )
+                try:
+                    from .ws_lifecycle import write_workspace_lifecycle
+
+                    write_workspace_lifecycle(
+                        Path(ws.dir), ws_id,
+                        label=label, archived=False, deleted=False,
+                        lifecycle_state="active", node=own_hid,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                _wake_sync_runtimes()
+    except Exception:  # noqa: BLE001 - catalog label sync retries on next reconcile
+        log.debug("post-write workspace label catalog sync skipped", exc_info=True)
 
 
 def handler_class(base: type) -> type:
@@ -4812,6 +5455,7 @@ def handler_class(base: type) -> type:
         def do_POST(self) -> None:
             if not _dispatch(self, "POST"):
                 super().do_POST()
+                _sync_workspace_catalog_after_write(self, "POST")
 
         def do_PUT(self) -> None:
             if not calendar_http.handle(self) and not _dispatch(self, "PUT"):
@@ -4826,6 +5470,7 @@ def handler_class(base: type) -> type:
                 fn = getattr(super(), "do_PATCH", None)
                 if fn is not None:
                     fn()
+                    _sync_workspace_catalog_after_write(self, "PATCH")
                 else:
                     self.send_error(501)
 

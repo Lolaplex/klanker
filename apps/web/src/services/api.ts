@@ -1811,6 +1811,35 @@ export const api = {
     await req(inst, `/v1/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE", headers: headers(inst) }, options);
   },
 
+  /** POST /v1/devices/<target_id>/disconnect — cleanly disconnect a hub link, remote device, or self. */
+  async disconnectOwnerDevice(inst: KlankerInstance, targetId: string, options: ApiRequestOptions = {}): Promise<{ ok: boolean; disconnected?: string }> {
+    return req<{ ok: boolean; disconnected?: string }>(
+      inst,
+      `/v1/devices/${encodeURIComponent(targetId)}/disconnect`,
+      { method: "POST", headers: headers(inst) },
+      options,
+    );
+  },
+
+  /** POST /v1/devices/<target_id>/make-hub — switch the active sync hub to this or another device. */
+  async makeDeviceHub(
+    inst: KlankerInstance,
+    targetId: string,
+    hubUrl?: string,
+    options: ApiRequestOptions = {},
+  ): Promise<{ ok: boolean; hub_host_id?: string; switched?: boolean; pending?: boolean; unchanged?: boolean; error?: string }> {
+    return req<{ ok: boolean; hub_host_id?: string; switched?: boolean; pending?: boolean; unchanged?: boolean; error?: string }>(
+      inst,
+      `/v1/devices/${encodeURIComponent(targetId)}/make-hub`,
+      {
+        method: "POST",
+        headers: headers(inst, Boolean(hubUrl)),
+        ...(hubUrl ? { body: JSON.stringify({ hub_url: hubUrl }) } : {}),
+      },
+      options,
+    );
+  },
+
   /** PATCH /v1/devices/<id> — canonical owner-machine mutation. New relays
    *  route either host_id or device_id; callers pass the most canonical id
    *  they have. */
@@ -3701,6 +3730,7 @@ export const api = {
     token?: string;
     label?: string;
     hub_label?: string;
+    local_advertised_url?: string;
   }): Promise<HubConnectResult> {
     return localRelayJson<HubConnectResult>("/v1/hub/connect", "POST", {
       ...params,
