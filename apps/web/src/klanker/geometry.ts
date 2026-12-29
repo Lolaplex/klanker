@@ -72,5 +72,3 @@ export function tilePath(e: EyeState): string {
   });
   return d;
 }
-
-export const SOLID_TILE = TILE;

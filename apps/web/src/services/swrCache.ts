@@ -297,13 +297,6 @@ function emitInvalidationEvent(target: string, exact: boolean): void {
   for (const cb of Array.from(invalidationListeners)) cb(event);
 }
 
-/** Emit an invalidation signal without deleting cached data. Active
- *  subscribers revalidate; inactive keep-alive panes stay asleep until they
- *  are activated. */
-export function emitInvalidation(target: string, opts: { exact?: boolean } = {}): void {
-  if (!target) return;
-  emitInvalidationEvent(target, opts.exact === true);
-}
 
 export function invalidateSWR(key: string): void {
   if (!key) return;

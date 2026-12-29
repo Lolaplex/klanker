@@ -131,11 +131,11 @@ function captureFetch(): { urls: string[] } {
   return { urls };
 }
 
-test("pendingApproval appends workspace only when explicit", async () => {
+test("pendingApprovals appends workspace only when explicit", async () => {
   const { urls } = captureFetch();
-  await api.pendingApproval(remoteInst, "ws2");
+  await api.pendingApprovals(remoteInst, "ws2");
   assert.equal(urls[0], "http://h:1/v1/approvals?workspace=ws2");
-  await api.pendingApproval(remoteInst);
+  await api.pendingApprovals(remoteInst);
   assert.equal(urls[1], "http://h:1/v1/approvals");
 });
 

@@ -45,7 +45,6 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response | Prom
 
 function reset() {
   lsStore.clear();
-  lsStore.set("klanker.instances_migrated", "1"); // skip legacy LS import path
 }
 
 test("fetchHubLinks/devices/leases GET the local relay and parse rows", async () => {
@@ -679,7 +678,7 @@ test("model pick API preserves a missing user echo as missing", async () => {
   }
 });
 
-test("pendingApproval matches the open chat's session/device, never a foreign ask", async () => {
+test("pendingApprovals matches the open chat's session/device, never a foreign ask", async () => {
   const inst = remoteInst("http://r");
   const { restore } = stubFetch(async (url) => {
     if (url === "http://r/v1/approvals?workspace=w1") {
@@ -695,14 +694,15 @@ test("pendingApproval matches the open chat's session/device, never a foreign as
   });
   try {
     // Session+device filter picks the matching row, not the first.
-    const mine = await api.pendingApproval(inst, "w1", { session: "ses_1", device: "dev-b" });
-    assert.equal(mine?.id, "a-mine");
+    const mine = await api.pendingApprovals(inst, "w1", { session: "ses_1", device: "dev-b" });
+    assert.equal(mine[0]?.id, "a-mine");
+    assert.equal((await api.pendingApproval(inst, "w1", { session: "ses_1", device: "dev-b" }))?.id, "a-mine");
     // A different session on a different device → null (never decide it here).
-    assert.equal(await api.pendingApproval(inst, "w1", { session: "ses_9", device: "dev-c" }), null);
+    assert.deepEqual(await api.pendingApprovals(inst, "w1", { session: "ses_9", device: "dev-c" }), []);
     // Session-only filter still matches.
-    assert.equal((await api.pendingApproval(inst, "w1", { session: "ses_1" }))?.id, "a-mine");
+    assert.equal((await api.pendingApprovals(inst, "w1", { session: "ses_1" }))[0]?.id, "a-mine");
     // No filters → first row (unfiltered legacy behavior).
-    assert.equal((await api.pendingApproval(inst, "w1"))?.id, "a-foreign");
+    assert.equal((await api.pendingApprovals(inst, "w1"))[0]?.id, "a-foreign");
   } finally {
     restore();
   }

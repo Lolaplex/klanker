@@ -66,12 +66,6 @@ export function saveSidebarPrefs(ws: string, prefs: SidebarPrefs): void {
   }
 }
 
-export const timeMs = (iso: string | undefined): number => {
-  if (!iso) return 0;
-  const ts = Date.parse(iso);
-  return Number.isFinite(ts) ? ts : 0;
-};
-
 /** Generic ordered-by-custom-list merge: ids present in `order` first (in
  *  that sequence), then everything else by timestamp desc, then label A–Z.
  *  No item is ever lost, new items append deterministically. */

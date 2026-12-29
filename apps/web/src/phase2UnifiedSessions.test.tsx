@@ -1,13 +1,6 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
 import { describe, it, beforeEach } from "node:test";
-import {
-  normalizeOriginChannel,
-  originMatchesQuery,
-  originSearchText,
-  originShortLabel,
-  sessionOrigin,
-} from "./sessionOrigin.ts";
 import { api } from "./services/api.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
@@ -29,43 +22,6 @@ import type { KlankerInstance } from "./types/klanker.ts";
 beforeEach(() => {
   localStorage.clear();
   document.body.innerHTML = "";
-});
-
-describe("sessionOrigin pure helpers", () => {
-  it("maps every known channel to its readable human label", () => {
-    assert.equal(originShortLabel("telegram"), "Telegram");
-    assert.equal(originShortLabel("discord"), "Discord");
-    assert.equal(originShortLabel("web"), "Web");
-    assert.equal(originShortLabel("acp"), "ACP");
-    assert.equal(originShortLabel("cron"), "Cron");
-    assert.equal(originShortLabel("cli"), "CLI");
-  });
-
-  it("never slices unknown origins into uppercase gibberish", () => {
-    assert.equal(originShortLabel("slack"), "slack");
-    assert.equal(originShortLabel("matrix"), "matrix");
-    assert.equal(originShortLabel("irc"), "irc");
-  });
-
-  it("prefers origin_channel over the legacy channel field", () => {
-    assert.equal(sessionOrigin({ origin_channel: "cron", channel: "telegram" }), "cron");
-    assert.equal(sessionOrigin({ channel: "telegram" }), "telegram");
-    assert.equal(sessionOrigin({}), "");
-  });
-
-  it("normalizes case and whitespace like the relay", () => {
-    assert.equal(normalizeOriginChannel("  Telegram "), "telegram");
-    assert.equal(originShortLabel(" Telegram"), "Telegram");
-  });
-
-  it("matches short labels and raw channel names in search", () => {
-    assert.ok(originMatchesQuery("tg", "telegram"), "`tg` must match telegram");
-    assert.ok(originMatchesQuery("discord", "discord"));
-    assert.ok(originMatchesQuery("cron", "cron"));
-    assert.ok(originMatchesQuery("dc", "discord"), "`dc` must match discord via the short label");
-    assert.ok(!originMatchesQuery("tg", "discord"), "telegram shorthand must not match discord");
-    assert.ok(originSearchText("telegram").includes("tg"));
-  });
 });
 
 describe("api.ts unified-history wire shapes", () => {
@@ -144,7 +100,6 @@ describe("api.ts unified-history wire shapes", () => {
 
   it("listSessions surfaces origin_channel and channel from the wire", async () => {
     lsStore.clear();
-    lsStore.set("klanker.instances_migrated", "1");
     const inst = remoteInst("http://r");
     const { restore } = stubFetch(async (url) => {
       if (url === "http://r/v1/workspaces/w1/personas/nova/sessions") {
@@ -169,57 +124,8 @@ describe("api.ts unified-history wire shapes", () => {
     }
   });
 
-  it("setFavorites POSTs the whole list as {favorites: [...]}", async () => {
-    lsStore.clear();
-    lsStore.set("klanker.instances_migrated", "1");
-    const inst = remoteInst("http://r");
-    const { restore } = stubFetch(async (url, init) => {
-      if (url === "http://r/v1/favorites" && init?.method === "POST") {
-        assert.deepEqual(JSON.parse(String(init.body)), {
-          favorites: [
-            { provider: "echo", model: "m1" },
-            { provider: "acp.devin", model: "swe" },
-          ],
-        });
-        return jsonRes({ ok: true, favorites: [{ provider: "echo", model: "m1" }, { provider: "acp.devin", model: "swe" }] });
-      }
-      return jsonRes({ error: "not found" }, 404);
-    });
-    try {
-      const rows = await api.setFavorites(inst, [
-        { provider: "echo", model: "m1" },
-        { provider: "acp.devin", model: "swe" },
-      ]);
-      assert.equal(rows.length, 2);
-    } finally {
-      restore();
-    }
-  });
-
-  it("deleteFavorite sends DELETE /v1/favorites with provider+model body", async () => {
-    lsStore.clear();
-    lsStore.set("klanker.instances_migrated", "1");
-    const inst = remoteInst("http://r");
-    const { calls, restore } = stubFetch(async (url, init) => {
-      if (url === "http://r/v1/favorites" && init?.method === "DELETE") {
-        assert.deepEqual(JSON.parse(String(init.body)), { provider: "echo", model: "m1" });
-        return jsonRes({ ok: true, favorites: [] });
-      }
-      return jsonRes({ error: "not found" }, 404);
-    });
-    try {
-      const rows = await api.deleteFavorite(inst, "echo", "m1");
-      assert.deepEqual(rows, []);
-      assert.equal(calls.length, 1);
-      assert.equal(calls[0].init?.method, "DELETE");
-    } finally {
-      restore();
-    }
-  });
-
   it("starFavorite keeps the star/unstar POST semantics", async () => {
     lsStore.clear();
-    lsStore.set("klanker.instances_migrated", "1");
     const inst = remoteInst("http://r");
     const { restore } = stubFetch(async (url, init) => {
       if (url === "http://r/v1/favorites" && init?.method === "POST") {

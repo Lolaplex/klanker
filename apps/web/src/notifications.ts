@@ -5,8 +5,6 @@ import type {
   NotificationType,
 } from "./types/klanker";
 
-export const NOTIFICATION_CHANNELS: NotificationChannel[] = ["in_app", "web_push", "desktop", "telegram", "discord"];
-
 export const NOTIFICATION_TYPE_ORDER: NotificationType[] = [
   "approval",
   "reminder",

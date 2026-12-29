@@ -13,7 +13,6 @@ export const deShellTranslations: Record<string, string> = {
   Earlier: "Älter",
   "No chats yet": "Noch keine Chats",
   Topics: "Themen",
-  "All chats": "Alle Chats",
   "No active topics yet": "Noch keine aktiven Themen",
   "Sync stalled": "Sync hängt",
   "Sync stalled — waiting for acknowledgement": "Sync hängt — wartet auf Bestätigung",

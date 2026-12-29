@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - Modules that were never connected: canvas jets, flow v1, lifecycle bus, narrator, frozen share export, wake word and webhook triggers. Wake word and webhook stay open in the challenges.
+- Web: parts nothing opened, among them eight plugin views that were only empty shells (audio booth, books, canvas, home, issues board, node flow, sheet, studio). Their challenges stay open.
 - The embedding choice of the setup (`vectordb_*`). The search does not need it.
 
 ### Added

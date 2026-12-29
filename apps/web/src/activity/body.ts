@@ -1,19 +1,5 @@
 import { S } from "../klanker/geometry.ts";
 
-/**
- * Schema 1 body. Every field is a small integer. Two instances that
- * share these numbers draw the same outline. Paths are not stored.
- *
- * `n`       corners, 3..8
- * `depth`   0 = short points (inner radius 0.58), 255 = no indent
- * `round`   0 = sharp, 255 = the sides are fully consumed. A square
- *           at 255 is a circle.
- * `turn`    0..255. 0 puts a corner at the top. 32 turns a square
- *           so its sides are level (45 degrees).
- * `aspect`  64..192. 128 is square. Lower is taller.
- * `wobble`  0 = regular. Higher varies each radius.
- */
-export const BODY_VERSION = 1;
 
 export interface BodyRecord {
   v: 1;

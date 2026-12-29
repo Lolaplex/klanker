@@ -7,13 +7,6 @@ import {
   parseLaunchDeepLink,
   parseShareTarget,
 } from "./launchDeepLink.ts";
-import {
-  CONTINUUM_MODE_KEY,
-  classifySessionKind,
-  groupPersonaSessions,
-  loadContinuumMode,
-  saveContinuumMode,
-} from "./services/continuumMode.ts";
 
 describe("H0-2 manifest share target and protocol handler", () => {
   it("advertises the canonical GET share target and web+klanker handler", () => {
@@ -98,51 +91,5 @@ describe("parseKlankerProtocolUri", () => {
     assert.equal(link?.persona, "nova");
     assert.equal(link?.draft, "Hello there");
     assert.equal(link?.personaExplicit, true);
-  });
-});
-
-describe("continuum session model", () => {
-  it("classifies explicit missions, side threads, ephemeral rows, and continuum candidates", () => {
-    assert.equal(classifySessionKind({ kind: "mission" }), "mission");
-    assert.equal(classifySessionKind({ kind: "continuum" }), "continuum");
-    assert.equal(classifySessionKind({ parent_session: "ses_main" }), "mission");
-    assert.equal(classifySessionKind({ ephemeral: true }), "mission");
-    assert.equal(classifySessionKind({ id: "legacy" } as never), "continuum");
-  });
-
-  it("uses the oldest durable legacy thread as primary and refiles the rest as missions", () => {
-    const newer = { id: "newer", created_at: "2024-03-01T10:00:00Z" };
-    const older = { id: "older", created_at: "2024-01-01T10:00:00Z" };
-    const scoped = { id: "scoped", kind: "mission", created_at: "2024-04-01T10:00:00Z" };
-    const grouped = groupPersonaSessions([newer, older, scoped], true);
-    assert.equal(grouped.continuum, older);
-    assert.deepEqual(grouped.missions, [newer, scoped]);
-  });
-
-  it("prefers an explicit continuum over older unmarked rows", () => {
-    const older = { id: "older", created_at: "2024-01-01T10:00:00Z" };
-    const explicit = { id: "primary", kind: "continuum", created_at: "2024-03-01T10:00:00Z" };
-    const grouped = groupPersonaSessions([older, explicit], true);
-    assert.equal(grouped.continuum, explicit);
-    assert.deepEqual(grouped.missions, [older]);
-  });
-
-  it("keeps the flat lane when Continuum Mode is disabled", () => {
-    const rows = [{ id: "one" }, { id: "two", kind: "mission" }];
-    assert.deepEqual(groupPersonaSessions(rows, false), { continuum: null, missions: rows });
-  });
-
-  it("persists continuumMode safely through injectable storage", () => {
-    const backing = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => backing.get(key) ?? null,
-      setItem: (key: string, value: string) => { backing.set(key, value); },
-    };
-    assert.equal(loadContinuumMode(storage), false);
-    saveContinuumMode(true, storage);
-    assert.equal(backing.get(CONTINUUM_MODE_KEY), "1");
-    assert.equal(loadContinuumMode(storage), true);
-    saveContinuumMode(false, storage);
-    assert.equal(loadContinuumMode(storage), false);
   });
 });

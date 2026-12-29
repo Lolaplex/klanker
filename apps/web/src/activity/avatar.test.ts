@@ -11,7 +11,6 @@ import { MARK_CATALOG, visualFor } from "./mood.ts";
 import { markMotion, markPaths, markPlace } from "./marks.tsx";
 import { nextSpriteFrame, resolveTrack, spriteCell, spriteFrames, spriteOrigin } from "./sprite.ts";
 import { PersonaAvatar } from "../components/PersonaAvatar.tsx";
-import { ActivityDot } from "../components/ActivityDot.tsx";
 import { MARK_CELLS } from "../klanker/geometry.ts";
 import { INTRO_DURATION, INTRO_TILE_IDS, sampleIntro } from "../klanker/intro.ts";
 import { BlockEngine, poseCarry, poseTransform } from "../klanker/behavior.ts";
@@ -161,11 +160,6 @@ describe("block avatar", () => {
         }
       }
     }
-    const dot = renderToStaticMarkup(React.createElement(ActivityDot, { state: "thinking" }));
-    assert.equal(dot.includes("data-overlay"), false);
-    assert.equal(dot.includes("mask-image"), false);
-    assert.ok(dot.includes("h-1.5"));
-    assert.ok(dot.includes("w-1.5"));
   });
 
   it("turns stack motion off when a sprite sheet says so", () => {
@@ -383,21 +377,6 @@ describe("block avatar", () => {
     assert.equal(engine.busy, false);
     engine.play(["shake"]);
     assert.equal(engine.busy, true);
-  });
-});
-
-describe("session dot", () => {
-  it("uses the same sentence as the avatar and does not draw the block", () => {
-    const html = renderToStaticMarkup(React.createElement(ActivityDot, { state: "thinking" }));
-    assert.ok(html.includes('data-activity-dot="thinking"'));
-    assert.ok(html.includes(`aria-label="${activityLabel("thinking")}"`));
-    assert.equal(html.includes("data-block"), false);
-  });
-
-  it("uses the semantic warning token for an incompatible relay", () => {
-    const html = renderToStaticMarkup(React.createElement(ActivityDot, { state: "incompatible" }));
-    assert.ok(html.includes("bg-warn"));
-    assert.equal(html.includes("bg-amber-500"), false);
   });
 });
 

@@ -1312,10 +1312,6 @@ export const api = {
       }
     }
   },
-
-  loadActiveId(): string | null {
-    return localStorage.getItem(LS_ACTIVE);
-  },
   saveActiveId(id: string | null): void {
     if (id) localStorage.setItem(LS_ACTIVE, id);
     else localStorage.removeItem(LS_ACTIVE);
@@ -1608,18 +1604,6 @@ export const api = {
     );
   },
 
-  async createPersona(inst: KlankerInstance, workspace: string, id: string): Promise<void> {
-    await jsonReq(inst, `/v1/workspaces/${encodeURIComponent(workspace)}/personas`, { id });
-  },
-
-  async deletePersona(inst: KlankerInstance, workspace: string, persona: string, hard = false): Promise<void> {
-    await req(
-      inst,
-      `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}${hard ? "?hard=1" : ""}`,
-      { method: "DELETE", headers: headers(inst) }
-    );
-  },
-
   async listArchivedWorkspaces(inst: KlankerInstance): Promise<ArchivedWorkspaceRow[]> {
     const r = await req<{ workspaces?: WireRow[] }>(inst, "/v1/workspaces/archived", { headers: headers(inst) });
     return (r.workspaces || []).map((row) => ({
@@ -1783,11 +1767,6 @@ export const api = {
     return { ...mapSpecialistRow(workspace, r.specialist), scope };
   },
 
-  /** DELETE /v1/specialists/<id> — remove a scoped specialist. */
-  async deleteSpecialist(inst: KlankerInstance, workspace: string, scope: SpecialistScope, id: string): Promise<void> {
-    const q = `?workspace=${encodeURIComponent(workspace)}&scope=${encodeURIComponent(scope)}`;
-    await req(inst, `/v1/specialists/${encodeURIComponent(id)}${q}`, { method: "DELETE", headers: headers(inst) });
-  },
 
   /** GET /v1/devices — authenticated owner's replicas grouped under the
    *  canonical user-plane uid. */
@@ -1796,10 +1775,6 @@ export const api = {
     return { uid: (r.uid || "").trim(), devices: r.devices || [], workspaces: r.workspaces || [] };
   },
 
-  /** GET /v1/devices — authenticated owner's devices/replicas. */
-  async listOwnerDevices(inst: KlankerInstance): Promise<OwnerDeviceRow[]> {
-    return (await this.listOwnerDeviceFleet(inst)).devices;
-  },
 
   /** POST /v1/devices/<device_id>/revoke — revoke one authenticated-user device. */
   async revokeOwnerDevice(inst: KlankerInstance, deviceId: string, options: ApiRequestOptions = {}): Promise<void> {
@@ -2475,38 +2450,7 @@ export const api = {
     }
   },
 
-  /** Replace the whole favorites list (POST /v1/favorites {favorites: [...]},
-   *  agents-relay#39). Mirrors the result into the same localStorage cache
-   *  starFavorite uses so the offline fallback stays coherent. */
-  async setFavorites(inst: KlankerInstance, favorites: ModelPick[]): Promise<ModelPick[]> {
-    const cacheKey = `klanker.favorites.${inst.id}`;
-    const clean = favorites.filter((f) => f && f.provider);
-    const r = await jsonReq<{ favorites?: ModelPick[] }>(inst, "/v1/favorites", {
-      favorites: clean,
-    });
-    const rows = (r.favorites || []).filter((f) => f && f.provider);
-    try {
-      localStorage.setItem(cacheKey, JSON.stringify(rows));
-    } catch {}
-    return rows;
-  },
 
-  /** Unstar one pick via DELETE /v1/favorites (body or query carries
-   *  provider/model; agents-relay#39). Throws on transport failure — the
-   *  caller decides whether to fall back to the star POST shape. */
-  async deleteFavorite(inst: KlankerInstance, provider: string, model: string): Promise<ModelPick[]> {
-    const cacheKey = `klanker.favorites.${inst.id}`;
-    const r = await req<{ favorites?: ModelPick[] }>(inst, "/v1/favorites", {
-      method: "DELETE",
-      headers: headers(inst, true),
-      body: JSON.stringify({ provider, model }),
-    });
-    const rows = (r.favorites || []).filter((f) => f && f.provider);
-    try {
-      localStorage.setItem(cacheKey, JSON.stringify(rows));
-    } catch {}
-    return rows;
-  },
 
   /** VAPID public key for web push; null when the relay predates push. */
   async pushVapidKey(inst: KlankerInstance): Promise<string | null> {
@@ -2662,11 +2606,6 @@ export const api = {
   async getNotificationPrefs(inst: KlankerInstance): Promise<NotificationPrefs | null> {
     const bundle = await this.getNotificationSettings(inst);
     return bundle ? bundle.prefs : null;
-  },
-
-  async saveNotificationPrefs(inst: KlankerInstance, prefs: Partial<NotificationPrefs>): Promise<NotificationPrefs> {
-    const bundle = await this.saveNotificationSettings(inst, prefs);
-    return bundle.prefs;
   },
 
   /** Session record + trace events; null when unknown. */
@@ -2966,6 +2905,7 @@ export const api = {
 
   // --- approvals (agents-relay#12) -----------------------------------------
 
+
   /** First pending approval matching this chat. When `opts.session` or
    *  `opts.device` is given, rows claiming a DIFFERENT session/device are
    *  skipped — deciding a foreign session's ask under this banner would
@@ -3206,6 +3146,7 @@ export const api = {
     return mapUserProfile(r.user || {});
   },
 
+
   /** PUT /v1/klanker/user — operator-authored user-plane sync policy. The
    *  server owns the fail-closed host-device validation; the client never
    *  treats registry-unknown ids as saveable hosts. */
@@ -3349,12 +3290,6 @@ export const api = {
     if (st.port) localServePort = st.port;
     return st;
   },
-  async serveStop(): Promise<ServeStatus> {
-    const st = await invoke<ServeStatus>("serve_stop");
-    noteProviderEnv(st);
-    if (st.port) localServePort = st.port;
-    return st;
-  },
   async serveAdopt(token: string): Promise<ServeStatus> {
     const trimmed = token.trim();
     const st = await invoke<ServeStatus>("serve_adopt", { token: trimmed });
@@ -3467,24 +3402,9 @@ export const api = {
     const base_url = inst.endpoint?.base_url || "";
     return { instance: inst, base_url, secret, status: serveToProcess(st) };
   },
-
-  async klankerVersion(): Promise<ProvisionStatus> {
-    return invoke<ProvisionStatus>("klanker_version");
-  },
-  async klankerInstall(): Promise<ProvisionStatus> {
-    return invoke<ProvisionStatus>("klanker_install");
-  },
   async klankerUpgrade(): Promise<ProvisionStatus> {
     return invoke<ProvisionStatus>("klanker_upgrade");
   },
-
-  async checkAppUpdates(): Promise<UpdateInfo> {
-    return invoke<UpdateInfo>("check_for_updates");
-  },
-  async installAppUpdate(): Promise<void> {
-    await invoke("install_update");
-  },
-
   // --- Wave 5 Phase 2: /v1/events, pairing, store, capabilities ----------
 
   async getCapabilities(inst: KlankerInstance): Promise<RelayCapabilities> {
@@ -3698,18 +3618,6 @@ export const api = {
     return jsonReq<{ ok: boolean }>(inst, "/v1/providers/secret", { key_env: keyEnv, value });
   },
 
-  /** Tauri-native folder picker — desktop only (caps.spawn). Resolves null
-   *  when the user cancels or the shell is a plain browser. */
-  async pickFolder(title = "Choose folder"): Promise<string | null> {
-    if (!caps.spawn) return null;
-    try {
-      const dir = await (window as unknown as { __TAURI__: { core: { invoke: (c: string, a?: Record<string, unknown>) => Promise<string | null> } } })
-        .__TAURI__.core.invoke("plugin:dialog|open", { options: { directory: true, title } });
-      return typeof dir === "string" && dir ? dir : null;
-    } catch {
-      return null;
-    }
-  },
 
   /** GET /v1/hub/links including klanker#283 owner-link metadata when the
    *  relay serves it. `inst` is optional so the same surface can inspect a
@@ -3971,14 +3879,6 @@ export interface ProvisionStatus {
   uv_path?: string | null;
   klanker_version?: string | null;
   detail?: string | null;
-}
-
-export interface UpdateInfo {
-  available: boolean;
-  current_version: string;
-  version?: string | null;
-  date?: string | null;
-  body?: string | null;
 }
 
 /** Map a desktop serve_status onto the shared ProcessStatus shape. */

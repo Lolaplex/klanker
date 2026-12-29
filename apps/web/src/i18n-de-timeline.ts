@@ -23,7 +23,6 @@ export const deTimelineTranslations: Record<string, string> = {
   "latest turn": "letzter Durchlauf",
   ok: "ok",
   running: "läuft",
-  "session total": "gesamte Sitzung",
   thinking: "Überlegungen",
   turn: "Durchlauf",
   "{count} step": "{count} Schritt",

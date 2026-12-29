@@ -12,5 +12,4 @@ export const deStreamTranslations: Record<string, string> = {
   "This chat could not be moved: {reason}": "Dieser Chat konnte nicht umziehen: {reason}",
   "The computer of this chat has code changes that were not uploaded. Move the chat to {label} anyway? They stay there in the branch {branch}.": "Der Computer dieses Chats hat Code-Änderungen, die nicht hochgeladen sind. Den Chat trotzdem zu {label} holen? Sie bleiben dort im Branch {branch}.",
   "The computer of this chat is off. Move the chat to {label} anyway? Code changes that were not uploaded stay there.": "Der Computer dieses Chats ist aus. Den Chat trotzdem zu {label} holen? Nicht hochgeladene Code-Änderungen bleiben dort.",
-  "Part of this chat was written on another computer without contact. It is now a chat of its own, marked with ↳.": "Ein Teil dieses Chats entstand auf einem anderen Computer ohne Verbindung. Er ist jetzt ein eigener Chat, erkennbar am ↳.",
 };

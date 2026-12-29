@@ -6,7 +6,6 @@ import { createRoot } from "react-dom/client";
 import { PowerComposer, chooseRecorderMimeType } from "./components/PowerComposer.tsx";
 import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
-import { isFilterableOrigin, isInternalOrigin, originShortLabel } from "./sessionOrigin.ts";
 import { runResumableTurn, type TurnEvent } from "./turnStream.ts";
 import { api } from "./services/api.ts";
 import { useChatSync } from "./hooks/useChatSync.ts";
@@ -301,18 +300,6 @@ describe("resumable 409 lease handling and active-run lookup", () => {
 });
 
 describe("session origin cleanup and sidebar filtering", () => {
-  it("uses full readable labels and hides delegate/internal channels from chips", () => {
-    assert.equal(originShortLabel("telegram"), "Telegram");
-    assert.equal(originShortLabel("discord"), "Discord");
-    assert.equal(originShortLabel("cron"), "Cron");
-    assert.equal(originShortLabel("slack"), "slack");
-    assert.equal(originShortLabel("antigravity"), "Imported");
-    assert.equal(isInternalOrigin("delegate"), true);
-    assert.equal(isFilterableOrigin("web"), false);
-    assert.equal(isFilterableOrigin("local"), false);
-    assert.equal(isFilterableOrigin("telegram"), true);
-  });
-
   it("delegate rows are hidden client-side and no cryptic filter chips render", async () => {
     const rows: SessionRow[] = [
       { chatId: "c-del", session: "s-del", label: "delegate thread", pending: false, origin_channel: "delegate" },
