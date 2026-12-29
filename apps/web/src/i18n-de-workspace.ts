@@ -13,7 +13,7 @@ export const deWorkspaceTranslations: Record<string, string> = {
   "setting…": "wird gesetzt…",
   "Set as Home": "Als Home festlegen",
   "Move Home to another workspace before archiving or deleting this one.": "Verschiebe Home in einen anderen Workspace, bevor du diesen archivierst oder löschst.",
-  "Auto-recall memory + repo before each turn": "Memory und Repo vor jedem Turn automatisch abrufen",
+  "Auto-recall memory before each turn": "Memory vor jedem Turn automatisch abrufen",
   "Folders & boundary": "Freigegebene Ordner & Begrenzung",
   "Attached folders stay on this device — turns and the container sandbox may reach them, nothing else.": "Freigegebene Ordner bleiben auf diesem Gerät — nur Turns und die Container-Sandbox können darauf zugreifen.",
   "Workdir lock — turns stay pinned to workspace + attached folders": "Auf Arbeitsordner beschränken — Turns bleiben auf Workspace + Freigegebene Ordner beschränkt",

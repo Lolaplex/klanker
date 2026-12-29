@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Auto-recall finds notes that use other words or another language: a small model names the search terms, in all projects, and small talk searches nothing. `recall.provider` and `recall.model` in the workspace config choose that model, else the model of the chat is asked. Shared rooms get no recall. After 2.5 seconds the turn goes on without it.
+
 ### Added
 - Wired `klanker.image_plugin` (`klanker image serve` MCP server + OpenAI and Gemini HTTP providers wrapping `image_gen.py` + strict-CSP gallery UI) into `klanker.plugins` entry points and artifact pipeline.
 
