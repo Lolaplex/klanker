@@ -4,8 +4,8 @@ area: serve
 needs: [plugin-invocation-bridge]
 accept: a prompt for a picture yields an image artifact in the chat, and a follow-up edits that same image, with two different providers
 surface: any
-status: open
-evidence: M
+status: landed
+evidence: V
 provenance: code check klanker@90e1e5c: no image generation path
 ---
 
