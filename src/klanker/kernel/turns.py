@@ -159,6 +159,7 @@ class TurnManager:
         self.router: Any = LocalTurnRouter(own_host_id)
         self._turns: dict[str, dict[str, Any]] = {}
         self._terminal_published: set[str] = set()
+        self._start_listeners: list[Callable[[dict[str, Any]], None]] = []
 
     # --------------------------------------------------------------
     # registration seams
@@ -179,6 +180,20 @@ class TurnManager:
     def provider(self):
         with self._lock:
             return self._provider
+
+    def on_turn_started(self, callback: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
+        """Register a turn-start listener; returns an idempotent unsubscribe."""
+        with self._lock:
+            self._start_listeners.append(callback)
+
+        def unsubscribe() -> None:
+            with self._lock:
+                try:
+                    self._start_listeners.remove(callback)
+                except ValueError:
+                    pass
+
+        return unsubscribe
 
     # --------------------------------------------------------------
     # snapshot bookkeeping (the turn topic's incremental==recompute shape:
@@ -359,6 +374,19 @@ class TurnManager:
             ) from exc
         with self._lock:
             record["handle"] = handle
+            listeners = list(self._start_listeners)
+        info = {
+            "turn_id": turn_id,
+            "operation_id": operation_id,
+            "workspace_id": workspace_id,
+            "session_id": session_id,
+            "persona_id": persona_id,
+        }
+        for listener in listeners:
+            try:
+                listener(info)
+            except Exception:  # noqa: BLE001 - a failing listener never breaks turn.submit
+                pass
         return {
             "operation_id": operation_id,
             "turn_id": turn_id,

@@ -102,7 +102,7 @@ Declared verbs: **113**.  Real-kernel probe:
 | kernel | `trigger.emit` | ok | pass (1) | pass (1) | pass (1) |
 | kernel | `turn.cancel` | ok | pass (2) | pass (2) | pass (2) |
 | kernel | `turn.steer` | ok | pass (1) | pass (1) | pass (1) |
-| kernel | `turn.submit` | ok | pass (6) | pass (6) | pass (5) |
+| kernel | `turn.submit` | ok | pass (6) | pass (6) | pass (6) |
 | keyring | `keyring.list` | ok | pass (1) | pass (1) | pass (2) |
 | mcp | `mcp.agents` | ok | pass (1) | pass (1) | pass (2) |
 | mcp | `mcp.call` | ok | pass (1) | pass (1) | pass (2) |

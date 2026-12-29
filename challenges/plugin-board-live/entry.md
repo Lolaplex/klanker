@@ -57,4 +57,6 @@ that renders and a reporter that lies both fail the oracle.
   prunes at 120s and reports `dark` — never send `wedged`/`dark` as a
   status (422), they are derived.
 
-Reopened 2026-12-29: `board_presence.py` is a tested library. Nothing reports sessions to a board. Next: start the reporter with the session events of the host.
+Wired & verified 2026-12-29: added `TurnManager.on_turn_started` (`src/klanker/kernel/turns.py`) and `BoardPresenceBridge` (`src/klanker/kernel/board_presence.py`) reusing `PresenceReporter` and mediated `board.board_call` (`LPB_TOKEN` -> `{BOARD_URL}/mcp` `presence`), attached automatically in `abi_http.kernel_for_host()` (`Kernel.attach_board_presence()`, closed in `Kernel.close()`). Real-entrypoint integration tests in `tests/test_board_live_wire.py` and live `klanker serve` verification (claim -> pulse -> disclose + stalled TTL `wedged` with 0 `wedged`/`dark` posts) in `evidence/live-app-run.md` and `evidence/live-board-view.png`.
+
+Still open: it ran against a stand-in board only. Missing is a run against a real board (`BOARD_URL` and `LPB_TOKEN`), and the check that the DID of the host belongs to that token, because the board refuses claims for another DID.

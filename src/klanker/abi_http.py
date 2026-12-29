@@ -62,6 +62,7 @@ def kernel_for_host(host, *, relay_config=None, readiness_probe=None) -> Kernel:
             # wave A5: fold the relay's device/lease/workspace SSE bus into
             # the presence + workshop stream topics.
             kernel.attach_presence_bus()
+            kernel.attach_board_presence()
             _KERNELS[key] = kernel
         return kernel
 
