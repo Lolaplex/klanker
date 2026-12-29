@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Docker image has `poppler-utils`, so scanned PDFs reach models that see images.
 
 ### Fixed
+- Results of finished jobs reach the chat also when `RELAY_SECRET` and `RELAY_WEB_TOKEN` differ. Before, they were refused with 401. Failed jobs no longer count as exchanged results of a team.
 - The search of the web app looks in the open workspace. It always looked in the default one.
 - An empty chat fits a phone without scrolling: the starters stand two by two as on the desktop, and the view starts at the top instead of the end.
 

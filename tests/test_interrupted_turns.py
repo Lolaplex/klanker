@@ -101,3 +101,15 @@ def test_surviving_worker_is_left_alone(run_env, monkeypatch):
     run_env.entry["supervisor"].update_pid("r1", os.getpid())
     assert it.recover_on_boot(run_env.host, base_url="http://x", token="") == 0
     assert run_env.request.exists() and run_env.messages() == []
+
+
+def test_own_api_is_called_with_the_relay_secret(tmp_path, monkeypatch):
+    from klanker.serve_boot import local_api
+
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    monkeypatch.setenv("AGENTS_KEYRING", "0")
+    monkeypatch.setenv("RELAY_WEB_TOKEN", "for-the-browser")
+    monkeypatch.setenv("RELAY_SECRET", "for-the-api")
+    assert local_api(8787) == {"base_url": "http://127.0.0.1:8787", "token": "for-the-api"}
+    monkeypatch.delenv("RELAY_SECRET")
+    assert local_api(8787)["token"] == "for-the-browser"

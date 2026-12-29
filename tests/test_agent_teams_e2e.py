@@ -227,3 +227,12 @@ def test_canceled_or_silent_children_emit_no_team_join(host, ws, conn, lead_env,
     assert len(sent) == 1
     assert sent[0][0]["session"] == LEAD
     assert _team_events(ws.traces, LEAD, "team:join") == []
+
+    # Failed children: an error is no result that was exchanged.
+    five = _delegate(capsys, "helper", "Analyze module E")
+    six = _delegate(capsys, "reviewer", "Audit module F")
+    finish_job(ws, five["task_id"], status="failed", error="HTTP 401")
+    finish_job(ws, six["task_id"], status="failed", error="HTTP 401")
+    assert job_results.deliver_ready(host, send) == 1
+    assert "HTTP 401" in sent[-1][1]
+    assert _team_events(ws.traces, LEAD, "team:join") == []
