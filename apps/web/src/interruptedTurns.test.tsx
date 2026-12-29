@@ -89,3 +89,37 @@ describe("useAutoRestart", () => {
     view.unmount();
   });
 });
+
+describe("usage limit", () => {
+  it("says when it goes on, goes on at once, or not by itself", async () => {
+    const real = globalThis.fetch;
+    const calls: string[] = [];
+    let at = Date.now() / 1000 + 600;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      calls.push(init?.method || "GET");
+      if (init?.method === "DELETE") at = 0;
+      return new Response(JSON.stringify({ ok: true, resume_at: at }), { headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const asked: string[] = [];
+    window.addEventListener("klanker:openui-action", (e) => asked.push((e as CustomEvent<string>).detail));
+    const [message] = eventsToMessages([row("message", 1, { role: "assistant", content: "half\n\n[interrupted]", interrupted: "limit" })]);
+    assert.equal(message.interrupted, "limit");
+    const bubble = (chat?: { session: string }) =>
+      <MessageBubble instance={{ id: "local", name: "k" } as KlankerInstance} message={message} name="k" thinking={false} continueChat={chat} />;
+    const view = await mount(bubble({ session: "s1" }));
+    const find = (id: string) => view.host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+    await wait(20);
+    assert.ok(find("continues-at"));
+    await act(async () => { find("continue-turn")?.click(); });
+    assert.equal(asked.length, 1);
+    await act(async () => { find("continue-not")?.click(); });
+    await wait(20);
+    assert.equal(find("continues-at"), null);
+    assert.ok(find("continue-turn"));
+    assert.deepEqual(calls, ["GET", "DELETE"]);
+    await view.render(bubble());
+    assert.equal(find("continue-turn"), null, "an older message has no button");
+    view.unmount();
+    globalThis.fetch = real;
+  });
+});

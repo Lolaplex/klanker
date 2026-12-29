@@ -168,8 +168,13 @@ def test_a_limit_that_never_ends_is_not_asked_forever(run_env):
     assert rounds == it.LIMIT_TRIES
 
 
-def test_a_limit_that_another_model_took_over_is_none(run_env):
-    run_env.journal.append("r1", "usage_limit", {"type": "usage_limit", "resets_at": time.time() + 60})
-    _say(run_env, "fertig")
-    it.settle("r1", run_env.entry, status="done")
-    assert run_env.messages() == [] and not it.waiting_until(run_env.ws, "s1")
+def test_an_answer_the_agent_stored_itself_still_waits(run_env):
+    from agents_traces.assemble import record_message
+    from agents_traces.store import TraceStore
+
+    store = TraceStore(traces_dir=run_env.ws.traces)
+    record_message("s1", "user", "bau das", store=store)
+    record_message("s1", "assistant", "halb", store=store, metadata_extra={"interrupted": "limit"})
+    _hit_limit(run_env, 600)
+    assert [row[1] for row in run_env.messages()] == ["bau das", "halb"]
+    assert it.waiting_until(run_env.ws, "s1")

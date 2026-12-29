@@ -161,7 +161,7 @@ def continue_due(host: Any, send: Any) -> int:
 
 
 def _limit(run: str, runs_dir: Path) -> dict[str, Any] | None:
-    """The usage limit this run ended with. One that work went on after is none."""
+    """The usage limit this run ended with. Agents report it only when it ends the turn."""
     from agents_relay.run_journal import RunJournal
 
     found = None
@@ -169,7 +169,7 @@ def _limit(run: str, runs_dir: Path) -> dict[str, Any] | None:
         data = row.get("data") if isinstance(row.get("data"), dict) else {}
         if data.get("type") == "usage_limit":
             found = data
-        elif data.get("type") in ("delta", "tool_start", "turn_reset"):
+        elif data.get("type") == "turn_reset":
             found = None
     return found
 

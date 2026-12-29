@@ -2473,6 +2473,7 @@ export function App() {
     let sawTrailer = false;
     let leaseConflict = false;
     let turnFailure = "";
+    let limitText: string | undefined;
     let lastStatus = "";
 
     setStreamStatusFor(bk, null);
@@ -2639,6 +2640,8 @@ export function App() {
                   ),
                 }))
               );
+            } else if (ev.type === "usage_limit") {
+              limitText = ev.text || "";
             } else if (ev.type === "usage") {
               turnTokensIn += ev.tokens_in || 0;
               turnTokensOut += ev.tokens_out || 0;
@@ -2713,6 +2716,7 @@ export function App() {
             turnCostUsd = 0;
             turnModel = "";
             turnFailure = "";
+            limitText = undefined;
             lastEventAt = Date.now();
             setChats((prev) =>
               mapChat(prev, selKey, chatId, (item) => ({
@@ -2813,6 +2817,9 @@ export function App() {
           messages: item.messages.map((m) => {
             if (m.id !== assistantId) return m;
             const thinking = thoughtBuf || undefined;
+            if (limitText !== undefined) {
+              return { ...m, interrupted: "limit" as const, reason: limitText || undefined, thinking, elapsed_ms: Date.now() - started };
+            }
             if (turnFailure) {
               // A nonzero exit with reply text still paints an error — the
               // loop's own "Turn failed:" line reads as an ordinary answer
