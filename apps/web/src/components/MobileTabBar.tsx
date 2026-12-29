@@ -77,7 +77,7 @@ export function MobileTabBar({
       className="flex md:hidden shrink-0 overflow-hidden border-t border-subtle bg-main"
       style={{ paddingBottom: "var(--sab, env(safe-area-inset-bottom, 0px))" }}
     >
-      <div className="flex h-14 w-full items-stretch">
+      <div className="mobile-tab-row flex h-14 w-full items-stretch">
         {shellMode === "chat" ? renderTab({ id: "chats", label: tr("Chats"), icon: MessagesSquare }) : null}
         {core.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
         {favorite ? renderTab({ id: favorite.viewId, label: tr(favorite.label), navEntry: favorite }) : null}

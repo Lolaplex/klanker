@@ -670,7 +670,8 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
       {orchestratorSurface ? (
         <div className="flex-1 overflow-y-auto overscroll-y-contain px-4 py-6 md:px-6" data-testid="orchestrator-intake-shell">
-          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center gap-6">
+          {/* On a phone the mark sits as high as in an empty chat, whatever follows below. */}
+          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center gap-6 max-md:justify-start max-md:pt-[max(0px,calc(50vh-298px-(env(safe-area-inset-top,0px)+var(--sab))/2))]">
             {orchestratorHeader ? (
               <div className="flex flex-col items-center gap-3 text-center">
                 {orchestratorHeader.avatar ? <div className="shrink-0">{orchestratorHeader.avatar}</div> : null}
