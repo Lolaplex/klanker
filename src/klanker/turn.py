@@ -373,8 +373,18 @@ def prepare(args: list[str]) -> None:
 
     ws = Workspace.from_env()
     os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
+    refresh_plugin_tools(ws)
     apply_orchestrator_mode(ws, args)
     arm_job_tools(args)
+
+
+def refresh_plugin_tools(ws) -> None:
+    from .kernel import plugin_server
+
+    try:
+        plugin_server.refresh(ws)
+    except Exception:  # noqa: BLE001 - a turn without a plugin's tools is still a turn
+        log.warning("the tools of the plugins are not up to date", exc_info=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -392,6 +402,7 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     apply_turn_mode_policy(args, workspace=ws)
     risk.begin(message_from_argv(args))
+    refresh_plugin_tools(ws)
     apply_temporary_policy()
     apply_unbounded_env(args)
     apply_actor_plane_env(ws, args)

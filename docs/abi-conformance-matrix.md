@@ -24,17 +24,17 @@ projection.
 
 | column | deferred | fail | forbidden | missing | pass | unmeasured |
 |---|---|---|---|---|---|---|
-| inproc-fake | 12 | 0 | 2 | 14 | 78 | 6 |
-| http-fake | 12 | 0 | 2 | 14 | 78 | 6 |
-| inproc-real | 12 | 0 | 2 | 16 | 79 | 3 |
-| http-serve | 12 | 0 | 2 | 9 | 17 | 72 |
-| cli | 12 | 0 | 2 | 95 | 0 | 3 |
-| desktop-rpc | 7 | 0 | 2 | 9 | 0 | 94 |
-| mcp | 0 | 0 | 0 | 112 | 0 | 0 |
-| TOTAL | 67 | 0 | 12 | 269 | 252 | 184 |
+| inproc-fake | 12 | 0 | 2 | 14 | 78 | 7 |
+| http-fake | 12 | 0 | 2 | 14 | 78 | 7 |
+| inproc-real | 12 | 0 | 2 | 16 | 80 | 3 |
+| http-serve | 12 | 0 | 2 | 9 | 17 | 73 |
+| cli | 12 | 0 | 2 | 96 | 0 | 3 |
+| desktop-rpc | 7 | 0 | 2 | 9 | 0 | 95 |
+| mcp | 0 | 0 | 0 | 113 | 0 | 0 |
+| TOTAL | 67 | 0 | 12 | 271 | 253 | 188 |
 
-Declared verbs: **112**.  Real-kernel probe:
-32 kernel verbs,
+Declared verbs: **113**.  Real-kernel probe:
+33 kernel verbs,
 16 verb packs,
 59 capability ids across
 59 providers.
@@ -91,10 +91,11 @@ Declared verbs: **112**.  Real-kernel probe:
 | kernel | `plugin.install` | ok | pass (2) | pass (2) | missing |
 | kernel | `plugin.list` | ok | pass (1) | pass (1) | missing |
 | kernel | `plugin.reload` | ok | pass (1) | pass (1) | missing |
+| kernel | `plugin.share` | ok | unmeasured | unmeasured | pass (1) |
 | kernel | `plugin.uninstall` | ok | pass (2) | pass (2) | missing |
-| kernel | `state.get` | ok | pass (2) | pass (2) | pass (4) |
+| kernel | `state.get` | ok | pass (2) | pass (2) | pass (5) |
 | kernel | `state.patch` | ok | pass (1) | pass (1) | pass (2) |
-| kernel | `state.set` | ok | pass (5) | pass (5) | pass (7) |
+| kernel | `state.set` | ok | pass (5) | pass (5) | pass (8) |
 | kernel | `stream.subscribe` | ok | pass (8) | pass (8) | pass (7) |
 | kernel | `system.describe` | ok | pass (2) | pass (2) | pass (4) |
 | kernel | `system.health` | ok | pass (2) | pass (3) | pass (2) |
@@ -208,6 +209,7 @@ Declared verbs: **112**.  Real-kernel probe:
 | kernel | `plugin.install` | pass (1) | missing | unmeasured | missing |
 | kernel | `plugin.list` | unmeasured | missing | unmeasured | missing |
 | kernel | `plugin.reload` | unmeasured | missing | unmeasured | missing |
+| kernel | `plugin.share` | unmeasured | missing | unmeasured | missing |
 | kernel | `plugin.uninstall` | unmeasured | missing | unmeasured | missing |
 | kernel | `state.get` | pass (1) | missing | unmeasured | missing |
 | kernel | `state.patch` | unmeasured | missing | unmeasured | missing |

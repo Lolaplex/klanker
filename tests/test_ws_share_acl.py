@@ -159,6 +159,8 @@ def test_handler_graft_consumes_put_and_falls_through(monkeypatch):
     handler itself implements do_PUT and delegates into _dispatch."""
 
     class Base:
+        path = "/v1/x"
+
         def __init__(self):
             self.fell_through = False
             self.error = None
@@ -181,6 +183,8 @@ def test_handler_graft_consumes_put_and_falls_through(monkeypatch):
     assert h2.fell_through is True
 
     class NoPut:
+        path = "/v1/x"
+
         def __init__(self):
             self.error = None
 

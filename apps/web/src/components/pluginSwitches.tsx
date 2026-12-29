@@ -20,11 +20,22 @@ export interface SwitchablePlugin extends PluginRow {
   offered?: boolean;
 }
 
+/** What goes between a person and a workspace they share with others. */
+interface Exchange {
+  /** Their own plugins that are missing here, or `changed` since. */
+  mine: PluginRow[];
+  /** Ids of those only the workspace has. */
+  theirs: string[];
+}
+
+const NOTHING: Exchange = { mine: [], theirs: [] };
+
 /** Every plugin a person can switch on here, installed or offered. A plugin
  *  that runs a program says so first and starts only after they agreed. */
 export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "") {
   const [rows, setRows] = useState<SwitchablePlugin[]>([]);
   const [asking, setAsking] = useState<{ id: string; wanted: PluginPermissions } | null>(null);
+  const [exchange, setExchange] = useState<Exchange>(NOTHING);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
@@ -35,7 +46,8 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
   );
 
   const load = useCallback(async () => {
-    const res = await call<{ plugins?: PluginRow[]; available?: PluginRow[] }>("plugin.list", {});
+    const res = await call<{ plugins?: PluginRow[]; available?: PluginRow[] } & Partial<Exchange>>("plugin.list", {});
+    setExchange({ mine: res?.mine ?? [], theirs: res?.theirs ?? [] });
     return [
       ...(res?.plugins ?? []),
       ...(res?.available ?? []).map((row) => ({ ...row, enabled: false, packaged: true, offered: true })),
@@ -47,6 +59,7 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
     setAsking(null);
     setError("");
     setRows([]);
+    setExchange(NOTHING);
     // A server without plugins answers with an error: then there are none.
     void load().then((next) => { if (live) setRows(next); }).catch(() => {});
     return () => { live = false; };
@@ -79,6 +92,11 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
 
   return useMemo(() => ({
     rows,
+    exchange,
+    share: (id: string, to: "workspace" | "user") => void run(id, async () => {
+      await call("plugin.share", { plugin_id: id, to });
+      setRows(await load());
+    }),
     asking,
     busy,
     error,
@@ -105,7 +123,7 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
       await switchOn(row.id);
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run and switchOn only close over call, load
-  }), [rows, asking, busy, error, call, load]);
+  }), [rows, exchange, asking, busy, error, call, load]);
 }
 
 export type PluginSwitches = ReturnType<typeof usePluginSwitches>;
@@ -115,6 +133,11 @@ export function PluginSwitch({ row, switches }: { row: SwitchablePlugin; switche
   const busy = switches.busy === row.id;
   return (
     <>
+      {!row.packaged && switches.exchange.theirs.includes(row.id) ? (
+        <button type="button" data-testid={`plugin-take-${row.id}`} disabled={busy} onClick={() => switches.share(row.id, "user")} className={surfaceBtnClass}>
+          {tr("Take for me")}
+        </button>
+      ) : null}
       {row.update || row.changed ? (
         <button type="button" data-testid={`plugin-update-${row.id}`} disabled={busy} onClick={() => switches.renew(row)} className={surfaceBtnClass}>
           {row.update ? tr("Update to {version}", { version: row.update }) : tr("Apply changes")}

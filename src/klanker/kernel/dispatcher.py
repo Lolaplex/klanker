@@ -54,6 +54,7 @@ KERNEL_VERBS = [
     "plugin.disable",
     "plugin.uninstall",
     "plugin.reload",
+    "plugin.share",
     "approval.list",
     "approval.get",
     "approval.respond",
@@ -79,6 +80,7 @@ MUTATING_VERBS = {
     "plugin.disable",
     "plugin.uninstall",
     "plugin.reload",
+    "plugin.share",
     "approval.respond",
     "trigger.emit",
 }
@@ -915,7 +917,11 @@ class Kernel:
         self._ensure_plugins(workspace)
         if verb == "plugin.list":
             self._require_keys(params, [], set(), "plugin.list")
-            return self.plugins.list(workspace)
+            result = self.plugins.list(workspace)
+            # The collection of a person is nobody else's business.
+            if grant_allowed(caller, "operator:control-plane"):
+                result.update(self.plugins.exchange(workspace))
+            return result
         if verb == "plugin.install":
             # A2a owns manifest validation + provides registration; A2b slots
             # the L1 compiled-ir gate in before side effects (irSha256 +
@@ -939,7 +945,7 @@ class Kernel:
             row = self.plugins.get(workspace, result["plugin_id"])["plugin"]
             self._plugin_delta("insert", workspace_id, result["plugin_id"], row)
             return result
-        accepts = {"plugin_id", "accept"} if verb == "plugin.enable" else {"plugin_id"}
+        accepts = {"plugin_id"} | {"plugin.enable": {"accept"}, "plugin.share": {"to"}}.get(verb, set())
         self._require_keys(params, ["plugin_id"], accepts, verb)
         plugin_id = params.get("plugin_id")
         if not isinstance(plugin_id, str) or not plugin_id:
@@ -958,6 +964,10 @@ class Kernel:
         if verb == "plugin.uninstall":
             result = self.plugins.uninstall(workspace, plugin_id)
             self._plugin_delta("remove", workspace_id, plugin_id, None)
+            return result
+        if verb == "plugin.share":
+            result = self.plugins.share(workspace, plugin_id, params.get("to"))
+            self._plugin_delta("insert", workspace_id, plugin_id, self.plugins.get(workspace, plugin_id)["plugin"])
             return result
         if verb == "plugin.reload":
             result = self.plugins.reload(workspace, plugin_id, audit=self._capability_audit)

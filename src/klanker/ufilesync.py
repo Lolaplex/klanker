@@ -22,9 +22,11 @@ Lane contract (board #277):
   — generated copies are rejected as write surfaces, never forked silently.
 
 Domain set is deliberately narrow. Workspace planes sync ``rules/``,
-``skills/``, and direct ``schedules/*.json`` manifests. User planes sync
-``rules/``, ``skills/``, ``persona-templates/``, and direct
-``schedules/*.json`` personal-routine manifests. ``modules/`` is excluded:
+``skills/``, ``plugins/``, ``calendars/``, and direct ``schedules/*.json`` manifests. User
+planes sync ``rules/``, ``skills/``, ``plugins/``, ``calendars/``, ``persona-templates/``, and
+direct ``schedules/*.json`` personal-routine manifests. A plugin that brings a
+program runs only from a copy a person agreed to on that very computer
+(``kernel/plugin_server.py``), and that agreement never travels. ``modules/`` is excluded:
 those manifests carry executable Cordis verbs/commands, MCP/A2A wiring, and
 trust-sensitive instructions, so replicating them as inert documents would be
 a remote command/configuration channel rather than file sync. Schedule
@@ -113,9 +115,15 @@ class UfileDomain(NamedTuple):
     max_depth: int | None = None
 
 
+_PLUGINS = UfileDomain("plugins", exclude_names=frozenset({"state.json"}))
+# One event per file. An empty one stands for a deleted event (agents_calendar.own).
+_CALENDARS = UfileDomain("calendars", suffixes=(".ics",), max_depth=1)
+
 WORKSPACE_FILE_DOMAINS = (
     UfileDomain("rules"),
     UfileDomain("skills"),
+    _PLUGINS,
+    _CALENDARS,
     UfileDomain("topics", suffixes=(".md",), max_depth=3),
     UfileDomain(
         "schedules",
@@ -128,6 +136,8 @@ WORKSPACE_FILE_DOMAINS = (
 USER_FILE_DOMAINS = (
     UfileDomain("rules"),
     UfileDomain("skills"),
+    _PLUGINS,
+    _CALENDARS,
     UfileDomain("persona-templates"),
     UfileDomain(
         "specialists",
@@ -433,11 +443,14 @@ def consume_replicated_schedule(conn, rel: str, *, node: str = "",
     as source-file ownership for later scanner deletes.
     """
 
-    schedule_spec = next(spec for spec in WORKSPACE_FILE_DOMAINS
-                         if spec.name == "schedules")
-    if not _spec_accepts(schedule_spec, rel):
-        raise ValueError(f"not a replicable schedule manifest path: {rel!r}")
-    entity = ufile_entity("schedules", rel)
+    return _tombstone(conn, "schedules", rel, node=node, expected_sha256=expected_sha256)
+
+
+def _tombstone(conn, domain: str, rel: str, *, node: str = "", expected_sha256: str) -> bool:
+    spec = next(spec for spec in WORKSPACE_FILE_DOMAINS if spec.name == domain)
+    if not _spec_accepts(spec, rel):
+        raise ValueError(f"not a replicable {domain} path: {rel!r}")
+    entity = ufile_entity(domain, rel)
     node = node or local_node_id()
     ensure_domains(conn)
     own_tx = not conn.in_transaction
@@ -466,9 +479,14 @@ def consume_replicated_schedule(conn, rel: str, *, node: str = "",
 
 def delete_replicated_schedule(conn, rel: str) -> bool:
     """The owner deletes a schedule here that may live on another computer."""
-    current = _current_attrs(conn, ufile_entity("schedules", rel))
-    digest = str(current.get(UFILE_SHA256) or "")
-    return bool(digest) and consume_replicated_schedule(conn, rel, expected_sha256=digest)
+    return delete_replicated_file(conn, "schedules", rel)
+
+
+def delete_replicated_file(conn, domain: str, rel: str) -> bool:
+    """Delete a file that may have been written on another computer."""
+    ensure_domains(conn)
+    digest = str(_current_attrs(conn, ufile_entity(domain, rel)).get(UFILE_SHA256) or "")
+    return bool(digest) and _tombstone(conn, domain, rel, expected_sha256=digest)
 
 
 def project_ufiles(conn, plane_dir: Path, node: str = "",
@@ -1039,3 +1057,15 @@ def render_workspace_ufiles(conn, ws_dir: Path) -> dict:
 
 def render_user_ufiles(conn, user_dir: Path) -> dict:
     return render_ufile_projection(conn, user_dir, domains=USER_FILE_DOMAINS)
+
+
+def render_domain(conn, plane_dir: Path, name: str) -> dict:
+    """Bring the generated copies of one domain up to date."""
+    return render_ufile_projection(
+        conn, plane_dir, domains=[spec for spec in WORKSPACE_FILE_DOMAINS if spec.name == name])
+
+
+def travels(domain: str, rel: str, size: int = 0) -> bool:
+    """Whether the sync would take this file along."""
+    spec = next(spec for spec in WORKSPACE_FILE_DOMAINS if spec.name == domain)
+    return _spec_accepts(spec, rel) and size <= _max_bytes()

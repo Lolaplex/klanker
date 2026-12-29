@@ -14,6 +14,8 @@ guide is complete; you need not look into Klanker's own code.
 Rules of the window
 - No inline scripts, no addresses on the internet, no localStorage. Everything
   it needs lies in dist/. Pictures may also be data: URLs.
+- The app belongs to the person: it is there on all their computers with what it
+  saved. A file may be up to 1 MB.
 - Save with klanker.save, read with klanker.load. Anything the person typed must
   still be there after closing the window.
 - Put text from outside or from the person on the page with textContent, never

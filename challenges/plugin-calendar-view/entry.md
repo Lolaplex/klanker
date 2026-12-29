@@ -11,23 +11,23 @@ provenance: docs/plans/klanker-plugin-architecture.md §12.1 + agents-calendar a
 
 # plugin-calendar-view
 
-The calendar is a **view over `agents-store` data** — it does not own a
-second event database (§12.1, DECIDED). `agents-calendar` is the existing
-package: CalDAV feeler + MCP tools (`calendar.add/list/update/delete`)
-whose config now lives on the user plane (`<uid>/calendar.json`) with a
-shared-workspace privacy gate — team calendars in `<ws>/calendar.json`.
-`text/calendar` (ICS) is import/export interchange only.
+Done: the window shows the week of Klanker's own calendar at once, together
+with one connected CalDAV account or `.ics` feed. Phones and other programs
+use the own calendar through `/caldav/` (`calendar_http.py`,
+`agents_calendar.outside`) with a password of its own, or a link to look only.
 
-## Acceptance
+One event is one `.ics` file. It travels like the other personal files
+(ufile domain `calendars`), so `agents-store` holds and syncs it and there is
+no second event database. A shared workspace has its own calendar and never
+shows the one of a person.
 
-Month/week view (FullCalendar standard bundle, MIT) rendering
-`agents-store` calendar rows for the active workspace; live update when
-an event lands through the MCP tools or sync. ICS import/export only at
-the file affordance edge. In a shared workspace the user-plane calendar
-never renders — the gate from agents-calendar#28 holds in the UI too.
+## Open
 
-## Notes
-
-Provides: `file.explore:calendar`, `file.open:text/calendar`
-(import/export only), `trigger:calendar.event.due`. Personal vs team
-scope comes from the workspace's shared flag — not a UI toggle.
+- An event an agent or a phone adds appears when the window is opened again
+  or the week changes, not live.
+- Month view.
+- More than one connected account.
+- The calendar of a shared workspace to the outside.
+- `file.open:text/calendar`: import of a single `.ics` file.
+- Two versions of one event, changed on two computers at the same time: the
+  later one wins as a whole.

@@ -11,12 +11,15 @@ provenance: src/klanker/kernel/plugins.py
 
 # plugin-scope
 
-Whose is a plugin: the person's, the computer's, or the workspace's? Today it
-lies in one workspace on one computer. What it saves (`klanker.save`) follows
-the workspace to every computer, the plugin itself does not.
+Decided on 2026-12-28 by the maintainer: a plugin belongs to the person. It is
+there in all their own workspaces and on all their computers, with what it
+saved. In a workspace with other people there is only what somebody put into
+it, for everybody there. Built in `src/klanker/kernel/plugin_home.py`.
+
+Open: giving a plugin to people outside the own workspaces, free and with its
+source, in a form that says who made it.
 
 ## Acceptance
 
-The scope is decided by the maintainer and written down here. A plugin built
-or switched on in one place shows up where the decision says, and nowhere else.
-The agreement to run a program never travels: every computer asks for itself.
+The accept line holds between two real computers, not only in the test with
+two host folders (`tests/test_plugin_home.py`).

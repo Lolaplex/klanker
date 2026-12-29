@@ -96,6 +96,8 @@ export interface PluginRow {
   changed?: boolean;
   /** Another version its package offers. */
   update?: string;
+  /** Switched on, but its program still needs a yes on this computer. */
+  waiting?: boolean;
 }
 
 export type PluginOrigin = "first-party" | "workspace";
