@@ -45,36 +45,12 @@ export const SETUP_PAGES = ["model", "host", "agents"] as const;
 
 export type SetupPage = (typeof SETUP_PAGES)[number];
 
-export const SETUP_LABEL: Record<SetupPage, string> = {
-  model: "LLM",
-  host: "Host",
-  agents: "Agents",
-};
-
 export type HostPlace = "" | "local" | "remote";
 
 export const QUESTION_LABEL: Record<QuestionPage, string> = {
   name: "Name",
   goal: "Goal",
 };
-
-export const VOCATION_CHOICES = [
-  { id: "build", label: "Build" },
-  { id: "research", label: "Research" },
-  { id: "write", label: "Write" },
-  { id: "operate", label: "Operate" },
-  { id: "learn", label: "Learn" },
-  { id: "design", label: "Design" },
-] as const;
-
-export const INTEREST_CHOICES = [
-  { id: "code", label: "Code" },
-  { id: "writing", label: "Writing" },
-  { id: "research", label: "Research" },
-  { id: "operations", label: "Operations" },
-  { id: "design", label: "Design" },
-  { id: "data", label: "Data" },
-] as const;
 
 export interface StartAnswers {
   name: string;
@@ -102,10 +78,6 @@ export interface SetupAnswers {
   stt_provider?: string;
   tts_provider?: string;
 }
-
-export const STT_PROVIDER_CHOICES = ["groq", "openai", "local-whisper"] as const;
-export const TTS_PROVIDER_CHOICES = ["groq", "openai", "azure", "local"] as const;
-
 export interface RemoteHostProbe {
   ok: boolean;
   detail: string;
@@ -295,50 +267,6 @@ export function parseSetupGroups(raw: unknown): SetupRailGroup[] | null {
   return out.length > 0 ? out : null;
 }
 
-export const SETUP_RAIL: SetupRailGroup[] = [
-  {
-    title: "Services",
-    rows: [
-      { id: "llm", label: "LLM", page: "model", required: true },
-      { id: "stt", label: "STT" },
-      { id: "tts", label: "TTS" },
-      { id: "mcp", label: "MCP / Skills" },
-      { id: "host", label: "Host", page: "host" },
-    ],
-  },
-  {
-    title: "Agents",
-    rows: [{ id: "agents", label: "Agents", page: "agents" }],
-  },
-  {
-    title: "Channels",
-    rows: [
-      { id: "telegram", label: "Telegram" },
-      { id: "agents-terminal", label: "agents-terminal" },
-      { id: "policies", label: "Policies" },
-      { id: "workflows", label: "Workflows & schedules" },
-    ],
-  },
-];
-
-/**
- * The dot on a rail row. `checks` carries probe outcomes keyed by page;
- * a real row with no probe result is "wait" (not tested) once the flow
- * has touched it and "unset" (not set up) while it is still ahead.
- * Placeholder rows are always "unset".
- */
-export function railRowState(
-  row: SetupRailRow,
-  current: SetupPage,
-  answered: readonly SetupPage[],
-  checks: Partial<Record<SetupPage, CheckStatus>>,
-): CheckStatus | "unset" {
-  if (!row.page) return row.configured ? "wait" : "unset";
-  const probe = checks[row.page];
-  if (probe === "pass" || probe === "fail") return probe;
-  if (row.page === current || answered.includes(row.page) || row.configured) return "wait";
-  return "unset";
-}
 
 /**
  * What a setup submit may persist. The key stays off the onboarding record.
@@ -532,12 +460,6 @@ export function continueLocked(items: readonly SetupCheck[]): boolean {
 
 export function finishLater(items: readonly SetupCheck[], id: string): SetupCheck[] {
   return items.map((item) => (item.id === id && !item.required ? { ...item, later: true } : item));
-}
-
-export function checkStatusLabel(status: CheckStatus): string {
-  if (status === "pass") return "Pass";
-  if (status === "fail") return "Fail";
-  return "Wait";
 }
 
 function isStep(value: string): value is StartStep {

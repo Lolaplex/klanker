@@ -4,7 +4,7 @@ name: turn-dispatch
 repos: [klanker, agents-harness, agents-relay, agents-workspace]
 anchors:
   - klanker:apps/web/src/hostPicker.ts:hostBinding
-  - klanker:apps/web/src/hostPicker.ts:effectiveHost
+  - klanker:apps/web/src/hostPicker.ts:hostBinding
   - klanker:apps/web/src/turnStream.ts:runResumableTurn
   - klanker:src/klanker/session.py:bind_session
   - klanker:src/klanker/remote_dispatch.py:remote_turn_dispatch

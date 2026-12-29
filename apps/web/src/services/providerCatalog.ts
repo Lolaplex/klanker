@@ -427,8 +427,3 @@ export function mergeCodingAgentCatalog(
   }
   return out;
 }
-
-export function isAcpConfigured(rows: ProviderRow[], agentId: string): boolean {
-  const name = `acp.${agentId}`;
-  return rows.some((row) => row.name === name && isAcpProviderRow(row));
-}

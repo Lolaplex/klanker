@@ -39,20 +39,6 @@ export function shouldUseBottomSheet(pointerType?: string): boolean {
   return isCoarsePointer();
 }
 
-let lastPointerType = "";
-
-export function adaptivePointerType(): string {
-  return lastPointerType;
-}
-
-if (typeof window !== "undefined") {
-  const rememberPointer = (event: PointerEvent) => {
-    lastPointerType = event.pointerType || "";
-  };
-  window.addEventListener("pointerdown", rememberPointer, true);
-  window.addEventListener("pointerup", rememberPointer, true);
-}
-
 function renderChildren(children: React.ReactNode | ((helpers: AdaptivePopoverHelpers) => React.ReactNode), helpers: AdaptivePopoverHelpers) {
   return typeof children === "function" ? children(helpers) : children;
 }

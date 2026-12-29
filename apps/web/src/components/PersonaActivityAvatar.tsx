@@ -6,7 +6,6 @@ import { currentFace, manifestFor, subscribeLooks, type BlockLook, type PersonaP
 import { useActivityEnv } from "../activity/context.tsx";
 import { useActivity } from "../hooks/useActivity.ts";
 import { busyKey } from "../chatBuckets.ts";
-import { ActivityDot } from "./ActivityDot.tsx";
 import { PersonaAvatar, type PersonaAvatarProps } from "./PersonaAvatar.tsx";
 
 interface BoundProps {
@@ -76,8 +75,3 @@ export const PersonaActivityAvatar: React.FC<BoundProps & Pick<PersonaAvatarProp
   );
 };
 
-/** Session-row dot driven by the same machine as the cube. */
-export const SessionActivityDot: React.FC<BoundProps> = (props) => {
-  const snap = useBound(props);
-  return <ActivityDot state={snap.shown} />;
-};

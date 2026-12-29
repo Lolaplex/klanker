@@ -17,14 +17,6 @@ export interface AmbientContextPayload {
   source_app?: string;
 }
 
-export interface AmbientShortcutPayload {
-  togglePill?: string;
-  toggle_pill?: string;
-  dictate?: string;
-  readAloud?: string;
-  read_aloud?: string;
-}
-
 /** Capture selection/window context from the OS — invoked strictly when the
  *  user explicitly summons the pill, never in the background. Null outside
  *  Tauri or when nothing is selected. */
@@ -33,16 +25,6 @@ export async function ambientCaptureContext(): Promise<AmbientContextPayload | n
   if (!invoke) return null;
   try {
     return (await invoke("ambient_capture_context")) as AmbientContextPayload | null;
-  } catch {
-    return null;
-  }
-}
-
-export async function getAmbientShortcuts(): Promise<AmbientShortcutPayload | null> {
-  const invoke = tauriInvoke();
-  if (!invoke) return null;
-  try {
-    return (await invoke("ambient_shortcuts")) as AmbientShortcutPayload;
   } catch {
     return null;
   }

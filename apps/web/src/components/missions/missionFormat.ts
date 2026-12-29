@@ -19,12 +19,7 @@ export function clipText(text: string, max = 180): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
-const OPEN_STATUSES = new Set(["active", "waiting", "blocked"]);
 const BLOCKED_STATUSES = new Set(["blocked", "waiting"]);
-
-export function isOpenMission(mission: Mission): boolean {
-  return OPEN_STATUSES.has((mission.meta.status || "").toLowerCase());
-}
 
 export function isBlockedMission(mission: Mission): boolean {
   return BLOCKED_STATUSES.has((mission.meta.status || "").toLowerCase());

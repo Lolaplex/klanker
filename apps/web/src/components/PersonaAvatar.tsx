@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { activityLabel } from "../activity/copy.ts";
-import { blocksManifest, drawnRenderer, resolveBody, stackMoves, type BlockLook } from "../activity/appearance.ts";
+import { drawnRenderer, resolveBody, stackMoves, type BlockLook } from "../activity/appearance.ts";
 import { QUIET_SLEEP_MS, visualFor, type OverlayMark } from "../activity/mood.ts";
 import { MarkGlyph, markPlace } from "../activity/marks.tsx";
 import { prefersReducedMotion } from "../klanker/ticker.ts";
@@ -184,7 +184,3 @@ export const PersonaAvatar: React.FC<PersonaAvatarProps> = React.memo(function P
     </span>
   );
 });
-
-export function avatarManifest(look: BlockLook): AnimationManifest {
-  return blocksManifest(look);
-}

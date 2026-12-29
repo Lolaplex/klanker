@@ -11,21 +11,10 @@
  * and look targets do not jump. Blinks are applied after smoothing so
  * they stay crisp.
  */
-import { S, tilePath } from "./geometry.ts";
+import { S } from "./geometry.ts";
 import { blink, BLINK_DUR, lerp, smooth, spring, type V2 } from "./ease.ts";
 
 export type Mood = "idle" | "listening" | "thinking" | "working" | "happy" | "alert" | "sleeping" | "offline";
-
-export const MOODS: readonly Mood[] = [
-  "idle",
-  "listening",
-  "thinking",
-  "working",
-  "happy",
-  "alert",
-  "sleeping",
-  "offline",
-];
 
 export type ActionName =
   | "blink"
@@ -416,8 +405,4 @@ export function poseTransform(p: Pose): string {
 /** Translation only. A mark rides the hop, the bob, and the shake, and keeps its shape. */
 export function poseCarry(p: Pose): string {
   return `translate(${n4(p.tx)} ${n4(p.ty)})`;
-}
-
-export function posePath(p: Pose, eyeScale = 1): string {
-  return tilePath({ l: p.l, r: p.r, gx: p.gx, gy: p.gy, size: p.size * eyeScale });
 }

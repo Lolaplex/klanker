@@ -15,12 +15,6 @@ export const surfaceBtnPrimaryClass =
 export const surfaceIconBtnClass =
   "inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-md border border-subtle bg-transparent text-ink-secondary transition-colors hover:border-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50";
 
-export const surfacePillClass =
-  "rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider";
-
-export const surfaceCardClass =
-  "rounded-lg border border-subtle bg-surface/60 transition-colors hover:bg-hover/60";
-
 export const surfaceInputClass =
   "min-w-0 flex-1 rounded-md border border-subtle bg-transparent px-2.5 py-1.5 text-[11px] font-mono text-ink-primary placeholder:text-ink-dim focus:border-strong focus:outline-none";
 

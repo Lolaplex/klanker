@@ -271,11 +271,6 @@ export function bindingText(b: HostBinding): string {
   return `unbound (default: ${b.label || b.host || "local"})`;
 }
 
-/** Effective execution host for provider scoping: the session binding,
- *  else the ws default host. "" means "this relay" (local). */
-export function effectiveHost(b: HostBinding): string {
-  return b.host || "";
-}
 
 /** Where the provider/model picker reads its manifest from. */
 export type ProviderScope =

@@ -206,9 +206,9 @@ describe("W31 notification relay API", () => {
       assert.equal(bundle?.channel_status?.telegram?.configured, true);
       assert.equal(bundle?.host?.label, "VPS");
       const patch = { channels: { ...prefsFixture().channels, telegram: true, discord: true } };
-      const saved = await api.saveNotificationPrefs(inst, patch);
-      assert.equal(saved.channels.telegram, true);
-      assert.equal(saved.channels.discord, true, "PUT response .prefs envelope must preserve discord=true");
+      const saved = await api.saveNotificationSettings(inst, patch);
+      assert.equal(saved.prefs.channels.telegram, true);
+      assert.equal(saved.prefs.channels.discord, true, "PUT response .prefs envelope must preserve discord=true");
       const put = calls.find((c) => c.method === "PUT");
       assert.deepEqual(put?.body, patch);
       await api.pushUnsubscribe(inst, "https://push.example/sub/1", "alpha");

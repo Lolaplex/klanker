@@ -91,8 +91,3 @@ export function buildAmbientPrompt(input: string, mode: AmbientTurnMode, context
   return parts.filter((p) => p.length > 0).join("\n\n");
 }
 
-/** Displayed user-facing text stays clean: the ambient context is transport,
- *  not something the user typed. */
-export function ambientEchoText(input: string): string {
-  return input.trim();
-}
