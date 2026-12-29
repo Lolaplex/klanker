@@ -203,7 +203,7 @@ export function WsRecordsPanel({ instance, workspace }: PanelProps) {
               <button
                 key={kind}
                 type="button"
-                className={`${btnClass} ${storeKind === kind ? "bg-accent text-accent-ink" : ""}`}
+                className={`${btnClass} ${storeKind === kind ? "!bg-accent !text-accent-ink" : ""}`}
                 onClick={() => setStoreKind(kind)}
               >
                 {t(kind)}
