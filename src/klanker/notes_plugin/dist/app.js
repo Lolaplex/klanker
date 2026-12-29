@@ -156,6 +156,49 @@
   }
 
   // ------------------------------------------------------------------
+  // i18n
+  const TEXT = {
+    en: {
+      title: "Notes",
+      newNote: "New note",
+      empty: "Select or create a note.",
+      placeholder: "Write markdown here…",
+      untitled: "Untitled",
+      saved: "saved",
+      unsaved: "unsaved changes",
+      saving: "saving…",
+      merged: "merged concurrent edit",
+      deleteCanceled: "updated remotely — delete canceled",
+      deleteBtn: "Delete",
+      lastSavedTitle: "Last saved",
+      saveFailed: "save failed",
+      createFailed: "create failed",
+      deleteFailed: "delete failed",
+      loadFailed: "load failed",
+    },
+    de: {
+      title: "Notizen",
+      newNote: "Neue Notiz",
+      empty: "Notiz auswählen oder erstellen.",
+      placeholder: "Hier schreiben…",
+      untitled: "Ohne Titel",
+      saved: "Gespeichert",
+      unsaved: "Ungespeicherte Änderungen",
+      saving: "Speichert…",
+      merged: "Gleichzeitige Änderung zusammengeführt",
+      deleteCanceled: "Auf anderem Gerät geändert — Löschen abgebrochen",
+      deleteBtn: "Löschen",
+      lastSavedTitle: "Zuletzt gespeichert",
+      saveFailed: "Speichern fehlgeschlagen",
+      createFailed: "Erstellen fehlgeschlagen",
+      deleteFailed: "Löschen fehlgeschlagen",
+      loadFailed: "Laden fehlgeschlagen",
+    },
+  };
+  let lang = "en";
+  let t = TEXT.en;
+
+  // ------------------------------------------------------------------
   // state
   const notes = new Map(); // noteId -> { rev, value }
   let current = null;      // open note id
@@ -163,6 +206,7 @@
   let baseText = "";       // synced text before current unsaved edits
   let dirtySince = null;   // timestamp of first unsaved edit
   let writing = false;
+  let inFlightSave = null; // Promise of the currently running save
   let saveTimer = null;
 
   // ------------------------------------------------------------------
@@ -173,6 +217,18 @@
   const lastSaved = document.getElementById("last-saved");
   const deleteBtn = document.getElementById("delete-note");
   const newBtn = document.getElementById("new-note");
+
+  function applyLabels() {
+    const h1 = document.querySelector?.("#sidebar header h1");
+    if (h1) h1.textContent = t.title;
+    if (newBtn) newBtn.title = t.newNote;
+    const emptyEl = document.getElementById("empty");
+    if (emptyEl) emptyEl.textContent = t.empty;
+    if (editor) editor.placeholder = t.placeholder;
+    if (deleteBtn) deleteBtn.textContent = t.deleteBtn;
+    if (lastSaved) lastSaved.title = t.lastSavedTitle;
+    document.title = t.title;
+  }
 
   const isTombstone = (value) => value === null || (value && value.deleted === true);
 
@@ -188,7 +244,7 @@
 
   function noteTitle(record) {
     const first = (record.text || "").split("\n").find((l) => l.trim());
-    return record.title || (first ? first.trim().slice(0, 60) : "Untitled");
+    return record.title || (first ? first.trim().slice(0, 60) : t.untitled);
   }
 
   function renderSidebar() {
@@ -201,7 +257,7 @@
       when.className = "when";
       when.textContent = (note.updated_at || "").slice(0, 16).replace("T", " ");
       li.appendChild(when);
-      li.addEventListener("click", () => openNote(note.id));
+      li.addEventListener("click", () => { void openNote(note.id); });
       listEl.appendChild(li);
     }
   }
@@ -214,10 +270,10 @@
       return;
     }
     if (dirtySince) {
-      saveState.textContent = "unsaved changes";
+      saveState.textContent = writing ? t.saving : t.unsaved;
       saveState.classList.add("dirty");
     } else if (!saveState.dataset.flash) {
-      saveState.textContent = "saved";
+      saveState.textContent = t.saved;
       saveState.classList.remove("dirty");
     }
     const entry = notes.get(current);
@@ -240,7 +296,10 @@
     document.body.classList.toggle("no-selection", !current);
   }
 
-  function openNote(id) {
+  async function openNote(id) {
+    if (current && current !== id && (dirtySince || inFlightSave || saveTimer)) {
+      await flushSave();
+    }
     const entry = notes.get(id);
     if (!entry || isTombstone(entry.value)) return;
     current = id;
@@ -299,49 +358,94 @@
   // ------------------------------------------------------------------
   // save path with conflict retry + lossless merge
   async function saveCurrent() {
-    if (!current || !dirtySince || writing) return;
+    if (!current || !dirtySince || writing) return false;
     writing = true;
-    const id = current;
-    const localText = editor.value;
-    const base = baseText;
-    try {
-      let rev = currentRev;
-      let text = localText;
-      let merged = false;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const record = { id, title: null, text, updated_at: now() };
-        try {
-          const res = await bridge.save(noteKey(id), record, rev);
-          notes.set(id, { rev: res.rev, value: record });
-          if (id === current) {
-            currentRev = res.rev;
-            baseText = text;
-            dirtySince = null;
-            if (merged) {
-              editor.value = text;
-              flashStatus("merged concurrent edit");
+    const run = (async () => {
+      const id = current;
+      const sentText = editor.value;
+      const base = baseText;
+      let ok = false;
+      try {
+        let rev = currentRev;
+        let text = sentText;
+        let merged = false;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const record = { id, title: null, text, updated_at: now() };
+          try {
+            const res = await bridge.save(noteKey(id), record, rev);
+            notes.set(id, { rev: res.rev, value: record });
+            ok = true;
+            if (id === current) {
+              currentRev = res.rev;
+              baseText = text;
+              const typedWhileSaving = editor.value !== sentText;
+              if (!typedWhileSaving) {
+                dirtySince = null;
+                if (merged) {
+                  editor.value = text;
+                  flashStatus(t.merged);
+                }
+              } else {
+                // user kept typing during the save — never drop those
+                // keystrokes and never clear the dirty flag
+                dirtySince = dirtySince || Date.now();
+                if (merged) {
+                  editor.value = mergeTexts(sentText, editor.value, text);
+                  flashStatus(t.merged);
+                }
+              }
             }
+            renderSidebar();
+            renderStatus();
+            break;
+          } catch (err) {
+            if (err && err.code === "conflict" && attempt < 2) {
+              const remote = await bridge.load(noteKey(id));
+              const remoteValue = remote.value;
+              const remoteText = (remoteValue && remoteValue.text) || "";
+              text = mergeTexts(base, text, remoteText);
+              rev = remote.rev;
+              merged = true;
+              continue;
+            }
+            throw err;
           }
-          renderSidebar();
-          renderStatus();
-          return;
-        } catch (err) {
-          if (err && err.code === "conflict" && attempt < 2) {
-            const remote = await bridge.load(noteKey(id));
-            const remoteValue = remote.value;
-            const remoteText = (remoteValue && remoteValue.text) || "";
-            text = mergeTexts(base, text, remoteText);
-            rev = remote.rev;
-            merged = true;
-            continue;
-          }
-          throw err;
         }
+      } catch (err) {
+        flashStatus(`${t.saveFailed}: ${err.message || err}`);
+      } finally {
+        writing = false;
+        inFlightSave = null;
+        renderStatus();
       }
-    } catch (err) {
-      flashStatus(`save failed: ${err.message || err}`);
-    } finally {
-      writing = false;
+      if (ok && id === current && dirtySince) {
+        // unsaved tail typed while the save ran — persist it now
+        scheduleSave();
+      }
+      return ok;
+    })();
+    inFlightSave = run;
+    return await run;
+  }
+
+  async function flushSave() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    while (inFlightSave) {
+      try { await inFlightSave; } catch { /* error already surfaced */ }
+    }
+    let guard = 0;
+    while (current && dirtySince && guard < 10) {
+      const beforeText = current === null ? "" : editor.value;
+      const ok = await saveCurrent();
+      guard += 1;
+      if (!ok) break;
+      if (dirtySince && editor.value === beforeText && baseText === editor.value) break; // no progress — avoid loop
+      while (inFlightSave) {
+        try { await inFlightSave; } catch { /* surfaced */ }
+      }
     }
   }
 
@@ -360,16 +464,17 @@
   // ------------------------------------------------------------------
   // create / delete
   newBtn.addEventListener("click", async () => {
+    await flushSave();
     const id = newId();
     const record = { id, title: null, text: "", updated_at: now() };
     try {
       const res = await bridge.save(noteKey(id), record, 0);
       notes.set(id, { rev: res.rev, value: record });
       renderSidebar();
-      openNote(id);
+      await openNote(id);
       editor.focus();
     } catch (err) {
-      flashStatus(`create failed: ${err.message || err}`);
+      flashStatus(`${t.createFailed}: ${err.message || err}`);
     }
   });
 
@@ -405,9 +510,9 @@
             renderStatus();
           }
         } catch { /* fall through to status flash */ }
-        flashStatus("updated remotely — delete canceled");
+        flashStatus(t.deleteCanceled);
       } else {
-        flashStatus(`delete failed: ${err.message || err}`);
+        flashStatus(`${t.deleteFailed}: ${err.message || err}`);
       }
     }
   });
@@ -449,6 +554,9 @@
     if (!ctx || typeof ctx !== "object") return;
     try {
       if (ctx.lang) document.documentElement.lang = String(ctx.lang);
+      lang = String(ctx.lang || "en");
+      t = TEXT[lang.slice(0, 2)] || TEXT.en;
+      applyLabels();
       if (ctx.theme === "light") document.documentElement.classList.add("light");
       if (ctx.theme === "dark") document.documentElement.classList.remove("light");
       if (ctx.colors && typeof ctx.colors === "object") {
@@ -471,6 +579,7 @@
   // ------------------------------------------------------------------
   // startup
   async function start() {
+    applyLabels();
     if (bridge.isBridge && typeof bridge.context === "function") {
       try {
         applyUiContext(await bridge.context());
@@ -480,12 +589,19 @@
       const { rows } = await bridge.list(KEY_PREFIX);
       applyRows(rows);
     } catch (err) {
-      flashStatus(`load failed: ${err.message || err}`);
+      flashStatus(`${t.loadFailed}: ${err.message || err}`);
     }
     const visible = visibleNotes();
     if (visible.length) openNote(visible[0].id);
     else { showSelection(); renderStatus(); }
   }
+
+  // flush pending edits before the tab closes or hides
+  addEventListener("pagehide", () => { void flushSave(); });
+  addEventListener("beforeunload", () => { void flushSave(); });
+  document.addEventListener?.("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void flushSave();
+  });
 
   start();
 })();

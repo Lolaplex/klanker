@@ -543,3 +543,245 @@ test("notes_plugin dist/app.js handles array synced.delta and lossless conflict 
   assert.ok(converged.includes("Shell addition"), "shell edit lost");
   assert.equal(els.editor.value, converged);
 });
+
+async function bootNotesApp(opts: {
+  lang?: string;
+  initialRows?: Record<string, { rev: number; value: any }>;
+  deferSet?: () => { promise: Promise<void>; release: () => void } | null;
+} = {}) {
+  const fs = await import("node:fs");
+  const url = await import("node:url");
+  const vm = await import("node:vm");
+  const source = fs.readFileSync(
+    url.fileURLToPath(new URL("../../../src/klanker/notes_plugin/dist/app.js", import.meta.url)),
+    "utf-8",
+  );
+  const rows = new Map<string, { rev: number; value: any }>(Object.entries(opts.initialRows ?? {}));
+  const winListeners: Record<string, Array<(ev: any) => void>> = {};
+  const docListeners: Record<string, Array<(ev: any) => void>> = {};
+  const makeEl = () => {
+    let text = "";
+    const el: any = {
+      get textContent() { return text; },
+      set textContent(v: string) { text = String(v ?? ""); this.children = []; },
+      value: "",
+      title: "",
+      placeholder: "",
+      className: "",
+      dataset: {} as Record<string, string>,
+      children: [] as any[],
+      listeners: {} as Record<string, Array<() => void>>,
+      classList: {
+        set: new Set<string>(),
+        add(c: string) { this.set.add(c); },
+        remove(c: string) { this.set.delete(c); },
+        toggle(c: string, on?: boolean) { if (on) this.set.add(c); else this.set.delete(c); },
+      },
+      style: { props: {} as Record<string, string>, setProperty(k: string, v: string) { this.props[k] = v; } },
+      appendChild(child: any) { this.children.push(child); return child; },
+      addEventListener(ev: string, fn: () => void) { (this.listeners[ev] ??= []).push(fn); },
+      focus() {},
+    };
+    return el;
+  };
+  const els: Record<string, any> = {
+    "note-list": makeEl(),
+    editor: makeEl(),
+    "save-state": makeEl(),
+    "last-saved": makeEl(),
+    "delete-note": makeEl(),
+    "new-note": makeEl(),
+    empty: makeEl(),
+    "sidebar-title": makeEl(),
+  };
+  const body = makeEl();
+  const docEl = makeEl();
+  const parentWin: any = {};
+  const dispatchFromParent = (data: unknown) => {
+    for (const fn of winListeners.message ?? []) fn({ source: parentWin, data });
+  };
+  let nextUuid = 0;
+  const setCalls: any[] = [];
+  parentWin.postMessage = (msg: any) => {
+    const reply = (result?: unknown, error?: unknown) =>
+      queueMicrotask(() => dispatchFromParent({ id: msg.id, result, error }));
+    if (msg.method === "ui.context") {
+      return reply({ lang: opts.lang ?? "en", theme: "dark", colors: { "bg-main": "rgb(0, 0, 0)" } });
+    }
+    if (msg.method === "synced.list") {
+      const prefix = String(msg.params?.prefix ?? "");
+      const out: Record<string, { rev: number; value: any }> = {};
+      for (const [k, v] of rows) if (k.startsWith(prefix)) out[k] = v;
+      return reply({ rows: out });
+    }
+    if (msg.method === "synced.get") {
+      const cur = rows.get(msg.params.key);
+      return reply(cur ? { value: cur.value, rev: cur.rev } : { value: null, rev: 0 });
+    }
+    if (msg.method === "synced.set") {
+      setCalls.push(msg.params);
+      const run = () => {
+        const cur = rows.get(msg.params.key);
+        const curRev = cur?.rev ?? 0;
+        if (msg.params.expectedRev !== undefined && msg.params.expectedRev !== curRev) {
+          return reply(undefined, { code: "conflict", message: "rev mismatch", details: { actual_rev: curRev } });
+        }
+        const nextRev = curRev + 1;
+        rows.set(msg.params.key, { rev: nextRev, value: msg.params.value });
+        return reply({ rev: nextRev });
+      };
+      const gate = opts.deferSet?.();
+      if (gate) { void gate.promise.then(run); return; }
+      return run();
+    }
+    return reply(undefined, `unknown ${msg.method}`);
+  };
+  const timers = new Map<number, () => void>();
+  let nextTimerId = 1;
+  const doc: any = {
+    documentElement: docEl,
+    body,
+    visibilityState: "visible",
+    getElementById: (id: string) => els[id],
+    querySelector: (sel: string) => (sel === "#sidebar header h1" ? els["sidebar-title"] : null),
+    createElement: () => makeEl(),
+    addEventListener: (t: string, fn: (ev: any) => void) => { (docListeners[t] ??= []).push(fn); },
+  };
+  const ctx: any = {
+    window: { self: {}, top: {} },
+    parent: parentWin,
+    document: doc,
+    addEventListener: (t: string, fn: (ev: any) => void) => { (winListeners[t] ??= []).push(fn); },
+    setTimeout: (fn: () => void, ms: number) => {
+      if (ms === 800) {
+        const id = nextTimerId++;
+        timers.set(id, fn);
+        return id;
+      }
+      return 0;
+    },
+    clearTimeout: (id: number) => { timers.delete(id); },
+    crypto: { randomUUID: () => `uuid-${++nextUuid}` },
+  };
+  vm.runInNewContext(source, ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  return {
+    rows,
+    els,
+    doc,
+    timers,
+    setCalls,
+    winListeners,
+    docListeners,
+    dispatchFromParent,
+    type(text: string) {
+      els.editor.value = text;
+      for (const fn of els.editor.listeners.input ?? []) fn();
+    },
+    fireDebounce() {
+      const entries = [...timers.entries()];
+      timers.clear();
+      for (const [, fn] of entries) fn();
+    },
+  };
+}
+
+test("notes_plugin: typing while saveCurrent is in flight keeps new text and re-saves it (normal and merge)", async () => {
+  let hold: { promise: Promise<void>; release: () => void } | null = null;
+  const armHold = () => {
+    let release!: () => void;
+    const promise = new Promise<void>((r) => { release = r; });
+    hold = { promise, release };
+    return hold;
+  };
+  const app = await bootNotesApp({
+    initialRows: {
+      "note:a": { rev: 1, value: { id: "a", title: "A", text: "v1", updated_at: "2026-12-29T12:00:00Z" } },
+    },
+    deferSet: () => {
+      const g = hold;
+      hold = null;
+      return g;
+    },
+  });
+
+  // Case 1: normal save in flight while user keeps typing -> new tail must NOT be dropped.
+  app.type("v1 first");
+  const g1 = armHold();
+  app.fireDebounce();
+  await waitFor(() => app.setCalls.length === 1, "first synced.set in flight");
+  app.type("v1 first + typed during save");
+  g1.release();
+  await waitFor(() => (app.rows.get("note:a")?.rev ?? 0) === 2 && app.timers.size > 0, "first save settles and schedules follow-up");
+  // Fire the scheduled follow-up debounce so tail lands in rev 3.
+  app.fireDebounce();
+  await waitFor(() => (app.rows.get("note:a")?.rev ?? 0) === 3 && app.els["save-state"].textContent === "saved", "follow-up save persists in-flight typing");
+  assert.equal(app.rows.get("note:a")!.value.text, "v1 first + typed during save");
+  assert.equal(app.els.editor.value, "v1 first + typed during save");
+
+  // Case 2: conflict merge in flight while user keeps typing -> BOTH remote, first edit, and new typing survive.
+  app.rows.set("note:a", {
+    rev: 4,
+    value: { id: "a", title: "A", text: "v1 first + typed during save\nremote line", updated_at: "2026-12-29T12:01:00Z" },
+  });
+  app.type("v1 first + typed during save\nlocal A");
+  const g2 = armHold();
+  app.fireDebounce();
+  await waitFor(() => app.setCalls.length >= 3, "conflicting save in flight");
+  app.type("v1 first + typed during save\nlocal A + typed during merge");
+  g2.release();
+  await waitFor(() => (app.rows.get("note:a")?.rev ?? 0) >= 5 && app.timers.size > 0, "merged save settles and schedules follow-up");
+  app.fireDebounce();
+  await waitFor(
+    () => (app.rows.get("note:a")?.value.text ?? "").includes("typed during merge"),
+    "in-flight typing during merge re-saved",
+  );
+  const finalText = app.rows.get("note:a")!.value.text;
+  assert.ok(finalText.includes("remote line"), "remote line lost");
+  assert.ok(finalText.includes("typed during merge"), "in-flight edit during merge lost");
+  assert.equal(app.els.editor.value, finalText);
+});
+
+test("notes_plugin: switching note or creating new note within 800ms flushes unsaved edits", async () => {
+  const app = await bootNotesApp({
+    initialRows: {
+      "note:a": { rev: 1, value: { id: "a", title: "Alpha", text: "alpha v1", updated_at: "2026-12-29T12:02:00Z" } },
+      "note:b": { rev: 1, value: { id: "b", title: "Beta", text: "beta v1", updated_at: "2026-12-29T12:01:00Z" } },
+    },
+  });
+  assert.equal(app.els.editor.value, "alpha v1");
+
+  // Type without firing the 800ms debounce, then immediately click Beta in sidebar.
+  app.type("alpha unsaved before switch");
+  const betaLi = app.els["note-list"].children[1];
+  for (const fn of betaLi.listeners.click ?? []) fn();
+  await waitFor(() => (app.rows.get("note:a")?.rev ?? 0) === 2 && app.els.editor.value === "beta v1", "note A flushed before switching to B");
+  assert.equal(app.rows.get("note:a")!.value.text, "alpha unsaved before switch");
+  assert.equal(app.els.editor.value, "beta v1");
+
+  // Now type in Beta without firing debounce, then immediately click + (new note).
+  app.type("beta unsaved before new");
+  for (const fn of app.els["new-note"].listeners.click ?? []) fn();
+  await waitFor(() => (app.rows.get("note:b")?.rev ?? 0) === 2, "note B flushed before creating new note");
+  assert.equal(app.rows.get("note:b")!.value.text, "beta unsaved before new");
+});
+
+test("notes_plugin: closing or hiding tab within 800ms flushes unsaved edits", async () => {
+  const app = await bootNotesApp({
+    initialRows: {
+      "note:a": { rev: 1, value: { id: "a", title: "Alpha", text: "initial", updated_at: "2026-12-29T12:00:00Z" } },
+    },
+  });
+  app.type("typed right before closing tab");
+  for (const fn of app.winListeners.pagehide ?? []) fn({});
+  await waitFor(() => (app.rows.get("note:a")?.rev ?? 0) === 2, "note A flushed on pagehide");
+  assert.equal(app.rows.get("note:a")!.value.text, "typed right before closing tab");
+});
+
+test("notes_plugin: renders German UI strings when ui.context lang is de", async () => {
+  const app = await bootNotesApp({ lang: "de" });
+  assert.equal(app.els["sidebar-title"].textContent, "Notizen");
+  assert.equal(app.els["delete-note"].textContent, "Löschen");
+  assert.equal(app.els.empty.textContent, "Notiz auswählen oder erstellen.");
+  assert.equal(app.els["new-note"].title, "Neue Notiz");
+});
