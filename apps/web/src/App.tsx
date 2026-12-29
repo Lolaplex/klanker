@@ -1,3 +1,4 @@
+import { randomUuid } from "./lib/uuid";
 import { useState, useRef, useCallback, useEffect, useMemo, useSyncExternalStore, lazy, Suspense } from "react";
 import { t as tr } from "./i18n";
 import { Header } from "./components/Header";
@@ -408,7 +409,7 @@ export function App() {
   }, [activeInstance?.id, activeInstance?.endpoint?.base_url, activeInstance?.via, activeInstance?.user_id]);
 
   const pushToast = useCallback((message: string, kind: ToastItem["kind"] = "info", action?: ToastItem["action"]) => {
-    const id = crypto.randomUUID();
+    const id = randomUuid();
     setToasts((prev) => [...prev.slice(-4), { id, kind, message, action }]);
   }, []);
   const dismissToast = useCallback((id: string) => {
@@ -1073,7 +1074,7 @@ export function App() {
     setChats((prev) => {
       const b = normBucket(prev[selKey] ?? EMPTY_BUCKET);
       if (b.items.some((i) => i.id === b.openId)) return prev;
-      const id = crypto.randomUUID();
+      const id = randomUuid();
       return {
         ...prev,
         [selKey]: { openId: id, items: [...b.items, { id, session: "", messages: [], draft: true }] },
@@ -1716,7 +1717,7 @@ export function App() {
       const row = tree.sessionRowsOf(ws, persona)?.find((r) => r.chatId === chatId);
       const items = [
         ...current.items.filter((i) => i.session !== chatId),
-        { id: crypto.randomUUID(), session: chatId, messages: [], host: row?.host || undefined },
+        { id: randomUuid(), session: chatId, messages: [], host: row?.host || undefined },
       ];
       return { ...prev, [key]: { openId: items[items.length - 1].id, items } };
     });
@@ -1735,7 +1736,7 @@ export function App() {
         const items = current.items.map((i) => (i.id === draft.id ? { ...i, temporary: undefined } : i));
         return { ...prev, [key]: { openId: draft.id, items } };
       }
-      const id = crypto.randomUUID();
+      const id = randomUuid();
       return {
         ...prev,
         [key]: { openId: id, items: [...current.items, { id, session: "", messages: [], draft: true }] },
@@ -2286,7 +2287,7 @@ export function App() {
     if (!chat) {
       // No open chat (fresh bucket or all deleted): open a draft so the
       // first send never dies silently.
-      const chatId = crypto.randomUUID();
+      const chatId = randomUuid();
       chat = { id: chatId, session: "", messages: [], draft: true };
       setChats((prev) => {
         const b = normBucket(prev[selKey] ?? loadBucket(selKey) ?? EMPTY_BUCKET);
@@ -2302,7 +2303,7 @@ export function App() {
     }
     const asCommand = !!opts?.command;
     const userMessage: ChatMessage = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       role: "user",
       content: text,
       timestamp: new Date().toISOString(),
@@ -2365,7 +2366,7 @@ export function App() {
         const missionTitle = routed.mission_title || "Topic";
         const targetWs = routed.workspace || effectiveSelWs;
         const routeMessage: ChatMessage = {
-          id: crypto.randomUUID(),
+          id: randomUuid(),
           role: "klanker",
           content: "",
           timestamp: new Date().toISOString(),
@@ -2394,7 +2395,7 @@ export function App() {
         const existingTarget = current?.items.find((item) => item.session === targetSession || item.id === targetSession);
         const targetChat = (existingTarget
           ? { ...existingTarget, session: targetSession, draft: false }
-          : { id: crypto.randomUUID(), session: targetSession, messages: [] }) as typeof chat;
+          : { id: randomUuid(), session: targetSession, messages: [] }) as typeof chat;
         setChats((prev) => {
           const bucket = normBucket(prev[selKey] ?? EMPTY_BUCKET);
           let targetPresent = false;
@@ -2439,7 +2440,7 @@ export function App() {
     const reuseId = opts?.reuseAssistant
       ? [...chat.messages].reverse().find((m) => m.role === "klanker")?.id
       : undefined;
-    const assistantId = reuseId || crypto.randomUUID();
+    const assistantId = reuseId || randomUuid();
     const assistantMessage: ChatMessage = {
       id: assistantId,
       role: "klanker",
@@ -2465,7 +2466,7 @@ export function App() {
       persona: selPersona || "default",
       session,
       chatId,
-      run: crypto.randomUUID().replace(/-/g, ""),
+      run: randomUuid().replace(/-/g, ""),
     };
     turnBusyRef.current = { ...turnBusyRef.current, [bk]: busy };
     setTurnBusy(turnBusyRef.current);
@@ -2473,6 +2474,7 @@ export function App() {
     let sawTrailer = false;
     let leaseConflict = false;
     let turnFailure = "";
+    let limitText: string | undefined;
     let lastStatus = "";
 
     setStreamStatusFor(bk, null);
@@ -2639,6 +2641,8 @@ export function App() {
                   ),
                 }))
               );
+            } else if (ev.type === "usage_limit") {
+              limitText = ev.text || "";
             } else if (ev.type === "usage") {
               turnTokensIn += ev.tokens_in || 0;
               turnTokensOut += ev.tokens_out || 0;
@@ -2713,6 +2717,7 @@ export function App() {
             turnCostUsd = 0;
             turnModel = "";
             turnFailure = "";
+            limitText = undefined;
             lastEventAt = Date.now();
             setChats((prev) =>
               mapChat(prev, selKey, chatId, (item) => ({
@@ -2813,6 +2818,9 @@ export function App() {
           messages: item.messages.map((m) => {
             if (m.id !== assistantId) return m;
             const thinking = thoughtBuf || undefined;
+            if (limitText !== undefined) {
+              return { ...m, interrupted: "limit" as const, reason: limitText || undefined, thinking, elapsed_ms: Date.now() - started };
+            }
             if (turnFailure) {
               // A nonzero exit with reply text still paints an error — the
               // loop's own "Turn failed:" line reads as an ordinary answer
@@ -2846,9 +2854,11 @@ export function App() {
           // Transport/HTTP send rejection: keep the user's text available as
           // a draft instead of losing it behind the error bubble. A server
           // TurnError already accepted the user turn, so that transcript owns it.
-          input: e instanceof TurnError ? item.input : text,
+          input: e instanceof TurnError || limitText !== undefined ? item.input : text,
           messages: item.messages.map((m) =>
-            m.id === assistantId ? { ...m, content: failure, error: true, ownerOffline: !!offline || undefined, thinking: thoughtBuf || undefined } : m
+            m.id === assistantId ? limitText !== undefined
+              ? { ...m, interrupted: "limit" as const, reason: limitText || undefined, thinking: thoughtBuf || undefined }
+              : { ...m, content: failure, error: true, ownerOffline: !!offline || undefined, thinking: thoughtBuf || undefined } : m
           ),
         }))
       );
@@ -2902,7 +2912,7 @@ export function App() {
         };
       }
       if (targetChatId) return prev;
-      const id = crypto.randomUUID();
+      const id = randomUuid();
       return {
         ...prev,
         [selKey]: { openId: id, items: [...b.items, { id, session: "", messages: [], draft: true, input: v }] },
@@ -2924,7 +2934,7 @@ export function App() {
           },
         };
       }
-      const id = crypto.randomUUID();
+      const id = randomUuid();
       return {
         ...prev,
         [key]: { openId: id, items: [...b.items, { id, session: "", messages: [], draft: true, input: draft }] },

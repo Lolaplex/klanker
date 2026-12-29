@@ -1,3 +1,4 @@
+import { randomUuid } from "../lib/uuid.ts";
 import { noteServerFace, parseLook, parsePicture, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
 import type { PersonaRow } from "../components/KlankerList";
 import type { SetupAnswers, SetupRailGroup, StartAnswers, StartRecord } from "../onboarding.ts";
@@ -2842,6 +2843,16 @@ export const api = {
    *  older relay without the endpoint. The relay wire shape is
    *  `{ok, active, run: {run_id, ...} | null}`; tolerate direct legacy rows,
    *  but always return a normalized flat info object. */
+  /** When a chat goes on by itself after a usage limit, in ms; 0 when it does not. */
+  async continueAt(inst: KlankerInstance, q: { workspace?: string; session: string }, stop = false): Promise<number> {
+    const qs = new URLSearchParams({ session: q.session });
+    if (q.workspace) qs.set("workspace", q.workspace);
+    const res = await authedFetch(inst, `${base(inst)}/v1/klanker/continue?${qs}`, { method: stop ? "DELETE" : "GET", headers: headers(inst) });
+    if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text().catch(() => "")));
+    const data = await res.json() as { resume_at?: unknown };
+    return typeof data.resume_at === "number" ? data.resume_at * 1000 : 0;
+  },
+
   async getActiveRun(
     inst: KlankerInstance,
     q: { workspace?: string; session: string; persona?: string }
@@ -4006,7 +4017,7 @@ function mapLegacyInstance(raw: Record<string, unknown>): KlankerInstance {
   const endpoint = (raw.endpoint || {}) as { base_url?: string | null };
   const baseUrl = endpoint.base_url || (raw.base_url as string) || "";
   return {
-    id: (raw.id as string) || (raw.slug as string) || crypto.randomUUID(),
+    id: (raw.id as string) || (raw.slug as string) || randomUuid(),
     name: (raw.name as string) || (raw.slug as string) || "instance",
     slug: (raw.slug as string) || "",
     role: (raw.role as string) || "",

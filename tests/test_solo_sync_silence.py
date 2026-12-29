@@ -112,3 +112,19 @@ def test_connected_hub_runtime_is_not_silenced(solo_host, monkeypatch):
     payload = mgmt._sync_status_payload()
 
     assert payload["phase"] == "stalled"
+
+
+def test_a_workspace_set_to_synced_has_nothing_to_sync_with_on_a_lone_device(
+        solo_host, monkeypatch):
+    ws = solo_host.create("alone", sync_policy="synced")
+    monkeypatch.setattr(mgmt, "_runtime", lambda: None)
+    monkeypatch.setattr(mgmt, "_user_runtime", lambda: None)
+
+    payload = mgmt._sync_status_payload()
+
+    assert payload["workspaces"][ws.id]["sync_policy"] == "synced"
+    assert payload["workspaces"][ws.id]["state"] == "local"
+    assert payload["phase"] == "local"
+
+    monkeypatch.setattr(mgmt, "_hub_rows", lambda: {"hub": {"hub_url": "https://hub.example"}})
+    assert mgmt._sync_status_payload()["phase"] == "offline"

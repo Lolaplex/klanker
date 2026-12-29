@@ -1,3 +1,4 @@
+import { randomUuid } from "./lib/uuid";
 import { t } from "./i18n";
 import { api } from "./services/api";
 import { mergeArtifacts, normalizeArtifactList } from "./artifacts";
@@ -190,13 +191,14 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
       const raw = sent ? sent.text : String(metadata.content ?? "");
       const body = metadata.role === "system" ? t(raw) : raw;
       const interrupted = metadata.role !== "user"
-        ? (["stopped", "failed", "restart"] as const).find((state) => state === metadata.interrupted)
+        ? (["stopped", "failed", "restart", "limit"] as const).find((state) => state === metadata.interrupted)
+          ?? (metadata.interrupted === true ? "failed" as const : undefined)
         : undefined;
       const message: ChatMessage = {
-        id: eventId || crypto.randomUUID(),
+        id: eventId || randomUuid(),
         role: metadata.role === "user" ? "user" : "klanker",
         ...orchestrationLine(body),
-        content: interrupted ? body.replace(/\s*\[interrupted\]$/, "") : jobBrief(body).replace(/^\[resume\] .*$/s, t("Continued after the restart")),
+        content: interrupted ? body.replace(/\s*\[interrupted\]$/, "") : jobBrief(body).replace(/^\[resume\] The usage limit .*$/s, t("Continued after the usage limit")).replace(/^\[resume\] .*$/s, t("Continued after the restart")),
         interrupted,
         reason: interrupted && String(metadata.error || "") || undefined,
         timestamp: event.ts || new Date().toISOString(),

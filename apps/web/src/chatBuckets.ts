@@ -1,3 +1,4 @@
+import { randomUuid } from "./lib/uuid";
 import type { ChatMessage } from "./types/klanker";
 
 export interface DeskChat {
@@ -57,7 +58,7 @@ export function sendHeld(
 
 /** The id itself tells the server that nothing of this chat may be kept. */
 export function mintSessionId(temporary = false): string {
-  return `ses_${temporary ? "tmp" : ""}${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  return `ses_${temporary ? "tmp" : ""}${randomUuid().replace(/-/g, "").slice(0, 12)}`;
 }
 
 export function clipTitle(text: string): string {

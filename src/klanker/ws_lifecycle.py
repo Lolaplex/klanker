@@ -230,6 +230,24 @@ def _read_meta(ws_dir: Path) -> dict:
 _QUIESCE_JOIN_TIMEOUT_SEC = 0.2
 
 
+def _let_go(folder: Path, ws_id: str) -> None:
+    """Close everything Klanker itself holds open in a folder that will move:
+    pooled read connections, resting turn processes and sync workers."""
+    _quiesce_workspace_workers(ws_id)
+    try:
+        from .warm_worker import POOL
+
+        POOL.close_workspace(ws_id)
+    except Exception:  # noqa: BLE001 - the move itself decides
+        log.debug("resting workers of %s not closed", ws_id, exc_info=True)
+    try:
+        from .store_pool import close_under
+
+        close_under(folder)
+    except Exception:  # noqa: BLE001 - the move itself decides
+        log.debug("read handles of %s not closed", ws_id, exc_info=True)
+
+
 def _quiesce_workspace_workers(ws_id: str) -> None:
     """Close live sync workers for one workspace before its directory moves.
 
@@ -412,7 +430,7 @@ def install_workspace_lifecycle_hooks() -> bool:
                     archived=not hard,
                     deleted=hard,
                     action="delete" if hard else "archive")
-            _quiesce_workspace_workers(ws_id)
+            _let_go(self._workspaces_dir(env) / ws_id, ws_id)
             return original_delete(self, ws_id, hard=hard, env=env)
 
         delete_with_lifecycle._klanker_ws_lifecycle = True  # type: ignore[attr-defined]
@@ -429,7 +447,7 @@ def install_workspace_lifecycle_hooks() -> bool:
                     self, target, ws_id, meta,
                     state="active", archived=False, deleted=False,
                     action="restore")
-            _quiesce_workspace_workers(ws_id)
+            _let_go(target, ws_id)
             return original_restore(self, archive_id, env=env)
 
         restore_with_lifecycle._klanker_ws_lifecycle = True  # type: ignore[attr-defined]
@@ -446,7 +464,7 @@ def install_workspace_lifecycle_hooks() -> bool:
                     self, target, ws_id, meta,
                     state="deleted", archived=True, deleted=True,
                     action="purge")
-            _quiesce_workspace_workers(ws_id)
+            _let_go(target, ws_id)
             return original_purge(self, archive_id, env=env)
 
         purge_with_lifecycle._klanker_ws_lifecycle = True  # type: ignore[attr-defined]

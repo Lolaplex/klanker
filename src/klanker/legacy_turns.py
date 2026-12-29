@@ -537,6 +537,9 @@ def _drive_kernel_chat_run(
                 # connection and re-attaches for half a minute.
                 web._publish(entry, {"type": "run_canceled", "run": run})
             _finalize_kernel_run(run, entry, status=status)
+            # An open journal keeps Windows from moving the workspace folder.
+            if entry.get("journal") is not None:
+                entry["journal"].mark_done(run)
 
 
 def chat_driver_factory(run: str, entry: dict[str, Any], params, config, handler) -> threading.Thread:

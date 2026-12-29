@@ -3061,6 +3061,25 @@ def _notification_create_route(h: Any, path: str, query: dict[str, str]) -> None
     h._write_json({"ok": True, "notification": record, "id": record.get("id")}, 201)
 
 
+def _continue_route(h: Any, method: str, query: dict[str, str]) -> None:
+    """GET: when a chat goes on after a usage limit. DELETE: it does not."""
+    if not _operator_edge_allowed(h, query, "continue"):
+        return
+    from agents_workspace import Host
+
+    from .interrupted_turns import stop_waiting, waiting_until
+
+    session, ref = str(query.get("session") or ""), str(query.get("workspace") or "")
+    host = Host.from_env()
+    if not session or (ref and not host.workspace_exists(ref)):
+        h._write_json({"ok": False, "error": "unknown chat"}, 404)
+        return
+    ws = host.workspace(ref) if ref else host.select_workspace()
+    if method == "DELETE":
+        stop_waiting(ws, session)
+    h._write_json({"ok": True, "resume_at": waiting_until(ws, session)}, 200)
+
+
 def _operator_edge_allowed(h: Any, query: dict[str, str], surface: str) -> bool:
     """Shared auth edge for workspace operator convenience routes."""
     from agents_relay.http_adapter import _check_secret
@@ -3184,7 +3203,7 @@ def _delete_workspace_route(h: Any, ws_id: str, query: dict[str, str]) -> None:
         if ws_root.exists():
             _make_tree_writable(ws_root)
         out = None
-        attempts = 3
+        attempts = 12  # a sync round that is running ends within seconds
         for attempt in range(attempts):
             gc.collect()
             try:
@@ -3193,7 +3212,7 @@ def _delete_workspace_route(h: Any, ws_id: str, query: dict[str, str]) -> None:
             except PermissionError:
                 if attempt + 1 >= attempts:
                     raise
-                time.sleep(0.15)
+                time.sleep(min(0.15 * (attempt + 1), 0.5))
                 gc.collect()
     except ValueError as exc:
         msg = str(exc)
@@ -4091,11 +4110,8 @@ def _sync_status_payload() -> dict:
             ) > 1
         except Exception:  # noqa: BLE001
             has_other_devices = False
-    has_synced_policy = any(
-        str(policy or "") not in ("", "local") for policy in policies.values()
-    )
-    has_sync_configured = (hub_connected or has_hubs or has_other_devices
-                           or has_synced_policy)
+    # A workspace set to "synced" is a wish, not a peer: alone it stays quiet.
+    has_sync_configured = hub_connected or has_hubs or has_other_devices
     if not has_sync_configured:
         live_states = {"synced", "syncing", "bootstrapping"}
         ws_quiet = all(
@@ -4475,6 +4491,9 @@ def _dispatch(h: Any, method: str) -> bool:
 
         if delegation.delegate_route(h, method, path.rstrip("/"), query):
             return True
+    if clean_path == "/v1/klanker/continue" and method in ("GET", "DELETE"):
+        _continue_route(h, method, query)
+        return True
     needsyou_parts = path.rstrip("/").split("/")
     if len(needsyou_parts) >= 3 and needsyou_parts[1] == "v1" and needsyou_parts[2] == "needs-you":
         if not _operator_edge_allowed(h, query, "needs-you"):

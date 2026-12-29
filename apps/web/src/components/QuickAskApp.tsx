@@ -1,3 +1,4 @@
+import { randomUuid } from "../lib/uuid";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Mic, RotateCcw, SlidersHorizontal, Volume2, X } from "lucide-react";
 import { api, caps, desktopLocalInstance, localInstance } from "../services/api";
@@ -376,7 +377,7 @@ export function QuickAskApp() {
     if (!text || streaming || !workspace) return;
     const prompt = buildAmbientPrompt(text, mode, context);
     const targetSession = session || mintSessionId();
-    const run = crypto.randomUUID().replace(/-/g, "");
+    const run = randomUuid().replace(/-/g, "");
     activeRunRef.current = run;
     if (question) {
       setHistory((cur) => [...cur.slice(-(HISTORY_CAP - 1)), { question, answer, error }]);

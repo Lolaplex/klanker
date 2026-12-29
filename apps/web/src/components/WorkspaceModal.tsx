@@ -239,13 +239,15 @@ export const WorkspaceModal: React.FC<Props> = ({
   // Hard-lock workdir boundary only when other users/guests are actually
   // members of the workspace — user-internal multi-device sync (including
   // legacy sync_policy="shared" rows with no other users) stays toggleable.
-  // The owner's own computers appear as "host", the server as "hub".
+  // The server knows who takes part. The device list only fills in for an
+  // older server: it names old pairings of the owner's own devices "member".
   const hasOtherUsers =
     workspace.shared_externally === true ||
     Number(workspace.shared_member_count || (workspace as WorkspaceRow & { member_count?: number }).member_count || 0) > 1 ||
-    (hostsSwr.data?.hosts || []).some(
+    (workspace.shared_externally === undefined && hostsSwr.data?.shared_externally === undefined
+      && (hostsSwr.data?.hosts || []).some(
       (h) => !h.self && ["ws_member", "member", "guest"].includes(String(h.role || "").toLowerCase()),
-    );
+    )) || hostsSwr.data?.shared_externally === true;
   const forcedLock = hasOtherUsers;
 
   const adoptRemoteWorkspace = async (hub = "") => {

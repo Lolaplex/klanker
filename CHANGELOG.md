@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- The web app loads over a plain HTTP address in the local network. It stayed black after the login because browsers offer `crypto.randomUUID` only over HTTPS.
+- Deleting a workspace on Windows works while Klanker runs: it closes its own database handles and resting turn processes first and waits a few seconds for a running sync round, instead of answering "in use".
+- The workdir lock can be switched off when nobody else takes part, even if old pairings of your own devices are listed.
+- Workspaces show no red sync symbol on a device that has no hub and no second device.
 - The workdir lock can be switched off again. A second computer of the owner counted as another person, which forced the lock on and saved it.
 - Klanker can use the terminal of a Windows computer: folders outside the workspace (when it is not locked), `npm`, PowerShell and `cmd` commands, paths with backslashes, and `pip` in the desktop app. The level "auto" checks a file written outside the workspace before it lets it through.
 - Google Gemini shows its thinking while it works, and long answers no longer time out.
@@ -17,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Auto-recall finds notes that use other words or another language: a small model names the search terms, in all projects, and small talk searches nothing. `recall.provider` and `recall.model` in the workspace config choose that model, else the model of the chat is asked. Shared rooms get no recall. After 2.5 seconds the turn goes on without it.
 
 ### Added
+- A broken-off answer has a Continue button. After a usage limit that ends within six hours Klanker continues by itself, for its own models and for external agents. One click stops that.
 - Wired `klanker.image_plugin` (`klanker image serve` MCP server + OpenAI and Gemini HTTP providers wrapping `image_gen.py` + strict-CSP gallery UI) into `klanker.plugins` entry points and artifact pipeline.
 
 ### Changed
