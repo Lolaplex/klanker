@@ -682,6 +682,58 @@ class UserSync:
                 install_persona_face()
             except Exception:  # noqa: BLE001
                 log.debug("user %s: persona face compatibility hook failed", self.uid, exc_info=True)
+        if _batch_touches(envelopes, ("state:",)):
+            # Synced-store chrome rows replicated on the user plane: re-read
+            # the touched entities as committed and fan them onto the local
+            # relay bus for every workspace whose first plugin home is the
+            # user scope — same incremental slice as the workspace hook in
+            # wssync.
+            try:
+                entries = self._synced_state_entries(envelopes)
+            except Exception:  # noqa: BLE001
+                log.debug("user %s: uistate entry projection failed", self.uid, exc_info=True)
+                entries = []
+            if entries:
+                try:
+                    from agents_workspace import Host
+
+                    from .kernel import plugin_home
+
+                    for ws_obj in Host.from_env().list_workspaces():
+                        try:
+                            homes = plugin_home.homes(ws_obj)
+                            if not homes or homes[0].scope != "user":
+                                continue
+                            _emit_local_event(
+                                "uistate.changed",
+                                {"source": "sync", "entries": entries},
+                                workspace=str(ws_obj.id))
+                        except Exception:  # noqa: BLE001 - one workspace never blocks the rest
+                            log.debug("user %s: uistate emit failed for workspace", self.uid, exc_info=True)
+                except Exception:  # noqa: BLE001
+                    log.debug("user %s: uistate workspace fan-out failed", self.uid, exc_info=True)
+
+    def _synced_state_entries(self, envelopes: list) -> list[dict]:
+        """Committed rows for every ``state:<scope>/<key>`` entity a batch
+        touched — the payload ``uistate.changed`` carries to the kernel."""
+        from .kernel.state import synced_entity_row
+
+        entities = {
+            str(d.get("e"))
+            for env in envelopes
+            for d in (env.get("datoms") or [])
+            if isinstance(d, dict)
+            and isinstance(d.get("a"), str)
+            and str(d.get("a")).startswith("state:")
+            and isinstance(d.get("e"), str)
+        }
+        entries = []
+        with self._db:
+            for entity in sorted(entities):
+                row = synced_entity_row(self.conn, entity)
+                if row is not None:
+                    entries.append(row)
+        return entries
 
 
 _OWNER_CONFLICT_FILE = "owner-identity-conflicts.json"

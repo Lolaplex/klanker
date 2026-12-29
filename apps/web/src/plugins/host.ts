@@ -1,4 +1,4 @@
-import { api } from "../services/api";
+import { AbiError, api, type AbiStreamFrame } from "../services/api";
 import type { KlankerInstance } from "../types/klanker";
 import { activeLang } from "../i18n";
 import { createBridge, type PluginBridge } from "./bridge";
@@ -246,17 +246,114 @@ export class PluginHost {
       iframe.src = src;
       el.appendChild(iframe);
       scope.add(() => iframe.remove());
+      // Scoped ui-state streaming, gated on the manifest's state:synced-store
+      // need. The stream is lazy — it opens on the first synced.list — and
+      // rows are filtered to this plugin's scope before anything crosses the
+      // iframe boundary: another plugin's keys never leak through.
+      type SyncedRow = { rev: number; value: unknown };
+      let syncedRows: Record<string, SyncedRow> | null = null;
+      let streamUnsub: (() => void) | null = null;
+      let baselinePromise: Promise<void> | null = null;
+      let baselineResolve: (() => void) | null = null;
+      const hasSyncedNeed = () => (plugin.manifest.needs ?? []).includes("state:synced-store");
+      const postToIframe = (payload: unknown) => iframe.contentWindow?.postMessage(payload, "*");
+
+      const onStreamFrame = (frame: AbiStreamFrame) => {
+        if (frame.topic !== "ui-state") return;
+        if (frame.event === "baseline") {
+          const data = frame.data as Record<string, Record<string, Record<string, SyncedRow>>> | undefined;
+          syncedRows = { ...(data?.[this.workspaceId]?.[plugin.manifest.id] ?? {}) };
+          baselineResolve?.();
+          postToIframe({ event: "synced.baseline", rows: syncedRows });
+          return;
+        }
+        if (frame.event !== "delta") return;
+        const payload = frame.payload as {
+          workspace_id?: string; storage_class?: string; scope?: string;
+          key?: unknown; rev?: unknown; value?: unknown; entries?: unknown;
+        } | undefined;
+        if (!payload || payload.workspace_id !== this.workspaceId || payload.storage_class !== "synced-store") return;
+        if (!syncedRows) syncedRows = {};
+        if (Array.isArray(payload.entries)) {
+          const out: Array<{ key: string; rev: number; value: unknown; deleted: boolean }> = [];
+          for (const e of payload.entries as Array<Record<string, unknown>>) {
+            if (!e || e.scope !== plugin.manifest.id || typeof e.key !== "string") continue;
+            const rev = Number(e.rev ?? 0);
+            const value = e.value ?? null;
+            if (e.deleted === true) delete syncedRows[e.key];
+            else syncedRows[e.key] = { rev, value };
+            out.push({ key: e.key, rev, value, deleted: e.deleted === true });
+          }
+          if (out.length) postToIframe({ event: "synced.delta", entries: out });
+        } else if (payload.scope === plugin.manifest.id && typeof payload.key === "string") {
+          const rev = Number(payload.rev ?? 0);
+          const value = payload.value ?? null;
+          syncedRows[payload.key] = { rev, value };
+          postToIframe({ event: "synced.delta", entries: [{ key: payload.key, rev, value, deleted: false }] });
+        }
+      };
+
+      const ensureSyncedStream = (): Promise<void> => {
+        if (!hasSyncedNeed()) {
+          return Promise.reject(new Error(`plugin ${plugin.manifest.id} does not declare need state:synced-store`));
+        }
+        if (!streamUnsub) {
+          const unsub = bridge.stream.subscribe(["ui-state"], onStreamFrame);
+          streamUnsub = unsub;
+          scope.add(() => {
+            if (streamUnsub === unsub) streamUnsub = null;
+            unsub();
+          });
+        }
+        if (!baselinePromise) {
+          baselinePromise = new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              // The stream exited (or never delivered) before a baseline —
+              // reset so a later call re-arms instead of awaiting a dead stream.
+              baselinePromise = null;
+              baselineResolve = null;
+              reject(new Error("ui-state baseline did not arrive within 4000ms"));
+            }, 4000);
+            baselineResolve = () => { clearTimeout(timer); resolve(); };
+          });
+        }
+        return baselinePromise;
+      };
+
       // AppBridge JSON-RPC over postMessage — minimal ui/initialize handshake
       // plus state.* proxying; the plugin side speaks plain bridge calls.
       const onMessage = (ev: MessageEvent) => {
         if (ev.source !== iframe.contentWindow) return;
         const msg = ev.data as { id?: string; method?: string; params?: Record<string, unknown> };
         if (!msg || typeof msg.id !== "string" || typeof msg.method !== "string") return;
-        const respond = (result: unknown, error?: string) =>
-          iframe.contentWindow?.postMessage({ id: msg.id, result, error }, "*");
+        const respond = (result: unknown, error?: unknown) =>
+          iframe.contentWindow?.postMessage({
+            id: msg.id,
+            result,
+            error: error === undefined ? undefined
+              : error instanceof AbiError
+                ? { code: error.code, message: error.message, details: error.details }
+                : error instanceof Error ? error.message : String(error),
+          }, "*");
+        if (msg.method === "synced.list") {
+          void (async () => {
+            if (!hasSyncedNeed()) {
+              throw new Error(`plugin ${plugin.manifest.id} does not declare need state:synced-store`);
+            }
+            await ensureSyncedStream();
+            const prefix = typeof msg.params?.prefix === "string" ? msg.params.prefix : "";
+            const rows = syncedRows ?? {};
+            const filtered = Object.fromEntries(Object.entries(rows).filter(([k]) => k.startsWith(prefix)));
+            return { rows: filtered };
+          })().then(
+            (r) => respond(r),
+            (e) => respond(undefined, e)
+          );
+          return;
+        }
         void bridgeRpc(bridge, msg.method, msg.params ?? {}).then(
           (r) => respond(r),
-          (e) => respond(undefined, e instanceof Error ? e.message : String(e))
+          (e) => respond(undefined, e)
         );
       };
       window.addEventListener("message", onMessage);

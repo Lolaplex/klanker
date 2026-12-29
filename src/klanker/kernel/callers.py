@@ -71,16 +71,17 @@ def _covered_by_ceiling(ceiling: frozenset[str], grant: str) -> bool:
     return any(entry.endswith("*") and grant.startswith(entry[:-1]) for entry in ceiling)
 
 
-def attenuate_caller(caller: dict[str, Any]) -> dict[str, Any]:
+def attenuate_caller(caller: dict[str, Any], *, server_mediated: bool = False) -> dict[str, Any]:
     """Apply the class ceiling to caller-asserted grants.
 
     ``*`` means the class's default ceiling, not every capability id that may
     be registered later.  Exact ``cap:<id>`` rows are preserved for every
     class because they represent server-side capability mediation; wire
     callers cannot assert them because the HTTP binding replaces the whole
-    caller object before dispatch.  This distinction keeps the reference
-    oracle's operator ceiling finite while still making explicit plugin
-    capability grants meaningful.
+    caller object before dispatch.  Server-mediated plugin callers derived by
+    ``PluginManager.caller()`` (passed via ``transport_caller``) may also
+    retain an explicit ``state:synced-store`` grant declared in the enabled
+    plugin manifest; self-asserted envelope callers never can.
     """
     clean = validate_caller(caller)
     ceiling = CLASS_CEILINGS[clean["class"]]
@@ -91,7 +92,9 @@ def attenuate_caller(caller: dict[str, Any]) -> dict[str, Any]:
         effective = {
             grant
             for grant in requested
-            if _covered_by_ceiling(ceiling, grant) or grant.startswith("cap:")
+            if _covered_by_ceiling(ceiling, grant)
+            or grant.startswith("cap:")
+            or (server_mediated and grant == "state:synced-store")
         }
         if "*" in ceiling:
             effective = set(requested)

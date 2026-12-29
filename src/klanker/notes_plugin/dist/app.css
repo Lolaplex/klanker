@@ -1,0 +1,118 @@
+:root {
+  --bg-main: #111114;
+  --bg-surface: #1a1a1f;
+  --bg-hover: #222228;
+  --border-subtle: #2c2c33;
+  --ink-primary: #e8e8ec;
+  --ink-secondary: #8a8a94;
+  --accent: #7aa2ff;
+  --danger: #e06c6c;
+}
+html.light {
+  --bg-main: #f6f6f8;
+  --bg-surface: #ffffff;
+  --bg-hover: #ececf0;
+  --border-subtle: #d8d8de;
+  --ink-primary: #1c1c21;
+  --ink-secondary: #6a6a74;
+  --accent: #2f5fd0;
+  --danger: #c33f3f;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  height: 100vh;
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  font: 14px/1.5 system-ui, sans-serif;
+  background: var(--bg-main);
+  color: var(--ink-primary);
+}
+#sidebar {
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+#sidebar header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+#sidebar header h1 { font-size: 13px; margin: 0; font-weight: 600; }
+#new-note {
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--ink-primary);
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+#new-note:hover { border-color: var(--accent); color: var(--accent); }
+#note-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  flex: 1;
+}
+#note-list li {
+  padding: 7px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-secondary);
+}
+#note-list li:hover { background: var(--bg-hover); }
+#note-list li.active { background: var(--bg-hover); color: var(--ink-primary); }
+#note-list li .when { display: block; font-size: 11px; opacity: 0.7; }
+main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+#editor {
+  flex: 1;
+  width: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: 16px;
+  background: transparent;
+  color: var(--ink-primary);
+  font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#statusbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+#statusbar .spacer { flex: 1; }
+#save-state.dirty { color: var(--accent); }
+#delete-note {
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  font-size: 12px;
+}
+#delete-note:hover { color: var(--danger); }
+#empty {
+  flex: 1;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-secondary);
+}
+body.no-selection #editor, body.no-selection #statusbar { display: none; }
+body.no-selection #empty { display: flex; }

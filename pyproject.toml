@@ -51,12 +51,13 @@ klanker = "klanker.__main__:main"
 [project.entry-points."klanker.plugins"]
 mail = "klanker.mail_plugin"
 image = "klanker.image_plugin"
+notes = "klanker.notes_plugin"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-klanker = ["modules/*.json", "mail_plugin/**/*", "image_plugin/**/*", "plugin_kit/**/*", "_web/**/*"]
+klanker = ["modules/*.json", "mail_plugin/**/*", "image_plugin/**/*", "notes_plugin/**/*", "plugin_kit/**/*", "_web/**/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
