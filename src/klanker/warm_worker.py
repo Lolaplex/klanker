@@ -574,6 +574,16 @@ class WarmWorkerPool:
         for worker in rows:
             worker.close()
 
+    def close_workspace(self, ws_id: str) -> None:
+        """Close the resting workers of one workspace. A working one stays."""
+        with self._lock:
+            rows = [worker for bucket in self._workers.values() for worker in bucket
+                    if not worker.busy and worker.key[2] == str(ws_id)]
+            for worker in rows:
+                self._remove_locked(worker)
+        for worker in rows:
+            worker.close()
+
     def stats(self) -> dict:
         with self._lock:
             return {

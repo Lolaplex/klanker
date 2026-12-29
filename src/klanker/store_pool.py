@@ -205,6 +205,16 @@ def close_all(path: str | Path | None = None) -> None:
                     pass
 
 
+def close_under(folder: str | Path) -> None:
+    """Close every pooled read handle on a database below ``folder``."""
+    root = _resolved_path(folder)
+    with _REGISTRY_LOCK, _VALIDATOR_LOCK:
+        keys = {*_REGISTRY, *_VALIDATORS}
+    for key in keys:
+        if root in Path(key).parents:
+            close_all(key)
+
+
 def _clone(value: Any) -> Any:
     """Isolate cached rows from caller mutation."""
     try:

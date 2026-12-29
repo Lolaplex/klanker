@@ -3184,7 +3184,7 @@ def _delete_workspace_route(h: Any, ws_id: str, query: dict[str, str]) -> None:
         if ws_root.exists():
             _make_tree_writable(ws_root)
         out = None
-        attempts = 3
+        attempts = 12  # a sync round that is running ends within seconds
         for attempt in range(attempts):
             gc.collect()
             try:
@@ -3193,7 +3193,7 @@ def _delete_workspace_route(h: Any, ws_id: str, query: dict[str, str]) -> None:
             except PermissionError:
                 if attempt + 1 >= attempts:
                     raise
-                time.sleep(0.15)
+                time.sleep(min(0.15 * (attempt + 1), 0.5))
                 gc.collect()
     except ValueError as exc:
         msg = str(exc)

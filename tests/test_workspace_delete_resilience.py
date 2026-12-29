@@ -105,3 +105,32 @@ def test_delete_workspace_persistent_permission_error_is_controlled_409(host, mo
     assert h.json_body["ok"] is False
     assert "in use" in h.json_body["error"]
     assert h.status != 500
+
+
+def test_klanker_lets_go_of_the_store_before_the_folder_moves(host, monkeypatch, authed):
+    """Windows does not move a folder while a file in it is open."""
+    import sqlite3
+
+    from klanker import store_pool, warm_worker, ws_lifecycle
+
+    for name in ("delete", "restore_workspace", "purge_archived_workspace"):
+        monkeypatch.setattr(Host, name, getattr(Host, name))  # undo the hooks after the test
+    ws_lifecycle.install_workspace_lifecycle_hooks()
+    host.set_home_workspace(host.create("").id)
+    ws = host.create("")
+    sqlite3.connect(ws.dir / "store.db").close()
+    held = [store_pool.get_connection(ws.dir / "store.db"),
+            store_pool._validator_connection((ws.dir / "store.db").resolve(), timeout=1)]
+
+    class Resting:
+        busy, last_used, closed = False, 0.0, False
+        key = ("python", "", ws.id, "runner.loop", ())
+        close = lambda self: setattr(self, "closed", True)  # noqa: E731
+
+    worker = Resting()
+    monkeypatch.setitem(warm_worker.POOL._workers, worker.key, [worker])
+    assert call(f"/v1/workspaces/{ws.id}").status == 200
+    assert worker.closed
+    for conn in held:
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("select 1")

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Deleting a workspace on Windows works while Klanker runs: it closes its own database handles and resting turn processes first and waits a few seconds for a running sync round, instead of answering "in use".
+- The workdir lock can be switched off when nobody else takes part, even if old pairings of your own devices are listed.
 - The workdir lock can be switched off again. A second computer of the owner counted as another person, which forced the lock on and saved it.
 - Klanker can use the terminal of a Windows computer: folders outside the workspace (when it is not locked), `npm`, PowerShell and `cmd` commands, paths with backslashes, and `pip` in the desktop app. The level "auto" checks a file written outside the workspace before it lets it through.
 - Google Gemini shows its thinking while it works, and long answers no longer time out.
