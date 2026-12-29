@@ -70,7 +70,6 @@ GOAL_LIMIT = 500
 PROVIDER_LIMIT = 80
 MODEL_LIMIT = 120
 URL_LIMIT = 300
-EMBED_PROVIDERS = ("off", "local-http", "fastembed")
 _USER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
 _KEY_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 _PROVIDER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
@@ -105,9 +104,6 @@ def empty_setup() -> dict[str, Any]:
         "host_did": "",
         "stt_provider": "",
         "tts_provider": "",
-        "vectordb_provider": "",
-        "vectordb_url": "",
-        "vectordb_model": "",
     }
 
 
@@ -390,52 +386,6 @@ def _tts_probe(record: dict[str, Any] | None = None) -> tuple[bool, str]:
     return _speech_probe(speech.speaking(_choice(record, "tts_provider", "KLANKER_TTS_PROVIDER", "")))
 
 
-def _fts5_available() -> bool:
-    try:
-        import sqlite3
-
-        conn = sqlite3.connect(":memory:")
-        try:
-            conn.execute("CREATE VIRTUAL TABLE probe USING fts5(x)")
-        finally:
-            conn.close()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _vectordb_probe(record: dict[str, Any] | None = None) -> tuple[bool, str]:
-    hybrid = _importable("agents_memory.index") and _importable("agents_memory.tfidf") and _fts5_available()
-    if not hybrid:
-        return False, "FTS5 + TF-IDF hybrid lane unavailable"
-    provider = "off"
-    model = ""
-    url = ""
-    try:
-        from agents_memory import embeddings
-
-        provider = (embeddings.provider() or "off").strip().lower()
-        model = embeddings.model_name()
-        url = embeddings.embed_url()
-    except Exception:  # noqa: BLE001 - optional lane absent: dense is off
-        pass
-    chosen = _choice(record, "vectordb_provider", "AGENTS_MEMORY_EMBED_PROVIDER", provider)
-    if chosen == "off":
-        return True, "FTS5 + TF-IDF hybrid ready · dense off"
-    setup = _setup_values(record)
-    model = str(setup.get("vectordb_model") or os.environ.get("AGENTS_MEMORY_EMBED_MODEL") or model or "").strip()
-    url = str(setup.get("vectordb_url") or os.environ.get("AGENTS_MEMORY_EMBED_URL") or url or "").strip()
-    if chosen == "local-http":
-        suffix = f" · dense local-http {model or 'model unset'}"
-        if url:
-            suffix += f" at {url}"
-        return True, "FTS5 + TF-IDF hybrid ready" + suffix
-    if chosen == "fastembed":
-        state = "installed" if _importable("fastembed") else "package missing"
-        return _importable("fastembed"), f"FTS5 + TF-IDF hybrid ready · dense fastembed {model or 'BAAI/bge-small-en-v1.5'} ({state})"
-    return False, f"Unknown embedding provider {chosen!r}"
-
-
 def _mcp_server_names_in_file(path: Path) -> list[str]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -542,7 +492,6 @@ def _setup_descriptors() -> dict[str, list[tuple[str, str, Any]]]:
             ),
             ("stt", "STT", lambda _c, _h, _p: _stt_probe()),
             ("tts", "TTS", lambda _c, _h, _p: _tts_probe()),
-            ("vectordb", "Vector DB", lambda _c, _h, _p: (False, "Not set up")),
             ("mcp", "MCP / Skills", lambda _c, host, _p: _mcp_probe(host)),
             (
                 "host",
@@ -603,8 +552,6 @@ def setup_items(*, workspace: str = "", record: dict[str, Any] | None = None) ->
                 configured, detail = _stt_probe(record)
             elif item_id == "tts":
                 configured, detail = _tts_probe(record)
-            elif item_id == "vectordb":
-                configured, detail = _vectordb_probe(record)
             elif item_id == "mcp":
                 configured, detail = _mcp_probe(host, workspace)
             elif item_id == "host":
@@ -774,9 +721,6 @@ def submit_setup(
             stored["provider_model"] = _model_name(answers.get("provider_model"))
             stored["stt_provider"] = _provider_choice(answers.get("stt_provider"), speech.STT_PROVIDERS, "STT")
             stored["tts_provider"] = _provider_choice(answers.get("tts_provider"), speech.TTS_PROVIDERS, "TTS")
-            stored["vectordb_provider"] = _provider_choice(answers.get("vectordb_provider"), EMBED_PROVIDERS, "embedding")
-            stored["vectordb_url"] = _vectordb_url(answers.get("vectordb_url"))
-            stored["vectordb_model"] = _model_name(answers.get("vectordb_model"))
     elif page == "agents":
         pass  # Review surface — nothing is stored for this page.
     elif skip:
@@ -890,17 +834,12 @@ def apply_setup_env(record: dict[str, Any]) -> dict[str, str]:
     """Apply onboarding provider choices as host-process defaults.
 
     Explicit environment variables always win. The setup record is the host
-    operator's persisted default; this bridge is what makes the vector lane
-    functional after a serve restart because agents-memory intentionally reads
-    only process/environment configuration.
+    operator's persisted default, this bridge keeps it after a restart.
     """
     setup = _setup_values(record)
     mapping = {
         "stt_provider": "KLANKER_STT_PROVIDER",
         "tts_provider": "KLANKER_TTS_PROVIDER",
-        "vectordb_provider": "AGENTS_MEMORY_EMBED_PROVIDER",
-        "vectordb_url": "AGENTS_MEMORY_EMBED_URL",
-        "vectordb_model": "AGENTS_MEMORY_EMBED_MODEL",
     }
     applied: dict[str, str] = {}
     for setup_key, env_name in mapping.items():
@@ -1107,23 +1046,6 @@ def _host_url(raw: Any, *, required: bool = False) -> str:
     return text.rstrip("/")
 
 
-def _vectordb_url(raw: Any) -> str:
-    text = _host_url(raw)
-    if not text:
-        return ""
-    try:
-        from agents_memory import embeddings
-
-        embeddings.validate_url(text)
-    except (ImportError, AttributeError) as exc:
-        raise OnboardingError("The agents-memory embedding lane is not available on this host.") from exc
-    except (PermissionError, ValueError) as exc:
-        raise OnboardingError(
-            "The embedding endpoint must be loopback unless AGENTS_MEMORY_EMBED_ALLOW_REMOTE=1 is set."
-        ) from exc
-    return text
-
-
 def _host_did(raw: Any) -> str:
     if raw in (None, ""):
         return ""
@@ -1170,9 +1092,6 @@ def _setup(raw: Any) -> dict[str, Any]:
     base["host_did"] = _host_did(raw.get("host_did", ""))
     base["stt_provider"] = _provider_choice(raw.get("stt_provider", ""), speech.STT_PROVIDERS, "STT")
     base["tts_provider"] = _provider_choice(raw.get("tts_provider", ""), speech.TTS_PROVIDERS, "TTS")
-    base["vectordb_provider"] = _provider_choice(raw.get("vectordb_provider", ""), EMBED_PROVIDERS, "embedding")
-    base["vectordb_url"] = _vectordb_url(raw.get("vectordb_url", ""))
-    base["vectordb_model"] = _model_name(raw.get("vectordb_model", ""))
     return base
 
 

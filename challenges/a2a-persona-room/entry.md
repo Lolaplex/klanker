@@ -4,7 +4,7 @@ area: relay
 needs: [room-conversation-context]
 accept: an a2a exchange between two personas lands all turns in one shared ses_* bound to a stable conversation key, visible to both participants' context assembly
 surface: relay
-status: landed
+status: open
 evidence: M
 provenance: discord group-chat ruling 2026-11-23 — "same shape for rooms of multiple personas and a2a turns between personas (stable session)"
 ---
@@ -46,3 +46,5 @@ if either side's context misses the other's msgs.
 - `handle_a2a_mail` currently proxies board mailbox ops; adding turn
   dispatch there changes its "dumb proxy" character — worth deciding
   explicitly, per the maintainer's architecture concern.
+
+Reopened 2026-12-29: `A2ARoomStore` is a tested library. The relay still handles a2a mail without a conversation key. Next: dispatch a2a turns through it.

@@ -110,16 +110,11 @@ describe("phase6 onboarding pure helpers", () => {
         host_place: "local",
         stt_provider: "openai",
         tts_provider: "azure",
-        vectordb_provider: "local-http",
-        vectordb_url: "http://127.0.0.1:8080",
-        vectordb_model: "embed-small",
       },
       { keyEnv: "ECHO_API_KEY", key: "secret" },
     );
     assert.equal(plan.answers.stt_provider, "openai");
     assert.equal(plan.answers.tts_provider, "azure");
-    assert.equal(plan.answers.vectordb_provider, "local-http");
-    assert.equal(plan.answers.vectordb_url, "http://127.0.0.1:8080");
     assert.equal("key" in plan.answers, false);
     assert.deepEqual(plan.secret, { keyEnv: "ECHO_API_KEY", key: "secret" });
   });

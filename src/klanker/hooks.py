@@ -196,7 +196,7 @@ def memory_recall_provider(request):
         {
             "source": "memory",
             "title": str(row.get("file") or ""),
-            "text": str(row.get("text") or ""),
+            "text": str(row.get("snippet") or row.get("text") or ""),
         }
         for row in rows
         if str(row.get("text") or "").strip()

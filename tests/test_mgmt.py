@@ -548,8 +548,9 @@ def test_workspace_omnisearch_endpoint_maps_hits_and_planes(host, monkeypatch):
     ws = host.create("omni-alpha")
     import agents_memory.omnisearch as omni
 
-    def fake_search(query, planes=None, limit=20, project=""):
+    def fake_search(query, limit=20, workspace=None):
         assert query == "roadmap"
+        assert workspace.id == ws.id
         assert limit == 12
         return {"ok": True, "hits": [
             {"plane": "memory", "id": "m1", "title": "Roadmap memory",

@@ -44,7 +44,7 @@ def _setup(monkeypatch, tmp_path):
 def _docs(db_path):
     conn = sqlite3.connect(db_path)
     try:
-        return "\n".join(str(r[0]) for r in conn.execute("SELECT content FROM documents"))
+        return "\n".join(str(r[0]) for r in conn.execute("SELECT text FROM parts"))
     finally:
         conn.close()
 
@@ -79,9 +79,9 @@ def test_cross_repo_actor_plane_memory_context_and_fail_closed_boundaries(tmp_pa
     assert "workspace-canary-qag" in blob
     assert "bob-canary-qag" not in blob
 
-    alice_db = alice.memory / ".index" / "fts.sqlite"
-    ws_db = ws.memory / ".index" / "fts.sqlite"
-    bob_db = bob.memory / ".index" / "fts.sqlite"
+    alice_db = alice.memory / ".index" / "search.sqlite"
+    ws_db = ws.memory / ".index" / "search.sqlite"
+    bob_db = bob.memory / ".index" / "search.sqlite"
     assert alice_db.is_file()
     assert ws_db.is_file()
     assert not bob_db.exists()

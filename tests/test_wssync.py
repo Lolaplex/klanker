@@ -2627,3 +2627,41 @@ def test_ws_announce_hub_forged_sender_rejected(tmp_path, monkeypatch):
         {**frame, "sync_hosts": ["dev-a", "dev-b"], "seq": 4}))
     assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-b"}
     _close_runtime(rt)
+
+
+@_POLICY
+def test_a_device_that_signs_cannot_be_impersonated_without_a_signature(tmp_path, monkeypatch):
+    """No switch needed: older devices go on unsigned until they sign once."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    monkeypatch.delenv("KLANKER_REQUIRE_SIGNED_WS_CONTROL", raising=False)
+    from nacl.signing import SigningKey
+
+    from agents_keys.store import did_key_from_signing_key
+    from agents_wire.control import build_control_auth
+    from agents_workspace import Host
+    from klanker.wssync import SyncRuntime
+
+    key = SigningKey.generate()
+    did = did_key_from_signing_key(key)
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    _write_devices(host, {"dev-a": {"role": "host", "pubkey_did": did}})
+    rt = SyncRuntime()
+    hub = _FakeShareHub()
+    rt.attach_hub(hub, {}, "hubNode")
+
+    def members():
+        return set(host.workspace("w1").sync_hosts)
+
+    hub.ws_handler("dev-a", "ws:announce", {"ws": "w1", "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
+    assert members() == {"dev-a", "dev-b"}
+
+    signed = {"ws": "w1", "sync_hosts": ["dev-a"], "seq": 2}
+    signed["auth"] = build_control_auth(
+        signed, signer_did=did, sign_fn=lambda data: bytes(key.sign(bytes(data)).signature))
+    hub.ws_handler("dev-a", "ws:announce", signed)
+    assert members() == {"dev-a"}
+
+    hub.ws_handler("dev-a", "ws:announce", {"ws": "w1", "sync_hosts": ["dev-a", "evil"], "seq": 3})
+    assert members() == {"dev-a"}
+    _close_runtime(rt)

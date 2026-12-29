@@ -4,7 +4,7 @@ area: serve
 needs: [plugin-web-shell-host]
 accept: a coding-agent session running on this host appears under its DID on board view=live JSON within 90s (claim→pulse→disclose roundtrip, not self-report), and a wedged session flips its queue row to wedged without the agent touching the board
 surface: any
-status: landed
+status: open
 evidence: M
 provenance: agents-board challenges/session-liveness (landed 2026-12-12, migration 059 + lib/presence.php + lib/live.php) + 6digit-studio/podium@3fc1517 (W:\src\podium)
 ---
@@ -56,3 +56,5 @@ that renders and a reporter that lies both fail the oracle.
 - Heartbeat discipline: pulse on state change + every ≤60s; the board
   prunes at 120s and reports `dark` — never send `wedged`/`dark` as a
   status (422), they are derived.
+
+Reopened 2026-12-29: `board_presence.py` is a tested library. Nothing reports sessions to a board. Next: start the reporter with the session events of the host.

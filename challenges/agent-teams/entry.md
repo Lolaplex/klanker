@@ -4,7 +4,7 @@ area: brain
 needs: []
 accept: one goal spawns and coordinates at least two agent sessions whose traces show division of work to completion
 surface: any
-status: landed
+status: open
 evidence: M
 provenance: discord thread 2026-11-17 (devin.ai/blog/introducing-devin-bots — engineering teammates that own goals and lead teams of Devins)
 ---
@@ -33,3 +33,5 @@ both fail it.
 - Session fork (recent work) is a candidate substrate.
 - Trace shape matters for the oracle: parent/child linkage must be
   recorded, not implied.
+
+Reopened 2026-12-29: `TeamOrchestrator` in `a2a_room.py` is a tested library with stand-in sessions. Nothing starts it. Next: a goal in a chat starts it with real sessions.

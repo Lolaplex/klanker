@@ -120,13 +120,15 @@ FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb
 # proves the survivors work: a real https clone is the gate. curl stays
 # installed: container runtimes and PaaS platforms run HTTP healthchecks with
 # curl inside the container — dropping it breaks deploy health gates.
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl \
+# poppler-utils turns scanned PDFs into pictures for the model.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl poppler-utils \
     && dpkg --force-depends --force-remove-essential -P $(dpkg-query -W -f='${Package}\n' 2>/dev/null | grep -E '^(perl|perl-base|perl-modules-[0-9.]+|libperl[0-9.]+|liberror-perl)$' | tr '\n' ' ') 2>/dev/null || true; \
     rm -rf /var/lib/apt/lists/* \
     && cd /tmp && git clone --depth 1 https://github.com/octocat/Hello-World.git perl-gate \
     && git -C perl-gate log --oneline -1 \
     && git -C perl-gate worktree list \
-    && rm -rf /tmp/perl-gate
+    && rm -rf /tmp/perl-gate \
+    && pdftoppm -v
 
 # Optional static docker CLI (~43 MB): off by default (hosts needing
 # docker-in-docker can pass --build-arg INSTALL_DOCKER_CLI=1 or bind-mount

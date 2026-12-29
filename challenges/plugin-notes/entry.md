@@ -4,7 +4,7 @@ area: serve
 needs: [plugin-web-shell-host]
 accept: notes tab edits a workspace note document; edits persist through the synced-store lane and reach other devices via normal workspace sync; simultaneous shell+agent edits converge without losing either
 surface: web
-status: landed
+status: open
 evidence: M
 provenance: user direction — notes as a first plugin pane; eureka-engine work windows as model
 ---
@@ -31,3 +31,5 @@ This is the deliberately boring first data plugin — it proves
 synced-store convergence UX before richer panes (design-studio, DWA)
 depend on it. Editor is plain `<textarea>`/contenteditable per the
 no-canvas-editors non-goal.
+
+Reopened 2026-12-29: Not offered to anybody: the plugin is missing in the package and has no entry point. Before that it needs a fix, because the list of notes is one record. Two devices that each add a note within seconds lose one of them, and a save writes without `expected_rev`.
