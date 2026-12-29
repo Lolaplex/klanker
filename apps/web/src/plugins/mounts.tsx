@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity, BookOpen, Calendar, Globe, Hammer, LayoutGrid, Mail, Map as MapIcon,
+  Activity, BookOpen, Calendar, FileText, Globe, Hammer, LayoutGrid, Mail, Map as MapIcon,
   Monitor, PenTool, Puzzle, Terminal, Mic, X,
 } from "lucide-react";
 import type { PluginHost, OverlayEntry, RibbonEntry } from "./host";
@@ -10,7 +10,7 @@ import type { LoadedPlugin, PluginIcon } from "./types";
 const SYMBOL_ICONS: Record<string, typeof Activity> = {
   activity: Activity, "book-open": BookOpen, calendar: Calendar, globe: Globe, hammer: Hammer, mail: Mail,
   "layout-grid": LayoutGrid, map: MapIcon, monitor: Monitor, "pen-tool": PenTool,
-  terminal: Terminal, mic: Mic,
+  terminal: Terminal, mic: Mic, notes: FileText,
 };
 
 export function RibbonGlyph({ icon, assetBase, className = "h-4 w-4" }: { icon?: PluginIcon; assetBase?: string; className?: string }) {
