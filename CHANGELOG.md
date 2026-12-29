@@ -15,15 +15,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mail: connect a mailbox under Plugins (IMAP and SMTP, app password, kept in the vault of this computer). A chat finds and reads mails and writes drafts into the drafts folder. Only the person sends, in the Mail window, after seeing recipients and text. There is no send tool and no send command.
 
 ### Changed
+- Three permission levels instead of four modes: strict, smart, allow all. "Plan" and "Ask" are gone as modes, the agent decides itself when to plan. Agents such as Devin show the same three levels where they have them.
+- "Smart" is a judgement now. A model compares each step that changes something with the task, and the person is asked only when it goes beyond it or could hurt. Before, a fixed list of words decided: `gh repo delete` ran unasked, a harmless `bash -c ls` did not. Where nobody can be asked (a routine at night), such a step does not run.
+- "Strict" no longer asks before a mere look at files.
 - One list of plugins, each once and with its icon, whether it is on, off or only offered. The Workshop stands above it. The former workshop view is called Map. The tab on phones is called Plugins.
 - Where the model button is narrow, the thinking level shows as bars, so the name of the model keeps the room.
 - Settings → Devices shows each device once, and one table with a tick per workspace and device instead of a list of switches under every device. Ids and connections are in the diagnostics only.
 
 ### Fixed
+- Plugin windows (calendar, mail, own apps) stayed white in Safari and on iPhones.
+- The Meet window on phones: its parts lay on top of each other.
 - Schedules of a synced workspace that is on one computer alone never ran.
 - An entry can be changed and deleted on every computer of its owner. Before, deleting worked only on the one it was made on.
 
 ### Removed
+- "Work through" in the mode menu. It changed nothing but one line of text.
+- The "New" tab on phones. New chats start from the list of chats.
 - The routines form in the workspace window, which asked for ISO times and cron. It shows the planned entries of that workspace now.
 - The copy of every chat message in the user store. Nothing read it, but it was written and synced a second time with each message. Existing rows stay until they are cleaned up; they no longer count as own content when two computers of one person meet.
 

@@ -10,7 +10,6 @@ import { fetchSWR, peekSWR, subscribeSWR } from "../services/swrCache";
 import { TELEMETRY_PREF_EVENT, readAlwaysShowTelemetry } from "../telemetryPref";
 import { splitThinking } from "../thinkingParse";
 import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
-import { writeUnbounded } from "../services/turnMode";
 import { ChatMessage, ExecutionOptions, KlankerInstance, ModelPick, PendingApproval, ProviderRow, SessionEvent } from "../types/klanker";
 const LazyApprovalReview = React.lazy(() => import("./ApprovalReview").then((m) => ({ default: m.ApprovalReview })));
 const LazyArtifactStrip = React.lazy(() => import("./ArtifactStrip").then((m) => ({ default: m.ArtifactStrip })));
@@ -405,7 +404,6 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
   const steerCheckpoint = async (action: CheckpointAction): Promise<void> => {
     if (!activeSession) throw new Error("checkpoint steer unavailable: no active session");
-    if (action === "unbounded") writeUnbounded(true);
     const { CHECKPOINT_ACTION_TEXT } = await import("./CheckpointCard");
     await injectSteer(instance, {
       session: activeSession,

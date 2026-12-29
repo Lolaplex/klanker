@@ -1,17 +1,15 @@
 import { useState } from "react";
 import type { CheckpointTelemetry } from "../types/klanker";
 
-export type CheckpointAction = "continue" | "unbounded" | "finish";
+export type CheckpointAction = "continue" | "finish";
 
 export const CHECKPOINT_ACTION_TEXT: Record<CheckpointAction, string> = {
   continue: "Continue for another quantum. Keep executing the current plan; do not stop at this checkpoint unless blocked.",
-  unbounded: "Durcharbeiten: continue autonomously through checkpoints until the goal is complete; do not pause for checkpoint confirmation unless truly blocked.",
   finish: "Wrap up now: synthesize the current state, verify the most important result, and stop cleanly.",
 };
 
 const ACTIONS: { id: CheckpointAction; label: string }[] = [
   { id: "continue", label: "Weiter (+Quantum)" },
-  { id: "unbounded", label: "Durcharbeiten" },
   { id: "finish", label: "Abschließen" },
 ];
 
@@ -86,11 +84,7 @@ export function CheckpointCard({
             data-testid={`checkpoint-action-${action.id}`}
             disabled={!onAction || !!pending}
             onClick={() => run(action.id)}
-            className={`inline-flex min-h-8 max-w-full items-center rounded-md border px-2 py-1 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-              action.id === "unbounded"
-                ? "border-accent text-accent hover:bg-hover"
-                : "border-strong text-ink-secondary hover:bg-hover hover:text-ink-primary"
-            }`}
+            className="inline-flex min-h-8 max-w-full items-center rounded-md border px-2 py-1 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 border-strong text-ink-secondary hover:bg-hover hover:text-ink-primary"
           >
             {pending === action.id ? "…" : action.label}
           </button>

@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 
+from . import risk
 from .turn_modes import TEMPORARY_NOTE, turn_is_temporary
 
 log = logging.getLogger("klanker.turn")
@@ -390,6 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
     args = list(sys.argv[1:] if argv is None else argv)
     apply_turn_mode_policy(args, workspace=ws)
+    risk.begin(message_from_argv(args))
     apply_temporary_policy()
     apply_unbounded_env(args)
     apply_actor_plane_env(ws, args)

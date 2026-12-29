@@ -8,6 +8,7 @@ traces install skips the content backend and leaves the final check in place.
 from __future__ import annotations
 
 import logging
+import os
 
 log = logging.getLogger("klanker.hooks")
 
@@ -229,42 +230,69 @@ def register_session_gate() -> bool:
     return True
 
 
-def turn_mode_action_classifier(mod, args):
-    """Action keys for klanker's canonical execution-policy modes.
+def _terminal_call(mod, args) -> tuple[list[str], str] | None:
+    """``(argv, shell line)`` of a terminal call that starts a command."""
+    from runner.approval import _extract_terminal_op
 
-    ``turn.mutating`` is metadata-driven (including per-command read-only
-    overrides) and backs plan mode's hard read-only boundary.
-    ``turn.high_risk`` marks terminal invocations the harness itself would
-    preview as high risk; auto mode attaches an ask rule to that key while
-    leaving ordinary mutating tools autonomous.
+    name = str(mod.get("name") or "")
+    if not name.startswith("mcp.terminal"):
+        return None
+    op, extracted = _extract_terminal_op(name, args)
+    if op in ("write", "edit"):
+        return None
+    inner = args.get("arguments") if isinstance(args, dict) and set(args) == {"arguments"} else args
+    line = inner if isinstance(inner, str) else ""
+    if isinstance(inner, dict) and inner.get("argv") is None:
+        line = next((str(inner[key]) for key in ("cmd", "command") if isinstance(inner.get(key), str)), "")
+    words = [str(word) for word in extracted.get("argv") or []]
+    if not words and not line:
+        line = f"(unreadable) {inner}"  # never let a call pass because its shape is new
+    return words, line
+
+
+def _waived(mod, args) -> bool:
+    from runner.approval import _verb_arg_rearms
+
+    return mod.get("approval_ask") is False and not _verb_arg_rearms(mod, args)
+
+
+def turn_mode_action_classifier(mod, args):
+    """What a call means for the permission level of this turn.
+
+    ``turn.mutating`` (plan: denied) and ``turn.change`` (ask: asked) mark
+    everything that does more than look. ``turn.high_risk`` marks what the
+    level "auto" asks the person about; ``turn.unasked`` is the same step in a
+    turn where nobody can be asked, and it is denied. The harness drops the
+    keys of a classifier that fails, so a failure here counts as risky.
     """
-    import os
+    from . import risk
+    from .turn_modes import CHANGE_ACTION, HIGH_RISK_ACTION, MUTATING_ACTION, UNASKED_ACTION
 
     mode = os.environ.get("KLANKER_TURN_MODE", "auto").strip().lower() or "auto"
-    if mode not in ("plan", "auto"):
+    if mode not in ("ask", "plan", "auto"):
         return []
-    keys = []
+    asks = HIGH_RISK_ACTION if os.environ.get("AGENTS_APPROVAL_CMD", "").strip() else UNASKED_ACTION
     try:
         from runner.approval import call_is_mutator
 
-        if call_is_mutator(mod, args):
-            keys.append("turn.mutating")
-    except Exception:  # noqa: BLE001 - missing metadata must not invent keys
-        pass
-    if mode == "auto":
-        try:
-            from runner.approval import _classify_command_risk, _extract_terminal_op
-
-            name = str(mod.get("name") or "")
-            if name.startswith("mcp.terminal"):
-                op, extracted = _extract_terminal_op(name, args)
-                if op == "command":
-                    argv = extracted.get("argv") or []
-                    if _classify_command_risk(list(argv)) == "high":
-                        keys.append("turn.high_risk")
-        except Exception:  # noqa: BLE001 - no risk key without a reliable classifier
-            pass
-    return keys
+        if not call_is_mutator(mod, args):
+            return []
+        call = _terminal_call(mod, args)
+        if mode != "auto":
+            if call is not None and risk.only_looks(*call):
+                return []
+            if mode == "ask":
+                return [] if _waived(mod, args) else [CHANGE_ACTION]
+            return [MUTATING_ACTION]
+        name = str(mod.get("name") or "")
+        if call is not None:
+            risky = risk.command_needs_yes(*call)
+        else:
+            risky = name in risk.JUDGED_TOOLS and risk.tool_needs_yes(name, args)
+        return [MUTATING_ACTION, asks] if risky else [MUTATING_ACTION]
+    except Exception:  # noqa: BLE001
+        log.warning("a step could not be classified and counts as risky", exc_info=True)
+        return [MUTATING_ACTION, CHANGE_ACTION, asks]
 
 
 def register_turn_mode_policy() -> bool:

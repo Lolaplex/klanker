@@ -175,7 +175,6 @@ import {
   legacyExecutionOptionsForPick,
   mergeExecutionOptions,
   readTurnMode,
-  applyUnboundedPayload,
 } from "./services/turnMode";
 import { isSessionUnread, markSessionRead, sessionReadKey } from "./readState";
 import { newestSession } from "./sidebarTime";
@@ -2539,7 +2538,7 @@ export function App() {
         setStreamStatusFor(bk, tr("Sending {name} ({size})…", { name: file.name, size: humanSize(file.size) }));
         return api.uploadFile(inst0, selWs, session, file, sending.signal);
       };
-      let sendBody = {
+      const sendBody = {
         text,
         run: busy.run,
         session,
@@ -2560,7 +2559,6 @@ export function App() {
         // a steer/409 conflict. Deliberate mid-turn input still uses steer.
         queue_if_busy: true,
       };
-      sendBody = applyUnboundedPayload(sendBody);
       // A dead client stream (iOS "Load failed", suspend, network switch) is
       // not a failed turn: the relay keeps running it. Re-attach to the same
       // run via /v1/runs/stream (it replays from the start) instead of
@@ -4062,7 +4060,6 @@ export function App() {
         active={railActiveView}
         onSelect={selectPrimaryView}
         shellMode={shellMode}
-        onNewChat={() => { setActiveTopic(null); if (selWs) newChat(selWs, selPersona || "default"); }}
         activeMissionCount={activeMissionCount}
         pluginEntries={pinnedPluginEntries}
       />

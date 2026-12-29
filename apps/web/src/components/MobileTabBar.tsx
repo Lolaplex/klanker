@@ -1,6 +1,6 @@
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
-import { MessagesSquare, Plus } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
 import { CORE_ENTRIES, PLUGIN_MANAGER_ENTRY, navEntryAssetBase, type PrimaryView } from "./PrimaryRail";
 import { t as tr, useI18n } from "../i18n";
 import type { ShellMode } from "../shellMode";
@@ -9,7 +9,6 @@ interface MobileTabBarProps {
   active: PrimaryView;
   onSelect: (view: PrimaryView) => void;
   shellMode?: ShellMode;
-  onNewChat?: () => void;
   /** Active/blocked mission count badge. */
   activeMissionCount?: number;
   /** Pinned plugin entries. Mobile intentionally uses at most one favorite so
@@ -24,7 +23,6 @@ export function MobileTabBar({
   active,
   onSelect,
   shellMode,
-  onNewChat,
   activeMissionCount = 0,
   pluginEntries = [],
 }: MobileTabBarProps) {
@@ -72,19 +70,6 @@ export function MobileTabBar({
     );
   };
 
-  const actionTab = (testid: string, label: string, Icon: typeof Plus, onClick: () => void, short = label) => (
-    <button
-      type="button"
-      data-testid={testid}
-      aria-label={label}
-      onClick={onClick}
-      className="relative flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-ink-dim transition-colors hover:text-ink-secondary"
-    >
-      <Icon className="h-5 w-5" />
-      <span className="max-w-full truncate text-[10px] font-medium leading-none">{short}</span>
-    </button>
-  );
-
   return (
     <nav
       aria-label="Primary"
@@ -95,9 +80,6 @@ export function MobileTabBar({
       <div className="flex h-14 w-full items-stretch">
         {shellMode === "chat" ? renderTab({ id: "chats", label: tr("Chats"), icon: MessagesSquare }) : null}
         {core.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
-        {shellMode === "chat"
-          ? actionTab("mobile-tab-new-chat", tr("New chat"), Plus, () => { onNewChat?.(); onSelect("herder"); }, tr("New"))
-          : null}
         {favorite ? renderTab({ id: favorite.viewId, label: tr(favorite.label), navEntry: favorite }) : null}
         {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navPlugins"), icon: PLUGIN_MANAGER_ENTRY.icon })}
       </div>

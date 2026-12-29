@@ -3,14 +3,7 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { AgentModePicker } from "./components/AgentModePicker.tsx";
 import { CheckpointCard, type CheckpointAction } from "./components/CheckpointCard.tsx";
-import {
-  applyUnboundedPayload,
-  readUnbounded,
-  TURN_MODES,
-  writeUnbounded,
-} from "./services/turnMode.ts";
 import { applyTurnTelemetry } from "./turnStream.ts";
 
 async function renderInDom(el: React.ReactElement) {
@@ -137,10 +130,10 @@ describe("LG-3 CheckpointCard", () => {
       const card = document.querySelector('[data-testid="checkpoint-card"]');
       assert.ok(card, "checkin checkpoint must render an inline action card");
       assert.ok((card.textContent || "").includes("Compacted 2x"));
-      for (const action of ["continue", "unbounded", "finish"] as const) {
+      for (const action of ["continue", "finish"] as const) {
         await click(document.querySelector(`[data-testid="checkpoint-action-${action}"]`));
       }
-      assert.deepEqual(actions, ["continue", "unbounded", "finish"]);
+      assert.deepEqual(actions, ["continue", "finish"]);
     } finally {
       r.unmount();
     }
@@ -153,51 +146,8 @@ describe("LG-3 CheckpointCard", () => {
     }));
     try {
       assert.ok(document.querySelector('[data-testid="checkpoint-card"]'), "high stall score must escalate the pill into an action card");
-      assert.ok(document.querySelector('[data-testid="checkpoint-action-unbounded"]'));
     } finally {
       r.unmount();
     }
-  });
-});
-
-describe("LG-3 unbounded Durcharbeiten control", () => {
-  it("adds an independent long-horizon row to the agent-mode menu without replacing execution modes", async () => {
-    const changes: boolean[] = [];
-    const r = await renderInDom(React.createElement(AgentModePicker, {
-      modes: [...TURN_MODES],
-      value: "auto",
-      onChange: () => {},
-      unbounded: false,
-      onUnboundedChange: (enabled) => changes.push(enabled),
-    }));
-    try {
-      await click(document.querySelector('[data-testid="agent-mode-trigger"]'));
-      await flush();
-      const menu = document.querySelector('[data-testid="agent-mode-menu"]');
-      assert.ok(menu, "mode menu did not open");
-      for (const mode of TURN_MODES) {
-        assert.ok(menu.querySelector(`[data-testid="agent-mode-row-${mode}"]`), `execution mode ${mode} missing`);
-      }
-      const row = menu.querySelector('[data-testid="agent-mode-row-unbounded"]') as HTMLButtonElement | null;
-      assert.ok(row, "Durcharbeiten row missing");
-      assert.equal(row.getAttribute("aria-pressed"), "false");
-      await click(row);
-      assert.deepEqual(changes, [true]);
-    } finally {
-      r.unmount();
-    }
-  });
-
-  it("persists Durcharbeiten and projects exactly unbounded:true into the turn payload", () => {
-    writeUnbounded(true);
-    assert.equal(readUnbounded(), true);
-    const body = applyUnboundedPayload({ text: "keep going", run: "run-lg3", turn_mode: "auto" as const });
-    assert.equal(body.unbounded, true);
-    assert.equal(body.text, "keep going");
-    assert.equal(body.turn_mode, "auto");
-
-    writeUnbounded(false);
-    const bounded = applyUnboundedPayload({ text: "bounded", run: "run-lg3", turn_mode: "auto" as const });
-    assert.equal("unbounded" in bounded, false, "disabled mode must leave older-relay payloads byte-identical");
   });
 });
