@@ -34,3 +34,5 @@ First real run on the server: every reminder that did not come from a chat had f
 A web watch and two reminders made on one computer were fired by the server.
 
 One list for everything planned: "Planned" in the bell, the same three tools in a chat (`planned.py`). Changing and deleting works for entries made on another computer.
+
+2026-12-29 status note: the unconnected `webhook_triggers` module was removed; webhook as a source remains open.

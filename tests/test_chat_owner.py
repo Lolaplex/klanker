@@ -293,7 +293,7 @@ def test_takeover_without_own_messages_changes_nothing(ws, pair):
     deliver()
     here.settle_takeovers()
     assert _texts(here.conn) == ["together"]
-    assert msgsync.list_sessions(here.conn) == [SID]
+    assert msgsync.session_messages(here.conn, SID)
 
 
 def test_running_turn_postpones_the_branch(ws, pair, monkeypatch):

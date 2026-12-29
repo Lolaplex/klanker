@@ -394,11 +394,17 @@ def test_prompt_block_resolves_workspace_from_env(host_env, monkeypatch):
 
 
 def _scaffold(ws, topic_id: str, *, title: str = "") -> Path:
-    from klanker.staged_topics import scaffold_staged_topic
-
-    res = scaffold_staged_topic(Path(ws.dir), topic_id, title=title)
-    assert res.ok, f"scaffold failed: {res.issues}"
-    return Path(ws.dir) / "topics" / topic_id
+    topic_dir = Path(ws.dir) / "topics" / topic_id
+    topic_dir.mkdir(parents=True)
+    (topic_dir / "README.md").write_text(f"# {title or topic_id}\n", encoding="utf-8")
+    for stage in ("01_research", "02_build", "03_verify"):
+        stage_dir = topic_dir / stage
+        stage_dir.mkdir()
+        (stage_dir / "CONTEXT.md").write_text(
+            f"# {stage}\n\n## Inputs\n- fixture\n\n## Process\n- work\n\n## Outputs\n- out/summary.md\n\n## Check\n- write verdict\n",
+            encoding="utf-8",
+        )
+    return topic_dir
 
 
 def _write_check(wsdir: Path, topic_id: str, stage: str, body: str) -> None:

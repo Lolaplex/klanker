@@ -589,31 +589,6 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
     return "projected" if res.applied else "skipped"
 
 
-def project_session(conn, ws_dir, session_id: str, events, *,
-                    node: str | None = None, traces_dir=None) -> dict:
-    """Project the message/frame events of one session (explicit list).
-
-    Safe to re-run: entities are content-addressed, replays skip.
-    """
-    ensure_domain(conn)
-    node = node or local_node_id()
-    stats = {"projected": 0, "skipped": 0}
-    evs = sorted(
-        (e for e in events
-         if getattr(e, "type", "") in ("message", "frame", "memory_context")
-         and str(getattr(e, "session", session_id) or session_id) == session_id),
-        key=lambda e: getattr(e, "ts", "") or "")
-    for ev in evs:
-        if not getattr(ev, "session", None):
-            try:
-                ev.session = session_id
-            except AttributeError:
-                pass
-        stats[project_event(conn, node, ev, traces_dir=traces_dir, ws_id=Path(ws_dir).name)] += 1
-    _refresh_session(conn, session_id, node)
-    return stats
-
-
 def project_traces(conn, ws_dir, traces_dir=None, *,
                    node: str | None = None, ws_id: str = "") -> dict:
     """Incrementally project every new message line of ``<ws>/traces``.
@@ -739,43 +714,6 @@ def _mission_wire_compactions(conn, ws_id: str, compactions: list[tuple[str, str
         pass
 
 
-def list_sessions(conn) -> list[str]:
-    """Session ids that still hold at least one live projected message."""
-    ensure_domain(conn)
-    sids = [r[0] for r in conn.execute(
-        "SELECT DISTINCT v FROM v_current WHERE a = 'msg:session'")]
-    return sorted(s for s in sids if _live_msgs(conn, s))
-
-
-def _json_value(raw) -> dict | None:
-    try:
-        row = json.loads(str(raw or ""))
-    except (TypeError, json.JSONDecodeError):
-        return None
-    return row if isinstance(row, dict) else None
-
-
-def query_memory_context(conn, session_id: str) -> dict:
-    """Session-level plus per-message memory contexts for one session."""
-    ensure_domain(conn)
-    se = f"session:{session_id}"
-    row = conn.execute(
-        "SELECT v FROM v_current WHERE e = ? AND a = 'session:memory_context'",
-        (se,)).fetchone()
-    messages: dict[str, dict] = {}
-    for e, v in conn.execute(
-            "SELECT e, v FROM v_current WHERE a = 'msg:memory_context'"
-            " AND e IN (SELECT e FROM v_current WHERE a = 'msg:session' AND v = ?)",
-            (session_id,)):
-        val = _json_value(v)
-        if val is not None:
-            messages[str(e)] = val
-    return {
-        "session": _json_value(row[0]) if row else None,
-        "messages": messages,
-    }
-
-
 def session_messages(conn, session_id: str) -> list[dict]:
     """Merged cross-host history of one session.
 
@@ -785,30 +723,3 @@ def session_messages(conn, session_id: str) -> list[dict]:
     """
     ensure_domain(conn)
     return _live_msgs(conn, session_id)
-
-
-def session_summary(conn, session_id: str) -> dict:
-    """session:* + first-live-persona/user view used by session listings."""
-    ensure_domain(conn)
-    e = f"session:{session_id}"
-    out = {"id": session_id}
-    for a, v in conn.execute(
-            "SELECT a, v FROM v_current WHERE e = ? AND a LIKE 'session:%'",
-            (e,)):
-        out[a.split(":", 1)[1]] = v
-    for r in _live_msgs(conn, session_id):
-        if r.get("persona") or r.get("user") or r.get("user_name"):
-            out.setdefault("persona", str(r.get("persona") or ""))
-            out.setdefault("user", str(r.get("user") or ""))
-            out.setdefault("user_name", str(r.get("user_name") or ""))
-            break
-    if not out.get("title") or not out.get("last_active"):
-        live = _live_msgs(conn, session_id)
-        if live:
-            out.setdefault("last_active", str(live[-1].get("ts") or ""))
-            if not out.get("title"):
-                out["title"] = next(
-                    (str(r.get("text") or "")[:160] for r in live
-                     if r.get("role") == "user"
-                     and str(r.get("text") or "").strip()), "")
-    return out

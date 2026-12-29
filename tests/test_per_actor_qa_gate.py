@@ -92,13 +92,16 @@ def test_cross_repo_actor_plane_memory_context_and_fail_closed_boundaries(tmp_pa
 
     # The trace provenance is portable once projected into the synced store.
     from agents_store.db import connect
-    from klanker.msgsync import project_traces, query_memory_context
+    from klanker.msgsync import project_traces
 
     conn = connect(ws.dir / "store.db")
     try:
         stats = project_traces(conn, ws.dir, node="qa-host")
         assert stats["projected"] >= 1
-        projected = query_memory_context(conn, "ses_qag")["session"]
+        row = conn.execute(
+            "SELECT v FROM v_current WHERE e = ? AND a = 'session:memory_context'",
+            ("session:ses_qag",)).fetchone()
+        projected = json.loads(row[0])
         assert projected["uid"] == alice.id
         assert projected["plane_dir"] == f"users/{alice.id}"
         assert str(alice.dir) not in json.dumps(projected)

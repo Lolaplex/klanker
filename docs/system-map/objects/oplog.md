@@ -7,7 +7,6 @@ anchors:
   - agents-store:src/agents_store/db.py:connect
   - agents-store:src/agents_store/ingest.py:ingest
   - agents-store:src/agents_store/ingest.py:ops_since
-  - agents-store:src/agents_store/hlc.py:_fmt
   - agents-sync:src/agents_sync/opdist.py:pack_ops
   - agents-sync:src/agents_sync/opdist.py:PeerBook
   - agents-sync:src/agents_sync/oplog_auth.py:sign_oplog_envelope
