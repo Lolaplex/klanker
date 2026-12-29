@@ -1,0 +1,157 @@
+"""Persona-to-persona (a2a) shared conversation rooms and lead-worker team orchestration.
+
+Stdlib only. No harness internals.
+
+- ``a2a_conversation_key`` mints a stable, order-independent conversation key
+  for a persona pair so every turn in both directions resolves to one shared
+  ``ses_*`` session.
+- ``A2ARoomStore`` keeps the shared thread: both personas see each other's
+  prior turns, each carrying ``msg_user_name`` for its sender.
+- ``TeamOrchestrator`` decomposes one goal into >=2 child sessions with
+  explicit parent/child trace linkage, collects handoff results, and joins
+  them into one lead outcome. Parallel sessions that never exchange results
+  fail loud with ``TeamNoExchangeError``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import time
+import uuid
+from typing import Callable, Dict, List, Optional
+
+
+def a2a_conversation_key(persona_a: str, persona_b: str) -> str:
+    """Canonical order-independent conversation key for a persona pair."""
+    a, b = sorted([persona_a.strip(), persona_b.strip()])
+    return f"a2a:{a}:{b}"
+
+
+def _session_id_for_key(conversation_key: str) -> str:
+    digest = hashlib.sha256(conversation_key.encode("utf-8")).hexdigest()
+    return f"ses_{digest[:24]}"
+
+
+class A2ARoomStore:
+    """Maps a conversation key to one stable session id and its shared thread."""
+
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self._clock = clock
+        self._sessions: Dict[str, str] = {}
+        self._threads: Dict[str, List[dict]] = {}
+
+    def resolve_session(self, persona_a: str, persona_b: str) -> str:
+        """One stable ``ses_*`` per conversation key, minted on first use."""
+        key = a2a_conversation_key(persona_a, persona_b)
+        if key not in self._sessions:
+            self._sessions[key] = _session_id_for_key(key)
+            self._threads[key] = []
+        return self._sessions[key]
+
+    def append_turn(self, sender: str, recipient: str, text: str) -> dict:
+        """Record one turn into the shared thread of the sender/recipient room."""
+        key = a2a_conversation_key(sender, recipient)
+        session_id = self.resolve_session(sender, recipient)
+        turn = {
+            "session_id": session_id,
+            "conversation_key": key,
+            "sender": sender,
+            "recipient": recipient,
+            "text": text,
+            "msg_user_name": sender,
+            "ts": self._clock(),
+        }
+        self._threads[key].append(turn)
+        return turn
+
+    def history(self, persona_a: str, persona_b: str) -> List[dict]:
+        """Full shared thread — both personas see each other's prior turns."""
+        key = a2a_conversation_key(persona_a, persona_b)
+        return list(self._threads.get(key, []))
+
+
+class TeamNoExchangeError(RuntimeError):
+    """Parallel child sessions never exchanged results — oracle says no."""
+
+
+class TeamOrchestrator:
+    """Lead session spawning child sessions with explicit trace linkage.
+
+    Child workers are callables ``(task: str) -> str``. Each child runs in its
+    own session id, linked to the lead via a trace record carrying both
+    ``parent_session_id`` and ``child_session_id``. Results are handed back to
+    the lead and joined into one outcome. If no child produced a result (zero
+    exchange), ``TeamNoExchangeError`` is raised — parallel sessions that
+    never exchange fail the oracle.
+    """
+
+    def __init__(self, lead_session_id: Optional[str] = None) -> None:
+        self.lead_session_id = lead_session_id or f"ses_{uuid.uuid4().hex[:24]}"
+        self.trace_records: List[dict] = []
+
+    def spawn_child(self, task: str) -> str:
+        """Mint a child session id and record explicit parent/child linkage."""
+        child_id = f"ses_{uuid.uuid4().hex[:24]}"
+        self.trace_records.append({
+            "kind": "team:spawn",
+            "parent_session_id": self.lead_session_id,
+            "child_session_id": child_id,
+            "task": task,
+        })
+        return child_id
+
+    def run(
+        self,
+        goal: str,
+        subtasks: List[str],
+        workers: List[Callable[[str], Optional[str]]],
+    ) -> dict:
+        """Execute subtasks across child sessions and join results.
+
+        ``workers[i]`` executes ``subtasks[i]`` in a fresh child session.
+        A worker returning ``None`` means its child produced no handoff
+        result. If every child returned nothing — zero exchanged results —
+        raise ``TeamNoExchangeError``.
+        """
+        if len(subtasks) != len(workers):
+            raise ValueError("subtasks and workers must be the same length")
+        if len(subtasks) < 2:
+            raise ValueError("a team requires at least two child subtasks")
+
+        child_results: List[dict] = []
+        exchanged = 0
+        for task, worker in zip(subtasks, workers):
+            child_id = self.spawn_child(task)
+            result = worker(task)
+            if result is not None:
+                exchanged += 1
+                self.trace_records.append({
+                    "kind": "team:handoff",
+                    "parent_session_id": self.lead_session_id,
+                    "child_session_id": child_id,
+                    "result": result,
+                })
+                child_results.append({
+                    "child_session_id": child_id,
+                    "task": task,
+                    "result": result,
+                })
+
+        if exchanged == 0:
+            raise TeamNoExchangeError(
+                f"goal {goal!r}: child sessions never exchanged results"
+            )
+
+        outcome = {
+            "goal": goal,
+            "lead_session_id": self.lead_session_id,
+            "child_results": child_results,
+            "joined": "\n".join(r["result"] for r in child_results),
+        }
+        self.trace_records.append({
+            "kind": "team:join",
+            "parent_session_id": self.lead_session_id,
+            "child_session_id": None,
+            "exchanged": exchanged,
+        })
+        return outcome

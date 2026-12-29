@@ -4,8 +4,8 @@ area: serve
 needs: [plugin-web-shell-host]
 accept: a coding-agent session running on this host appears under its DID on board view=live JSON within 90s (claim→pulse→disclose roundtrip, not self-report), and a wedged session flips its queue row to wedged without the agent touching the board
 surface: any
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: agents-board challenges/session-liveness (landed 2026-12-12, migration 059 + lib/presence.php + lib/live.php) + 6digit-studio/podium@3fc1517 (W:\src\podium)
 ---
 

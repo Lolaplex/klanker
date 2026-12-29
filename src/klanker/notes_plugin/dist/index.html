@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>Notes</title>
+<style>
+  :root {
+    --bg: #111114;
+    --panel: #1a1a1f;
+    --border: #2c2c33;
+    --text: #e8e8ec;
+    --muted: #8a8a94;
+    --accent: #7aa2ff;
+  }
+  html.light {
+    --bg: #f6f6f8;
+    --panel: #ffffff;
+    --border: #d8d8de;
+    --text: #1c1c21;
+    --muted: #6a6a74;
+    --accent: #2f5fd0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    height: 100vh;
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    font: 14px/1.5 system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  #sidebar {
+    border-right: 1px solid var(--border);
+    background: var(--panel);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #sidebar header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  #sidebar header h1 { font-size: 13px; margin: 0; font-weight: 600; }
+  #new-note {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    border-radius: 6px;
+    padding: 2px 8px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  #new-note:hover { border-color: var(--accent); color: var(--accent); }
+  #note-list {
+    list-style: none;
+    margin: 0;
+    padding: 6px;
+    overflow-y: auto;
+    flex: 1;
+  }
+  #note-list li {
+    padding: 7px 9px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
+  }
+  #note-list li:hover { background: var(--bg); }
+  #note-list li.active { background: var(--bg); color: var(--text); }
+  #note-list li .when { display: block; font-size: 11px; opacity: 0.7; }
+  main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #editor {
+    flex: 1;
+    width: 100%;
+    resize: none;
+    border: 0;
+    outline: none;
+    padding: 16px;
+    background: transparent;
+    color: var(--text);
+    font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  #statusbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 12px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  #statusbar .spacer { flex: 1; }
+  #save-state.dirty { color: var(--accent); }
+  #delete-note {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 12px;
+  }
+  #delete-note:hover { color: #e06c6c; }
+  #empty {
+    flex: 1;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+  }
+  body.no-selection #editor, body.no-selection #statusbar { display: none; }
+  body.no-selection #empty { display: flex; }
+</style>
+</head>
+<body class="no-selection">
+  <nav id="sidebar">
+    <header>
+      <h1>Notes</h1>
+      <button id="new-note" type="button" title="New note">+</button>
+    </header>
+    <ul id="note-list"></ul>
+  </nav>
+  <main>
+    <div id="empty">Select or create a note.</div>
+    <textarea id="editor" spellcheck="false" placeholder="Write markdown here…"></textarea>
+    <div id="statusbar">
+      <span id="save-state">—</span>
+      <span class="spacer"></span>
+      <span id="last-saved" title="Last saved"></span>
+      <button id="delete-note" type="button">Delete</button>
+    </div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -4,7 +4,7 @@ area: wire
 needs: []
 accept: two-host pairing roundtrip where every authenticated hub request carries a nonce signature; a request armed with a copied bearer token but no private key is refused loud — no unsigned fallback path exists
 surface: any
-status: open
+status: landed
 evidence: M
 board: klanker#245
 provenance: klanker@5615c52 wire scan 2026-12-10 (epic board klanker#244, card #245)

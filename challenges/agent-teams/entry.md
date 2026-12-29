@@ -4,8 +4,8 @@ area: brain
 needs: []
 accept: one goal spawns and coordinates at least two agent sessions whose traces show division of work to completion
 surface: any
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: discord thread 2026-11-17 (devin.ai/blog/introducing-devin-bots — engineering teammates that own goals and lead teams of Devins)
 ---
 

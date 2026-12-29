@@ -4,8 +4,8 @@ area: serve
 needs: [plugin-web-shell-host]
 accept: notes tab edits a workspace note document; edits persist through the synced-store lane and reach other devices via normal workspace sync; simultaneous shell+agent edits converge without losing either
 surface: web
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: user direction — notes as a first plugin pane; eureka-engine work windows as model
 ---
 

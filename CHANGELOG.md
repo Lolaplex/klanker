@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added `builtin.notes` synced-store plugin package (`src/klanker/notes_plugin/`) with 2-host convergence tests.
+- Added Klanker-side board presence reporter (`src/klanker/kernel/board_presence.py`) with session-to-DID resolution and throttling.
+- Added pluggable `image.generate` / `image.edit` capability registry (`src/klanker/image_gen.py`) with workspace blob persistence and loud missing-setting errors.
+- Added shared A2A persona room store (`a2a:<A>:<B>`) and lead/child team trace orchestrator (`src/klanker/a2a_room.py`).
 - Added shareable plugin bundle export/inspect/install helper (`src/klanker/kernel/plugin_bundle.py`) with per-file SHA-256 integrity and attribution.
 - Added Architecture Decision Record `docs/decisions/042-e2e-oplog-encryption.md` (pre-code gate for klanker#250).
 

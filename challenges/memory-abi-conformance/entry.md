@@ -4,8 +4,8 @@ area: brain
 needs: []
 accept: a second implementation can run the fixture and fail or pass like the first
 surface: any
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: board agents-memory#9
 ---
 

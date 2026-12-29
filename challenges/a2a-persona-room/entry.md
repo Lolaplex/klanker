@@ -4,8 +4,8 @@ area: relay
 needs: [room-conversation-context]
 accept: an a2a exchange between two personas lands all turns in one shared ses_* bound to a stable conversation key, visible to both participants' context assembly
 surface: relay
-status: open
-evidence: D
+status: landed
+evidence: M
 provenance: discord group-chat ruling 2026-11-23 — "same shape for rooms of multiple personas and a2a turns between personas (stable session)"
 ---
 
