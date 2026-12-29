@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from klanker.image_gen import ImageRegistry
-from klanker.image_plugin.providers import build_registry
+from klanker.image_plugin.providers import build_registry, detect_mime
 
 _REGISTRY: ImageRegistry | None = None
 
@@ -57,7 +57,7 @@ TOOLS_SCHEMA = {
         "properties": {
             "prompt": {"type": "string", "description": "Text prompt describing the image to generate."},
             "size": {"type": "string", "default": "1024x1024", "description": "Output size, e.g. 1024x1024."},
-            "provider": {"type": "string", "description": "Optional provider name (openai, gemini)."},
+            "provider": {"type": "string", "description": "Optional provider name (openai, gemini, openrouter)."},
         },
         "required": ["prompt"],
     },
@@ -66,7 +66,7 @@ TOOLS_SCHEMA = {
         "properties": {
             "artifact_id": {"type": "string", "description": "Artifact id of the source image."},
             "prompt": {"type": "string", "description": "Edit instruction."},
-            "provider": {"type": "string", "description": "Optional provider name (openai, gemini)."},
+            "provider": {"type": "string", "description": "Optional provider name (openai, gemini, openrouter)."},
         },
         "required": ["artifact_id", "prompt"],
     },
@@ -80,7 +80,9 @@ TOOLS_SCHEMA = {
 def tool_image_generate(prompt: str, size: str = "1024x1024", provider: str | None = None) -> dict:
     registry = _registry()
     art = registry.generate(prompt, size=size, provider=provider)
-    b64_png = base64.b64encode(art.path.read_bytes()).decode()
+    raw = art.path.read_bytes()
+    mime = detect_mime(raw)
+    b64_png = base64.b64encode(raw).decode("ascii")
     info = {
         "artifact_id": art.artifact_id,
         "provider": art.provider,
@@ -90,7 +92,7 @@ def tool_image_generate(prompt: str, size: str = "1024x1024", provider: str | No
     return {
         "content": [
             {"type": "text", "text": json.dumps(info)},
-            {"type": "image", "data": b64_png, "mimeType": "image/png"},
+            {"type": "image", "data": b64_png, "mimeType": mime},
         ],
         "isError": False,
     }
@@ -99,7 +101,9 @@ def tool_image_generate(prompt: str, size: str = "1024x1024", provider: str | No
 def tool_image_edit(artifact_id: str, prompt: str, provider: str | None = None) -> dict:
     registry = _registry()
     art = registry.edit(artifact_id, prompt, provider=provider)
-    b64_png = base64.b64encode(art.path.read_bytes()).decode()
+    raw = art.path.read_bytes()
+    mime = detect_mime(raw)
+    b64_png = base64.b64encode(raw).decode("ascii")
     info = {
         "artifact_id": art.artifact_id,
         "parent_artifact_id": art.parent_artifact_id,
@@ -110,7 +114,7 @@ def tool_image_edit(artifact_id: str, prompt: str, provider: str | None = None) 
     return {
         "content": [
             {"type": "text", "text": json.dumps(info)},
-            {"type": "image", "data": b64_png, "mimeType": "image/png"},
+            {"type": "image", "data": b64_png, "mimeType": mime},
         ],
         "isError": False,
     }
@@ -123,7 +127,9 @@ def tool_image_list() -> dict:
         png = Path(artifact["path"])
         try:
             if png.is_file() and png.stat().st_size <= 2 * 1024 * 1024:
-                artifact["data_url"] = "data:image/png;base64," + base64.b64encode(png.read_bytes()).decode("ascii")
+                raw = png.read_bytes()
+                mime = detect_mime(raw)
+                artifact["data_url"] = f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
         except OSError:
             pass
     payload = {"artifacts": artifacts, "providers": _providers_status()}

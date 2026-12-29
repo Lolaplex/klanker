@@ -283,3 +283,174 @@ def test_plugin_manifest_valid_and_has_agent_tools():
     provided = {row["id"] for row in manifest["provides"]}
     assert "image.generate" in provided
     assert "image.edit" in provided
+
+
+def test_openai_generate_and_edit_omit_response_format(tmp_path, monkeypatch):
+    from klanker.image_plugin import providers
+
+    rec = _Recorder()
+    srv, base = _openai_stub(rec)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    monkeypatch.setenv("OPENAI_IMAGES_BASE_URL", base)
+    try:
+        out = providers.openai_generate("a blue mug", out_dir=tmp_path)
+        assert out == PNG_A
+        src = tmp_path / "src.png"
+        src.write_bytes(PNG_A)
+        edited = providers.openai_edit(src, "add steam", out_dir=tmp_path)
+        assert edited == PNG_A
+    finally:
+        srv.shutdown()
+
+    gen_body = json.loads(rec.requests[0]["body"].decode("utf-8"))
+    assert "response_format" not in gen_body, f"GPT image models reject response_format: {gen_body}"
+    edit_body = rec.requests[1]["body"]
+    assert b"response_format" not in edit_body, "GPT image models reject response_format on edit"
+
+
+def test_openai_decode_does_not_leak_api_key_to_image_url():
+    from klanker.image_plugin import providers
+
+    seen_headers: list[dict[str, str]] = []
+
+    class ForeignImgHandler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen_headers.append({k.lower(): v for k, v in self.headers.items()})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(PNG_A)))
+            self.end_headers()
+            self.wfile.write(PNG_A)
+
+        def log_message(self, *args):
+            pass
+
+    srv, base = _serve(ForeignImgHandler)
+    try:
+        data = {"data": [{"url": f"{base}/foreign.png"}]}
+        raw = providers._openai_decode(data) if providers._openai_decode.__code__.co_argcount == 1 else providers._openai_decode(data, "sk-secret-do-not-leak")
+        assert raw == PNG_A
+    finally:
+        srv.shutdown()
+
+    assert seen_headers, "foreign image URL was never fetched"
+    assert "authorization" not in seen_headers[0], f"API key leaked to foreign image host: {seen_headers[0]}"
+
+
+def test_gemini_sends_api_key_in_header_not_url(tmp_path, monkeypatch):
+    from klanker.image_plugin import providers
+
+    seen: list[dict] = []
+
+    class HeaderCheckGemini(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            seen.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+            payload = {
+                "candidates": [
+                    {"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": base64.b64encode(PNG_B).decode()}}]}}
+                ]
+            }
+            raw = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *args):
+            pass
+
+    srv, base = _serve(HeaderCheckGemini)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-header-secret")
+    monkeypatch.setenv("GEMINI_IMAGES_BASE_URL", base)
+    try:
+        out = providers.gemini_generate("a green leaf", out_dir=tmp_path)
+        assert out == PNG_B
+    finally:
+        srv.shutdown()
+
+    assert len(seen) == 1
+    assert "key=" not in seen[0]["path"], f"Gemini API key leaked in URL query: {seen[0]['path']}"
+    assert seen[0]["headers"].get("x-goog-api-key") == "test-gemini-header-secret"
+
+
+def test_secret_does_not_read_host_json_directly(tmp_path, monkeypatch):
+    from klanker.image_plugin import providers
+    import agents_workspace.secrets as ws_secrets
+
+    monkeypatch.delenv("TEST_ONLY_SECRET_KEY", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "other-host"))
+    (tmp_path / "other-host").mkdir()
+    vault = tmp_path / ".agents" / "secrets" / "host.json"
+    vault.parent.mkdir(parents=True)
+    vault.write_text(json.dumps({"TEST_ONLY_SECRET_KEY": "should-not-be-read-directly"}), encoding="utf-8")
+    monkeypatch.setattr(ws_secrets, "resolve_secret", lambda *a, **kw: None)
+
+    assert providers._secret("TEST_ONLY_SECRET_KEY") is None
+
+
+def test_openrouter_generate_and_edit_provider(tmp_path, monkeypatch):
+    from klanker.image_plugin import providers
+
+    seen: list[dict] = []
+
+    class OpenRouterStub(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8"))
+            seen.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+            img = PNG_B if isinstance(body["messages"][0]["content"], list) else PNG_A
+            payload = {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "Here is your image.",
+                            "images": [
+                                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(img).decode()}}
+                            ],
+                        }
+                    }
+                ]
+            }
+            raw = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *args):
+            pass
+
+    srv, base = _serve(OpenRouterStub)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key")
+    monkeypatch.setenv("OPENROUTER_IMAGES_BASE_URL", base)
+    try:
+        reg = providers.build_registry(tmp_path / "arts")
+        gen = reg.generate("a paper boat", provider="openrouter")
+        assert gen.path.read_bytes() == PNG_A
+        edited = reg.edit(gen.artifact_id, "add sunset sky", provider="openrouter")
+        assert edited.path.read_bytes() == PNG_B
+        assert edited.parent_artifact_id == gen.artifact_id
+    finally:
+        srv.shutdown()
+
+    assert len(seen) == 2
+    assert seen[0]["path"] == "/chat/completions"
+    assert seen[0]["auth"] == "Bearer or-test-key"
+    assert "image" in seen[0]["body"].get("modalities", [])
+    edit_content = seen[1]["body"]["messages"][0]["content"]
+    assert isinstance(edit_content, list)
+    assert any(part.get("type") == "image_url" for part in edit_content)
+
+
+def test_image_plugin_ui_has_de_en_translations():
+    source = (PLUGIN_SRC / "dist" / "app.js").read_text(encoding="utf-8")
+    assert "const TEXT" in source and "de:" in source and "en:" in source
+    assert 'ask("ui.context"' in source
+    assert "Bilder" in source and "Erzeugen" in source and "Bearbeiten" in source
