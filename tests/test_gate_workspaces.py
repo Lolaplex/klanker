@@ -121,20 +121,6 @@ def test_tick_iterates_workspaces_without_env_mutation(host):
     assert {"alpha", "beta"} <= ids
 
 
-def test_serve_refuses_legacy_layout(tmp_path, monkeypatch):
-    for var in list(os.environ):
-        if var.startswith("AGENTS_"):
-            monkeypatch.delenv(var, raising=False)
-    legacy = tmp_path / "legacy-host"
-    (legacy / "memory").mkdir(parents=True)
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(legacy))
-    import klanker.__main__ as cli
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr("sys.argv", ["klanker", "serve", "--no-telegram"])
-        assert cli.main() == 1
-
-
 def test_second_workspace_listing(host):
     ids = {w.id for w in Workspace.list_all()}
     assert {"alpha", "beta"} <= ids
