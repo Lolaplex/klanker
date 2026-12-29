@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Added shareable plugin bundle export/inspect/install helper (`src/klanker/kernel/plugin_bundle.py`) with per-file SHA-256 integrity and attribution.
+- Added Architecture Decision Record `docs/decisions/042-e2e-oplog-encryption.md` (pre-code gate for klanker#250).
+
 ### Changed
 - Negative-cached missing OS keyring lookups in `apps/desktop/src-tauri/src/secrets.rs` to eliminate repeated macOS Keychain prompts on startup.
 - Added automated cold-start delayed-serve regression test (`apps/web/src/coldStartAuth.test.tsx`) proving zero empty-bearer requests.
