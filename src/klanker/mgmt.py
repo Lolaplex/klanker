@@ -4091,11 +4091,8 @@ def _sync_status_payload() -> dict:
             ) > 1
         except Exception:  # noqa: BLE001
             has_other_devices = False
-    has_synced_policy = any(
-        str(policy or "") not in ("", "local") for policy in policies.values()
-    )
-    has_sync_configured = (hub_connected or has_hubs or has_other_devices
-                           or has_synced_policy)
+    # A workspace set to "synced" is a wish, not a peer: alone it stays quiet.
+    has_sync_configured = hub_connected or has_hubs or has_other_devices
     if not has_sync_configured:
         live_states = {"synced", "syncing", "bootstrapping"}
         ws_quiet = all(
