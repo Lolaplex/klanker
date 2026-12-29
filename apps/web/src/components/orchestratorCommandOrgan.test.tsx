@@ -301,3 +301,34 @@ test("uses compact secondary list density while keeping the topics grid two colu
 const baseCompactTopics: TopicMissionRow[] = [
   { mission_id: "m-compact", title: "Compact topic", status: "running", active: true },
 ];
+
+test("active topics fold away, show what needs a look, and stay as chosen", async () => {
+  localStorage.setItem("klanker.topicsOpen", "0");
+  const organ = () => (
+    <ContextMenuProvider>
+      <OrchestratorCommandOrgan
+        messages={[]}
+        topicMissions={[
+          { mission_id: "m1", title: "Quiet", status: "open", active: true },
+          { mission_id: "m2", title: "Stuck", status: "blocked", active: true },
+        ]}
+        onOpenTopicMission={noop}
+      />
+    </ContextMenuProvider>
+  );
+  const toggle = () => document.querySelector('[data-testid="orchestrator-topics-toggle"]') as HTMLElement;
+  let view = await renderInDom(organ());
+  try {
+    assert.equal(toggle().getAttribute("aria-expanded"), "false");
+    assert.ok(!document.body.textContent?.includes("Stuck"));
+    assert.ok(toggle().querySelector('[data-state="waiting"]'));
+    await click(toggle());
+    assert.ok(document.body.textContent?.includes("Stuck"));
+    view.unmount();
+    view = await renderInDom(organ());
+    assert.equal(toggle().getAttribute("aria-expanded"), "true");
+  } finally {
+    view.unmount();
+    localStorage.removeItem("klanker.topicsOpen");
+  }
+});
