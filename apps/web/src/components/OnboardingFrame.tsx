@@ -123,6 +123,16 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
     });
   }, [answersKey, record?.user]);
 
+  const setupKey = JSON.stringify(record?.setup ?? null);
+  // Local is the default host choice on first launch; a saved remote pick
+  // still wins when the record carries one.
+  const withDefaultPlace = (base: SetupAnswers): SetupAnswers => ({ ...base, host_place: base.host_place || "local" });
+  const [setupDraft, setSetupDraft] = useState<SetupAnswers>(() => withDefaultPlace({ ...emptySetup(), ...(record?.setup ?? {}) }));
+  useEffect(() => {
+    setSetupDraft(withDefaultPlace({ ...emptySetup(), ...(record?.setup ?? {}) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setupKey]);
+
   const ambiguous = !!record?.ambiguous;
   const step = record && !record.done && !ambiguous ? record.step : null;
   const nameLocked = step === "questionnaire" && page === "name" && !nameReady(draft.name);
@@ -133,7 +143,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
     if (step === "questionnaire") {
       submitRef.current?.(page, draft, "answer");
     } else if (step === "setup") {
-      setupSubmitRef.current?.(setupPage, record?.setup ?? emptySetup(), "answer");
+      setupSubmitRef.current?.(setupPage, setupDraft, "answer");
     } else {
       advanceRef.current?.();
     }
@@ -150,7 +160,7 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
       submitRef.current?.(page, draft, "skip");
     } else if (step === "setup") {
       leave.current = true;
-      setupSubmitRef.current?.(setupPage, { ...(record?.setup ?? emptySetup()), host_place: "" }, "skip");
+      setupSubmitRef.current?.(setupPage, { ...setupDraft, host_place: "" }, "skip");
     } else {
       return;
     }
@@ -237,7 +247,12 @@ export const OnboardingFrame: React.FC<OnboardingFrameProps> = ({
             {step === "questionnaire" && (
               <QuestionPageView page={page} draft={draft} busy={busy} onDraft={trackDraft} onEnter={() => go()} />
             )}
-            {step === "setup" && <SetupHandoffCard providers={providers} />}
+            {step === "setup" && (
+              <div className="flex w-full max-w-md flex-col items-center gap-4">
+                <SetupHandoffCard providers={providers} />
+                <HostChoiceCard setup={setupDraft} busy={busy} onSetup={setSetupDraft} />
+              </div>
+            )}
             {step === "persona" && <p>{t("The Klanker setup opens on this step.")}</p>}
           </div>
           <footer className="flex items-center justify-between gap-2 border-t border-subtle px-4 py-3">
@@ -308,6 +323,82 @@ function SetupHandoffCard({ providers }: { providers: SetupProvider[] }) {
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The slim host choice for first launch: this device runs a local workspace
+ * (default), or the user joins an existing remote hub with its URL and the
+ * pair code that hub minted. Deep host configuration (channels, speech,
+ * vector store, policies, workflows) lives in Settings, never here.
+ */
+function HostChoiceCard({
+  setup,
+  busy,
+  onSetup,
+}: {
+  setup: SetupAnswers;
+  busy: boolean;
+  onSetup: (next: SetupAnswers) => void;
+}) {
+  const { t } = useI18n();
+  const place = setup.host_place === "remote" ? "remote" : "local";
+  const pick = (next: "local" | "remote") => onSetup({ ...setup, host_place: next });
+  const choiceCls = (on: boolean) =>
+    `flex flex-1 flex-col gap-1 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current disabled:opacity-50 ${
+      on ? "border-strong bg-elevated text-ink-primary" : "border-subtle text-ink-secondary hover:border-strong hover:text-ink-primary"
+    }`;
+  return (
+    <div
+      className="flex w-full flex-col gap-3 rounded-lg border border-subtle bg-surface px-6 py-5 text-left shadow-sm"
+      data-host-choice="true"
+    >
+      <p className="text-sm text-ink-primary">{t("Where does this workspace run?")}</p>
+      <div className="flex flex-col gap-2 sm:flex-row" role="group" aria-label={t("Host location")}>
+        <button type="button" data-host-place="local" aria-pressed={place === "local"} disabled={busy} className={choiceCls(place === "local")} onClick={() => pick("local")}>
+          <span className="text-[11px]">{t("On this device")}</span>
+          <span className="text-[10px] leading-relaxed text-ink-dim">{t("Local workspace, ready to use.")}</span>
+        </button>
+        <button type="button" data-host-place="remote" aria-pressed={place === "remote"} disabled={busy} className={choiceCls(place === "remote")} onClick={() => pick("remote")}>
+          <span className="text-[11px]">{t("Join an existing hub")}</span>
+          <span className="text-[10px] leading-relaxed text-ink-dim">{t("Connect to a remote hub with its URL and pair code.")}</span>
+        </button>
+      </div>
+      {place === "remote" && (
+        <div className="flex flex-col gap-2" data-remote-join-form="true">
+          <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="setup-host-url">
+            {t("Hub URL")}
+            <input
+              id="setup-host-url"
+              data-host-url-input="true"
+              className={fieldCls}
+              value={setup.host_url ?? ""}
+              maxLength={500}
+              inputMode="url"
+              autoComplete="off"
+              disabled={busy}
+              onChange={(event) => onSetup({ ...setup, host_url: event.target.value })}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] uppercase tracking-wider text-ink-dim" htmlFor="setup-pair-code">
+            {t("Pair code")}
+            <input
+              id="setup-pair-code"
+              data-pair-code-input="true"
+              className={fieldCls}
+              value={setup.host_pair_code ?? ""}
+              maxLength={120}
+              autoComplete="off"
+              disabled={busy}
+              onChange={(event) => onSetup({ ...setup, host_pair_code: event.target.value })}
+            />
+          </label>
+        </div>
+      )}
+      <p className="text-[10px] leading-relaxed text-ink-dim">
+        {t("Advanced host configuration (channels, speech, vector store, policies, workflows) lives in Settings after setup.")}
+      </p>
     </div>
   );
 }

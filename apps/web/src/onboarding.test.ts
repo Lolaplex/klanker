@@ -382,6 +382,113 @@ describe("start frame", () => {
     }
   });
 
+  it("shows no raw token, host DID, or deep host-config tabs on first launch", async () => {
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: record("setup"),
+        providers: [{ id: "echo", label: "Echo", configured: false }],
+      })
+    );
+    try {
+      const text = document.body.textContent ?? "";
+      for (const forbidden of [
+        "TEST TOKEN",
+        "HOST DID",
+        "STT",
+        "TTS",
+        "Vector DB",
+        "Telegram",
+        "Discord",
+        "Instagram",
+        "Policies",
+        "Workflows",
+        "MCP / Skills",
+        "agents-terminal",
+      ]) {
+        assert.equal(text.includes(forbidden), false, `first-launch setup exposes "${forbidden}"`);
+      }
+      assert.equal(document.querySelector("[data-setup-rail]"), null, "host-config rail rendered");
+      assert.ok(document.querySelector("[data-host-choice]"), "host choice card missing");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("defaults to the local workspace choice and submits it", async () => {
+    let saved: { page: string; action: string; setup: Record<string, unknown> } | null = null;
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: record("setup"),
+        onSetup: (page, setup, action) => {
+          saved = { page, action, setup: setup as unknown as Record<string, unknown> };
+        },
+      })
+    );
+    try {
+      const local = document.querySelector("[data-host-place='local']") as HTMLButtonElement;
+      const remote = document.querySelector("[data-host-place='remote']") as HTMLButtonElement;
+      assert.ok(local, "local choice missing");
+      assert.ok(remote, "remote choice missing");
+      assert.equal(local.getAttribute("aria-pressed"), "true", "local is not the default");
+      assert.equal(remote.getAttribute("aria-pressed"), "false");
+      assert.equal(document.querySelector("[data-remote-join-form]"), null, "remote join form visible on the local default");
+      await act(async () => (document.querySelector("[data-continue]") as HTMLButtonElement).click());
+      assert.ok(saved, "setup answer not submitted");
+      assert.equal(saved!.setup.host_place, "local");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("joins a remote hub with URL and pair code", async () => {
+    let saved: { page: string; action: string; setup: Record<string, unknown> } | null = null;
+    const view = await renderInDom(
+      React.createElement(OnboardingFrame, {
+        record: record("setup"),
+        onSetup: (page, setup, action) => {
+          saved = { page, action, setup: setup as unknown as Record<string, unknown> };
+        },
+      })
+    );
+    try {
+      const remote = document.querySelector("[data-host-place='remote']") as HTMLButtonElement;
+      await act(async () => remote.click());
+      assert.equal(remote.getAttribute("aria-pressed"), "true");
+      assert.ok(document.querySelector("[data-remote-join-form]"), "remote join form missing");
+      const url = document.querySelector("[data-host-url-input]") as HTMLInputElement;
+      const pair = document.querySelector("[data-pair-code-input]") as HTMLInputElement;
+      assert.ok(url, "hub URL input missing");
+      assert.ok(pair, "pair code input missing");
+      await act(async () => setInput(url, "https://hub.example.test"));
+      await act(async () => setInput(pair, "PAIR-1234"));
+      const text = document.body.textContent ?? "";
+      assert.equal(text.includes("TEST TOKEN"), false);
+      assert.equal(text.includes("HOST DID"), false);
+      await act(async () => (document.querySelector("[data-continue]") as HTMLButtonElement).click());
+      assert.ok(saved, "setup answer not submitted");
+      assert.equal(saved!.setup.host_place, "remote");
+      assert.equal(saved!.setup.host_url, "https://hub.example.test");
+      assert.equal(saved!.setup.host_pair_code, "PAIR-1234");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("keeps the pair code in the save plan but never a raw token on the record", () => {
+    const plan = setupSavePlan("host", "answer", {
+      provider: "",
+      provider_model: "",
+      host_place: "remote",
+      host_url: "https://hub.example.test",
+      host_pair_code: "PAIR-1234",
+    });
+    assert.equal(plan.answers.host_place, "remote");
+    assert.equal(plan.answers.host_url, "https://hub.example.test");
+    assert.equal(plan.answers.host_pair_code, "PAIR-1234");
+    assert.equal("key" in plan.answers, false);
+    assert.equal("token" in plan.answers, false);
+  });
+
   it("opens the persona placeholder on the last step", async () => {
     const view = await renderInDom(React.createElement(OnboardingFrame, { record: record("persona") }));
     try {

@@ -97,6 +97,8 @@ export interface SetupAnswers {
   host_url?: string;
   /** Optional remote host DID, when the user knows it. */
   host_did?: string;
+  /** Pair code the remote hub minted for this device. Never a raw token. */
+  host_pair_code?: string;
   stt_provider?: string;
   tts_provider?: string;
   vectordb_provider?: string;
@@ -211,7 +213,7 @@ export function emptyAnswers(): StartAnswers {
 }
 
 export function emptySetup(): SetupAnswers {
-  return { provider: "", provider_model: "", host_place: "", host_url: "", host_did: "", stt_provider: "", tts_provider: "", vectordb_provider: "", vectordb_url: "", vectordb_model: "" };
+  return { provider: "", provider_model: "", host_place: "", host_url: "", host_did: "", host_pair_code: "", stt_provider: "", tts_provider: "", vectordb_provider: "", vectordb_url: "", vectordb_model: "" };
 }
 
 /** Continue stays off on the model page until a provider id has text. */
@@ -354,7 +356,7 @@ export function setupSavePlan(
     host_place: action === "skip" ? "" : setup.host_place,
   };
   if (action !== "skip") {
-    for (const key of ["host_url", "host_did", "stt_provider", "tts_provider", "vectordb_provider", "vectordb_url", "vectordb_model"] as const) {
+    for (const key of ["host_url", "host_did", "host_pair_code", "stt_provider", "tts_provider", "vectordb_provider", "vectordb_url", "vectordb_model"] as const) {
       const value = setup[key];
       if (typeof value === "string" && value) answers[key] = value;
     }
@@ -644,6 +646,7 @@ function parseSetup(value: unknown): SetupAnswers {
     host_place: place,
     host_url: text("host_url"),
     host_did: text("host_did"),
+    host_pair_code: text("host_pair_code"),
     stt_provider: text("stt_provider"),
     tts_provider: text("tts_provider"),
     vectordb_provider: text("vectordb_provider"),
