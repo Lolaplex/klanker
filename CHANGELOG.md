@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Docker image has `poppler-utils`, so scanned PDFs reach models that see images.
 
 ### Fixed
+- Chats with an external agent work again when a permission level was picked; they failed with `invalid mode`. The level on screen is the one the agent gets, also when it is its default.
+- Codex shows the same three levels as everything else (strict, smart, allow all).
 - On a phone the orchestrator's start screen sits as high as an empty chat. Active topics fold and unfold; on a phone they start folded. The labels of the tab bar are no longer cut off in the installed iPhone app.
 - Results of finished jobs reach the chat also when `RELAY_SECRET` and `RELAY_WEB_TOKEN` differ. Before, they were refused with 401. Failed jobs no longer count as exchanged results of a team.
 - The search of the web app looks in the open workspace. It always looked in the default one.

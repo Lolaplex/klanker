@@ -17,10 +17,10 @@ import {
  *  dot so agents inventing their own mode ids never render iconless. */
 const MODE_ICON_RULES: [test: RegExp, icon: LucideIcon][] = [
   [/plan/, ClipboardList],
-  [/bypass|unchecked|yolo/, ShieldOff],
-  [/ask|question|confirm/, CircleHelp],
+  [/bypass|unchecked|yolo|fullaccess/, ShieldOff],
+  [/ask|question|confirm|readonly/, CircleHelp],
   [/accept|edit|write/, SquarePen],
-  [/smart|brain|think|auto/, Brain],
+  [/smart|brain|think|auto|^agent$/, Brain],
   [/fast|quick|turbo/, Zap],
 ];
 
@@ -30,24 +30,26 @@ const plain = (mode: string) => mode.toLowerCase().replace(/[^a-z]/g, "");
 
 /** What a mode of any agent means as a permission level. Working styles such
  *  as "plan" are no level: the agent decides itself when to plan. A foreign
- *  agent's "ask" only answers questions, so it is no level there either. */
-export function permissionLevel(mode: string, own = false): PermissionLevel | null {
+ *  agent's "ask" only answers questions, so it is no level there either.
+ *  Codex calls its middle level "agent", which elsewhere is a working style:
+ *  only the full-access mode beside it tells them apart. */
+export function permissionLevel(mode: string, modes: string[] = []): PermissionLevel | null {
   const id = plain(mode);
   if (/bypass|yolo|unchecked|fullaccess|danger/.test(id)) return "all";
-  if (id === "smart" || id === "auto") return "smart";
-  if ((own && id === "ask") || id === "acceptedits" || id === "default") return "strict";
+  if (id === "smart" || id === "auto" || (id === "agent" && modes.includes("agent-full-access"))) return "smart";
+  if ((id === "ask" && ownLevels(modes)) || id === "acceptedits" || id === "default" || id === "readonly") return "strict";
   return null;
 }
 
 /** Klanker's own three levels, as opposed to the modes of a foreign agent. */
-const ownLevels = (modes: string[]) => modes.every((mode) => ["ask", "auto", "bypass"].includes(mode));
+const ownLevels = (modes: string[]) => modes.length > 0 && modes.every((mode) => ["ask", "auto", "bypass"].includes(mode));
 
 /** Name and meaning of a row in the picker. */
 export function modeText(mode: string, modes: string[]): { label: string; hint: string } {
-  const own = ownLevels(modes);
-  switch (permissionLevel(mode, own)) {
+  const always = ownLevels(modes) || plain(mode) === "readonly";
+  switch (permissionLevel(mode, modes)) {
     case "strict":
-      return { label: tr("Strict"), hint: own ? tr("Asks before every change") : acpModeHint(mode) };
+      return { label: tr("Strict"), hint: always ? tr("Asks before every change") : acpModeHint(mode) };
     case "smart":
       return { label: tr("Smart"), hint: tr("Asks only when a step is risky or goes beyond your task") };
     case "all":
@@ -60,9 +62,8 @@ export function modeText(mode: string, modes: string[]): { label: string; hint: 
 /** One mode per level, strictest first. An agent whose modes say nothing
  *  about permissions keeps its own list. */
 export function permissionModes(modes: string[]): string[] {
-  const own = ownLevels(modes);
   const found = (["strict", "smart", "all"] as const)
-    .map((level) => modes.find((mode) => permissionLevel(mode, own) === level))
+    .map((level) => modes.find((mode) => permissionLevel(mode, modes) === level))
     .filter((mode): mode is string => !!mode);
   return found.length > 1 ? found : modes;
 }
@@ -129,7 +130,7 @@ export function acpModeLabel(mode: string): string {
  *  short alphanumeric tag. Cost-relevant state must never hide in a menu. */
 export function speedBadgeLabel(speed: string): string {
   const clean = speed.trim().toLowerCase();
-  if (!clean) return "";
+  if (!clean || clean === "off") return "";
   if (clean === "ultrafast") return "UF";
   const letters = clean.replace(/[^a-z0-9]/g, "").toUpperCase();
   return letters.slice(0, 4);

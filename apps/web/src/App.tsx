@@ -2528,7 +2528,8 @@ export function App() {
       const options = pick?.options !== undefined
         ? cleanExecutionOptions(pick.options)
         : legacyExecutionOptionsForPick(provider, model, pickKey);
-      const acpMode = providerIsAcp ? options.acp_mode || undefined : undefined;
+      // The level on screen is the one that counts, also when it is the agent's own default.
+      const acpMode = providerIsAcp ? options.acp_mode || acpProviderRow?.mode || acpProviderRow?.modes?.[0] || undefined : undefined;
       const reasoning: "off" | "low" | "medium" | "high" | undefined = options.reasoning === "off" || options.reasoning === "low" || options.reasoning === "medium" || options.reasoning === "high"
         ? options.reasoning
         : undefined;
@@ -2547,7 +2548,6 @@ export function App() {
         user_id: modelPickUserRef.current || undefined,
         provider: provider || undefined,
         model: model || undefined,
-        mode: acpMode,
         acp_mode: acpMode,
         thought_level: providerIsAcp ? options.thought_level || acpProviderRow?.thought_level || acpProviderRow?.thought_levels?.[0] || undefined : undefined,
         speed: providerIsAcp ? options.speed || acpProviderRow?.speed || acpProviderRow?.speeds?.[0] || undefined : undefined,
