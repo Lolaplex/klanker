@@ -11,6 +11,7 @@ import pytest
 from klanker.hooks import turn_mode_action_classifier
 from klanker.turn_modes import (
     CANONICAL_TURN_MODES,
+    CHANGE_ACTION,
     HIGH_RISK_ACTION,
     MUTATING_ACTION,
     apply_turn_mode_policy,
@@ -61,7 +62,9 @@ def test_apply_turn_mode_policy_rewrites_child_argv_and_env(
     assert os.environ["KLANKER_TURN_MODE"] == mode
     assert os.environ["HARNESS_TURN_MODE"] == "auto"
     if mode == "ask":
-        assert os.environ["AGENTS_APPROVAL_MODE"] == "ask"
+        assert os.environ["AGENTS_APPROVAL_MODE"] == "off"
+        rules = json.loads(os.environ["AGENTS_APPROVAL_RULES"])
+        assert {"action": CHANGE_ACTION, "decision": "ask"} in rules
         assert os.environ["AGENTS_APPROVAL_CMD"]
     elif mode == "plan":
         assert os.environ["AGENTS_APPROVAL_MODE"] == "off"
@@ -136,6 +139,8 @@ def test_plan_classifier_marks_mutations_and_auto_marks_high_risk_terminal(
     assert MUTATING_ACTION not in turn_mode_action_classifier(read_only, {})
 
     monkeypatch.setenv("KLANKER_TURN_MODE", "auto")
+    monkeypatch.setenv("AGENTS_APPROVAL_CMD", "approve")
+    monkeypatch.setattr("klanker.risk._ask_model", lambda _prompt: "ASK")
     risky = turn_mode_action_classifier(
         {"name": "mcp.terminal", "mutates": True},
         {"argv": ["run", "rm", "-rf", "important"]},
@@ -154,7 +159,7 @@ def test_turn_mode_prompt_guidance_is_mode_specific(monkeypatch: pytest.MonkeyPa
     expectations = {
         "ask": "Before every mutating tool call",
         "plan": "mutating tools are hard-denied",
-        "auto": "High-risk terminal operations require approval",
+        "auto": "the person is asked only about those",
         "bypass": "Approval prompts are disabled inside this turn only",
     }
     for mode, needle in expectations.items():

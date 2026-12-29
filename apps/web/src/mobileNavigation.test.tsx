@@ -19,7 +19,7 @@ const pinned = { key: "x:board", viewId: "plugin:x:board", label: "Board", icon:
 
 async function tabs(shellMode: ShellMode) {
   const r = await render(
-    <MobileTabBar active="herder" onSelect={() => {}} shellMode={shellMode} onNewChat={() => {}} pluginEntries={[pinned]} />,
+    <MobileTabBar active="herder" onSelect={() => {}} shellMode={shellMode} pluginEntries={[pinned]} />,
   );
   const ids = [...r.host.querySelectorAll("button")].map((b) => b.dataset.testid);
   r.unmount();
@@ -29,7 +29,7 @@ async function tabs(shellMode: ShellMode) {
 describe("mobile navigation", () => {
   it("lists the chats only in chat mode, topics and specialists only for the orchestrator", async () => {
     assert.deepEqual(await tabs("chat"), [
-      "mobile-tab-chats", "mobile-tab-herder", "mobile-tab-new-chat", "mobile-tab-plugin-x:board", "mobile-tab-plugins",
+      "mobile-tab-chats", "mobile-tab-herder", "mobile-tab-plugin-x:board", "mobile-tab-plugins",
     ]);
     assert.deepEqual(await tabs("orchestrator"), [
       "mobile-tab-herder", "mobile-tab-missions", "mobile-tab-specialists", "mobile-tab-plugin-x:board", "mobile-tab-plugins",
@@ -38,7 +38,7 @@ describe("mobile navigation", () => {
 
   it("opens the chats as a page and marks its tab", async () => {
     const seen: string[] = [];
-    const r = await render(<MobileTabBar active="chats" onSelect={(view) => seen.push(view)} shellMode="chat" onNewChat={() => {}} />);
+    const r = await render(<MobileTabBar active="chats" onSelect={(view) => seen.push(view)} shellMode="chat" />);
     const tab = r.host.querySelector<HTMLButtonElement>('[data-testid="mobile-tab-chats"]')!;
     assert.equal(tab.getAttribute("aria-current"), "page");
     await act(async () => tab.click());

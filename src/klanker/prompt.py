@@ -304,12 +304,19 @@ def build_system_prompt(caps: HostCapabilities, workspace: Workspace | None = No
     return "\n".join(lines).strip()
 
 
+PLAN_YOURSELF = (
+    "Judge yourself what the message needs: a question gets an answer and no changes; for a larger or unclear "
+    "task look first and make a short plan before you change anything."
+)
+
+
 def turn_mode_policy_lines() -> list[str]:
     """System guidance for the canonical per-turn execution mode."""
     mode = os.environ.get("KLANKER_TURN_MODE", "auto").strip().lower() or "auto"
     if mode == "ask":
         body = [
-            "Ask mode is active for this turn. Read-only inspection may proceed immediately. Before every mutating tool call, stop for explicit user approval through the approval gate; never treat silence or the original request as approval for additional mutations.",
+            "Ask mode is active for this turn. Looking at things runs at once. Before every mutating tool call the person is asked by the approval gate; call the tool, do not ask in text first.",
+            PLAN_YOURSELF,
         ]
     elif mode == "plan":
         body = [
@@ -321,7 +328,8 @@ def turn_mode_policy_lines() -> list[str]:
         ]
     else:
         body = [
-            "Auto mode is active for this turn. Proceed autonomously with ordinary safe work. High-risk terminal operations require approval when approval transport is available; read-only inspection never waits.",
+            "Auto mode is active for this turn. Work on your own. A check compares steps that change something with the task, and the person is asked only about those that go beyond it or could hurt. A step denied as turn.unasked needs a yes and nobody can be asked now: leave it, finish the rest and name it.",
+            PLAN_YOURSELF,
         ]
     return ["", "Turn execution mode:", *[f"   - {line}" for line in body]]
 

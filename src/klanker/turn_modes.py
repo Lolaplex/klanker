@@ -16,6 +16,8 @@ CANONICAL_TURN_MODES = ("ask", "plan", "auto", "bypass")
 WIRE_TURN_MODES = frozenset((*CANONICAL_TURN_MODES, "fast", "agent", "deep"))
 MUTATING_ACTION = "turn.mutating"
 HIGH_RISK_ACTION = "turn.high_risk"
+CHANGE_ACTION = "turn.change"
+UNASKED_ACTION = "turn.unasked"
 
 
 @dataclass(frozen=True)
@@ -144,7 +146,10 @@ def apply_turn_mode_policy(args: list[str], workspace=None) -> TurnModeResolutio
         os.environ["AGENTS_APPROVAL_MODE"] = "off"
         install_bypass_rule_filter()
     elif resolved.policy == "ask":
-        os.environ["AGENTS_APPROVAL_MODE"] = "ask"
+        # The rule asks before every change. The "ask" tier would also ask
+        # before a look at a file, so it stays for workspaces that demand it.
+        _merge_rule_env(CHANGE_ACTION, "ask")
+        os.environ["AGENTS_APPROVAL_MODE"] = "ask" if _workspace_requires_approval(workspace) else "off"
         # Ask is itself the explicit per-turn approval opt-in. Without a
         # command the harness tier degenerates to allow, so arm the standard
         # relay/file approval transport unless the host already configured one.
@@ -157,14 +162,12 @@ def apply_turn_mode_policy(args: list[str], workspace=None) -> TurnModeResolutio
         os.environ["AGENTS_APPROVAL_MODE"] = "off"
         _merge_rule_env(MUTATING_ACTION, "deny")
     elif resolved.policy == "auto":
-        # Autonomous default: ordinary work proceeds. Terminal commands the
-        # harness risk-classifier marks high-risk carry an ask rule, but the
-        # rule activates only when approval transport exists. Interactive
-        # relay/desktop/web turns carry an approval context (token, url, or
-        # file); for those the standard relay approval command is armed so
-        # the high-risk ask rule actually prompts. Unattended CLI turns
-        # carry none of those markers and stay unblocked.
+        # Ordinary work proceeds; klanker.risk decides which steps need a yes.
+        # Turns of the app or a messenger carry an approval context, and the
+        # person is asked. A turn without one (a routine at night) cannot ask,
+        # so such a step does not run there.
         _merge_rule_env(HIGH_RISK_ACTION, "ask")
+        _merge_rule_env(UNASKED_ACTION, "deny")
         if (
             os.environ.get("AGENTS_APPROVAL_TOKEN")
             or os.environ.get("AGENTS_APPROVAL_URL")

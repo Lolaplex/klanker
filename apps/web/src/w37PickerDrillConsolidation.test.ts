@@ -244,7 +244,7 @@ describe("agent mode icon control", () => {
       onExecutionOptionsChange: () => {},
     })));
     try {
-      for (const mode of ["ask", "plan", "auto", "bypass"]) {
+      for (const mode of ["ask", "auto", "bypass"]) {
         await click(document.querySelector('[data-testid="agent-mode-trigger"]') as HTMLButtonElement);
         const row = document.querySelector(`[data-testid="agent-mode-row-${mode}"]`) as HTMLButtonElement;
         assert.ok(row, `${mode} row missing`);

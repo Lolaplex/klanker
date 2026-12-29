@@ -341,7 +341,7 @@ describe("W9B turn mode and tier wire", () => {
 
     // klanker#270 resurrects the same storage key as the canonical
     // execution-policy mode after the one-time legacy cleanup has run.
-    for (const mode of ["ask", "plan", "auto", "bypass"] as const) {
+    for (const mode of ["ask", "auto", "bypass"] as const) {
       writeTurnMode(mode);
       assert.equal(readTurnMode(), mode);
     }

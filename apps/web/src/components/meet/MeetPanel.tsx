@@ -362,9 +362,9 @@ export function MeetPanel({ inst, workspaceId }: MeetPanelProps) {
         </div>
       )}
 
-      <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+      <div className="mt-3 flex flex-col gap-3 lg:min-h-0 lg:flex-1 lg:flex-row">
         {/* ── booth (left) ─────────────────────────────────── */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-3 lg:min-h-0 lg:flex-1">
           {/* recording bar */}
           <div className={card}>
             <div className="flex flex-wrap items-center gap-2 px-3 py-2">
@@ -471,15 +471,15 @@ export function MeetPanel({ inst, workspaceId }: MeetPanelProps) {
           </div>
 
           {/* tabs */}
-          <div className={`${card} flex min-h-0 flex-1 flex-col`}>
-            <div className="flex items-center gap-1 border-b border-subtle px-2 pt-1.5">
+          <div className={`${card} flex flex-col lg:min-h-0 lg:flex-1`}>
+            <div className="flex items-center gap-1 overflow-x-auto border-b border-subtle px-2 pt-1.5">
               {tabDefs.map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
                   data-testid={`meet-tab-${t.id}`}
-                  className={`rounded-t-md border-b-2 px-3 pb-1.5 pt-1 text-[11px] transition-colors ${
+                  className={`shrink-0 whitespace-nowrap rounded-t-md border-b-2 px-3 pb-1.5 pt-1 text-[11px] transition-colors ${
                     tab === t.id
                       ? "border-accent text-ink-primary"
                       : "border-transparent text-ink-dim hover:text-ink-secondary"
@@ -490,7 +490,7 @@ export function MeetPanel({ inst, workspaceId }: MeetPanelProps) {
               ))}
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            <div className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
               {tab === "transcript" && (
                 <>
                   {deltas.length > 0 || listen?.running ? (
@@ -647,11 +647,11 @@ export function MeetPanel({ inst, workspaceId }: MeetPanelProps) {
           title="drag to resize"
         />
         <div
-          className="flex min-h-0 flex-col gap-3 lg:shrink-0 lg:w-[var(--meet-rail)]"
+          className="flex flex-col gap-3 lg:min-h-0 lg:shrink-0 lg:w-[var(--meet-rail)]"
           style={{ "--meet-rail": `${railW}px` } as React.CSSProperties}
         >
           {/* past meetings */}
-          <div className={`${card} flex min-h-0 flex-1 flex-col`}>
+          <div className={`${card} flex flex-col lg:min-h-0 lg:flex-1`}>
             <div className="flex items-center justify-between border-b border-subtle px-3 py-2">
               <span className={label}>Past Meetings ({past.length})</span>
               <FileText className="h-3 w-3 text-ink-dim" />
@@ -668,7 +668,7 @@ export function MeetPanel({ inst, workspaceId }: MeetPanelProps) {
                 />
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto" data-testid="meet-past-list">
+            <div className="max-h-72 overflow-y-auto lg:max-h-none lg:min-h-0 lg:flex-1" data-testid="meet-past-list">
               {past.filter((p) => !pastFilter || p.name.toLowerCase().includes(pastFilter.toLowerCase())).length === 0 ? (
                 <div className="px-3 py-3 text-ink-dim">no archived meetings</div>
               ) : (

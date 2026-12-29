@@ -10,6 +10,7 @@ import pytest
 
 from klanker.abi_wiring import fast_escalation_updates
 from klanker.turn_modes import (
+    CHANGE_ACTION,
     HIGH_RISK_ACTION,
     MUTATING_ACTION,
     apply_turn_mode_policy,
@@ -176,11 +177,18 @@ def test_plan_denies_mutating_actions(clean_env) -> None:
     )
 
 
-def test_ask_sets_ask_mode_and_arms_approval_cmd(clean_env) -> None:
+def test_ask_asks_before_changes_and_arms_approval_cmd(clean_env) -> None:
     apply_turn_mode_policy(["--turn-mode", "ask"])
-    assert os.environ["AGENTS_APPROVAL_MODE"] == "ask"
+    assert any(r.get("action") == CHANGE_ACTION and r.get("decision") == "ask" for r in _rules())
     assert " -m agents_relay approve " in os.environ.get("AGENTS_APPROVAL_CMD", "")
     assert os.environ["KLANKER_TURN_MODE"] == "ask"
+
+
+def test_ask_keeps_the_stronger_wish_of_a_workspace(clean_env, tmp_path) -> None:
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"approval": {"mode": "strict"}}), encoding="utf-8")
+    apply_turn_mode_policy(["--turn-mode", "ask"], workspace=SimpleNamespace(config=cfg))
+    assert os.environ["AGENTS_APPROVAL_MODE"] == "ask"
 
 
 def test_bypass_disables_approval_mode(clean_env) -> None:

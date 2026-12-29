@@ -78,3 +78,16 @@ def test_an_offered_plugin_names_its_symbol(package, workspace):
     manifest = json.loads((folder / "plugin.json").read_text())
     (folder / "plugin.json").write_text(json.dumps({**manifest, "contributions": {"tabs": [{"id": "t", "icon": "mail"}]}}))
     assert _offered(PluginManager(workspace.host, CapabilityRegistry()), workspace)[0]["icon"] == "mail"
+
+
+def test_a_plugin_window_names_its_own_address_because_safari_matches_self_with_nothing() -> None:
+    from types import SimpleNamespace
+
+    from klanker.mgmt import _plugin_csp
+
+    rule = _plugin_csp(SimpleNamespace(headers={"Host": "k.example:8443"}), "calendar@ws_1")
+    script = next(part for part in rule.split("; ") if part.startswith("script-src"))
+    assert "https://k.example:8443/plugins/calendar@ws_1/dist/" in script
+    assert "connect-src 'none'" in rule
+    odd = _plugin_csp(SimpleNamespace(headers={"Host": "x; script-src *"}), "calendar@ws_1")
+    assert "*" not in odd and "script-src 'self';" in odd

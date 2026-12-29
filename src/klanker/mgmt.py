@@ -2831,9 +2831,23 @@ def _ws_invite_proxy_route(h: Any) -> bool:
 # ``--no-auth`` means no static surface at all, so the branch answers a
 # loud 404 rather than silently serving.
 _PLUGIN_DIST_CSP = (
-    "default-src 'none'; script-src 'self'; connect-src 'none'; "
-    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
+    "default-src 'none'; script-src {own}; connect-src 'none'; "
+    "style-src {own} 'unsafe-inline'; img-src {own} data:; font-src {own}"
 )
+
+
+def _plugin_csp(h: Any, folder: str) -> str:
+    """The rule for one plugin window: only its own files.
+
+    The window has no origin of its own (sandboxed), and Safari then matches
+    ``'self'`` with nothing: the page stays white. So its address is named.
+    """
+    own = "'self'"
+    host = str(h.headers.get("Host") or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?|\[[0-9A-Fa-f:]+\](:\d+)?", host):
+        path = f"{host}/plugins/{urllib.parse.quote(urllib.parse.unquote(folder), safe='@')}/dist/"
+        own = f"'self' https://{path} http://{path}"
+    return _PLUGIN_DIST_CSP.format(own=own)
 
 # Mirrors agents_relay.web._MIME (which lacks .mjs) — the graft owns its own
 # response so an upstream gap cannot downgrade vendored ESM to octet-stream.
@@ -2955,7 +2969,7 @@ def _serve_plugin_dist(h: Any, path: str, query: dict[str, str]) -> bool:
     if (agreed / MANIFEST_FILENAME).is_file():
         plugin_dir = agreed
     _serve_jailed(h, plugin_dir / "dist", tail[len("dist"):],
-                  csp=_PLUGIN_DIST_CSP)
+                  csp=_plugin_csp(h, folder))
     return True
 
 

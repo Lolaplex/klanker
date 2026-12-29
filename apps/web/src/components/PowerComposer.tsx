@@ -7,9 +7,7 @@ import {
   acpPrefFromExecutionOptions,
   readAcpPref,
   readTurnMode,
-  readUnbounded,
   writeTurnMode,
-  writeUnbounded,
   type TurnMode,
 } from "../services/turnMode";
 import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
@@ -18,6 +16,7 @@ import type { OutAttachment } from "../pickedFile";
 import type { UsageStats } from "./ToolTimeline";
 import { shouldSubmitOnEnter } from "../chatUi";
 import { t as translate, useI18n } from "../i18n";
+import { permissionModes } from "../acpModes";
 import { AgentModePicker } from "./AgentModePicker";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { ModelPickerHostSelector } from "./ProviderModelPicker";
@@ -261,18 +260,8 @@ export function PowerComposer(props: {
     onExecutionOptionsChange?.({ acp_mode: mode });
   };
   const [plainMode, setPlainMode] = useState<TurnMode>(() => readTurnMode());
-  const [unbounded, setUnbounded] = useState<boolean>(() => readUnbounded());
-  const setUnboundedPersisted = (enabled: boolean) => {
-    writeUnbounded(enabled);
-    setUnbounded(enabled);
-  };
-  useEffect(() => {
-    const sync = () => setUnbounded(readUnbounded());
-    window.addEventListener("klanker:unbounded-changed", sync);
-    return () => window.removeEventListener("klanker:unbounded-changed", sync);
-  }, []);
   const setPlainModePersisted = (mode: string) => {
-    const next = mode === "ask" || mode === "plan" || mode === "auto" || mode === "bypass" ? mode : "auto";
+    const next = mode === "ask" || mode === "auto" || mode === "bypass" ? mode : "auto";
     writeTurnMode(next);
     setPlainMode(next);
   };
@@ -780,21 +769,17 @@ export function PowerComposer(props: {
         <div className="composer-strip flex min-w-0 items-center gap-1.5 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted">
           {isAcp && modes.length ? (
             <AgentModePicker
-              modes={modes}
+              modes={permissionModes(modes)}
               value={effectiveMode}
               disabled={providersDisabled}
               onChange={setAgentMode}
-              unbounded={unbounded}
-              onUnboundedChange={setUnboundedPersisted}
             />
           ) : !isAcp ? (
             <AgentModePicker
-              modes={TURN_MODES}
+              modes={permissionModes(TURN_MODES)}
               value={plainMode}
               disabled={providersDisabled}
               onChange={setPlainModePersisted}
-              unbounded={unbounded}
-              onUnboundedChange={setUnboundedPersisted}
             />
           ) : null}
           <ProviderModelPicker

@@ -24,6 +24,49 @@ const MODE_ICON_RULES: [test: RegExp, icon: LucideIcon][] = [
   [/fast|quick|turbo/, Zap],
 ];
 
+export type PermissionLevel = "strict" | "smart" | "all";
+
+const plain = (mode: string) => mode.toLowerCase().replace(/[^a-z]/g, "");
+
+/** What a mode of any agent means as a permission level. Working styles such
+ *  as "plan" are no level: the agent decides itself when to plan. A foreign
+ *  agent's "ask" only answers questions, so it is no level there either. */
+export function permissionLevel(mode: string, own = false): PermissionLevel | null {
+  const id = plain(mode);
+  if (/bypass|yolo|unchecked|fullaccess|danger/.test(id)) return "all";
+  if (id === "smart" || id === "auto") return "smart";
+  if ((own && id === "ask") || id === "acceptedits" || id === "default") return "strict";
+  return null;
+}
+
+/** Klanker's own three levels, as opposed to the modes of a foreign agent. */
+const ownLevels = (modes: string[]) => modes.every((mode) => ["ask", "auto", "bypass"].includes(mode));
+
+/** Name and meaning of a row in the picker. */
+export function modeText(mode: string, modes: string[]): { label: string; hint: string } {
+  const own = ownLevels(modes);
+  switch (permissionLevel(mode, own)) {
+    case "strict":
+      return { label: tr("Strict"), hint: own ? tr("Asks before every change") : acpModeHint(mode) };
+    case "smart":
+      return { label: tr("Smart"), hint: tr("Asks only when a step is risky or goes beyond your task") };
+    case "all":
+      return { label: tr("Allow all"), hint: tr("Never asks") };
+    default:
+      return { label: acpModeLabel(mode), hint: acpModeHint(mode) };
+  }
+}
+
+/** One mode per level, strictest first. An agent whose modes say nothing
+ *  about permissions keeps its own list. */
+export function permissionModes(modes: string[]): string[] {
+  const own = ownLevels(modes);
+  const found = (["strict", "smart", "all"] as const)
+    .map((level) => modes.find((mode) => permissionLevel(mode, own) === level))
+    .filter((mode): mode is string => !!mode);
+  return found.length > 1 ? found : modes;
+}
+
 export const FALLBACK_MODE_ICON: LucideIcon = CircleDot;
 
 /** Icon for one agent-exposed mode id. Matching is case/separator-insensitive
@@ -41,12 +84,12 @@ export function acpModeIcon(mode: string): LucideIcon {
  *  Unknown modes fall back to the neutral hint — the copy never claims
  *  behavior a custom mode may not have. */
 const MODE_HINT_RULES: [test: RegExp, hint: string][] = [
-  [/bypass|unchecked|yolo|permission|danger/, "auto-approve all tool calls"],
+  [/bypass|unchecked|yolo|permission|danger|fullaccess/, "Never asks"],
   [/plan|architect|design/, "plan changes before implementing"],
   [/ask|question|confirm|chat|answer/, "answer questions without code changes"],
   [/code|build|develop/, "write and edit code"],
-  [/accept|edit|write/, "auto-accept file edits"],
-  [/smart|brain|think|auto/, "auto-approve actions the model judges safe"],
+  [/accept|edit|write/, "Edits files itself, asks before commands"],
+  [/smart|brain|think|auto/, "Asks only when a step is risky or goes beyond your task"],
 ];
 
 export function acpModeHint(mode: string): string {
