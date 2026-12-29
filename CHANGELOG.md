@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Wired `klanker.image_plugin` (`klanker image serve` MCP server + OpenAI and Gemini HTTP providers wrapping `image_gen.py` + strict-CSP gallery UI) into `klanker.plugins` entry points and artifact pipeline.
+
 ### Changed
 - Search finds memory, past chats and documents with one index (`agents-memory`). `memory.query` takes `terms`, other wordings also in another language. The recall before a turn shows the section around a hit instead of one line.
 - A device that signed a workspace control frame once can no longer be impersonated by an unsigned one.

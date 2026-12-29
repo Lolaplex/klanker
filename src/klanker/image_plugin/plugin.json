@@ -1,0 +1,40 @@
+{
+  "schema": "plugin/v1",
+  "id": "image",
+  "name": "Image Generation",
+  "version": "1.0.0",
+  "trust_tier": "L2",
+  "render": "iframe-mcp",
+  "entry": "./dist/index.html",
+  "server": {
+    "command": "klanker",
+    "args": [
+      "image",
+      "serve"
+    ]
+  },
+  "agent_tools": true,
+  "provides": [
+    {
+      "id": "image.generate",
+      "tool": "image_generate"
+    },
+    {
+      "id": "image.edit",
+      "tool": "image_edit"
+    },
+    {
+      "id": "image.list",
+      "tool": "image_list"
+    }
+  ],
+  "contributions": {
+    "tabs": [
+      {
+        "id": "image",
+        "title": "Images",
+        "icon": "image"
+      }
+    ]
+  }
+}

@@ -808,6 +808,7 @@ KNOWN_SUBCOMMANDS = {
     "chat",
     "remind",
     "mail",
+    "image",
     "audit",
     "doctor",
     "update",
@@ -859,6 +860,9 @@ def main(argv: list[str] | None = None) -> int:
     if raw and raw[0] == "mail":
         from . import mail
         return mail.main(raw[1:])
+    if raw and raw[0] == "image":
+        from .image_plugin.server import main as image_main
+        return image_main(raw[1:])
     args, direct_prompt = parse_cli_args(argv)
     workspace_error = apply_workspace(getattr(args, "workspace", None))
     if workspace_error is not None:
