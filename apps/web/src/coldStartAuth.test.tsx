@@ -63,7 +63,7 @@ function headerAuth(init?: RequestInit): string | null {
   return h["Authorization"] ?? h["authorization"] ?? null;
 }
 
-const fetches: FetchLog = [];
+const fetches: FetchLog[] = [];
 const realFetch = globalThis.fetch;
 
 function sse(events: object[]): Response {
