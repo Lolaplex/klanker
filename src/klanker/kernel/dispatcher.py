@@ -146,6 +146,7 @@ class Kernel:
         # recompute from live seams at baseline time; deltas are bounded
         # patches of the same derive) + secret-mediation tickets.
         self.presence = PresenceProjector(self)
+        self.board_presence = None
         self.mediations = SecretMediation(host)
         self.hub.hydrators["presence"] = self.presence.snapshot
         self.hub.hydrators["workshop"] = self.presence.workshop_snapshot
@@ -1181,6 +1182,24 @@ class Kernel:
         """
         self.presence.attach_bus()
 
+    def attach_board_presence(self, **kwargs):
+        """Subscribe the board live-presence bridge to turn lifecycle events.
+
+        Honest absence when ``BOARD_URL`` is unconfigured — returns ``None``
+        without fabricating a localhost default. Idempotent once attached.
+        """
+        if self.board_presence is not None:
+            return self.board_presence
+        from .. import board as _board
+
+        if not _board.configured_url(self):
+            return None
+        from .board_presence import BoardPresenceBridge
+
+        bridge = BoardPresenceBridge(self, **kwargs).start()
+        self.board_presence = bridge
+        return bridge
+
     def mediated_secret(self, mediation_id: str, *, purpose: str) -> str:
         """In-process release of a mediated secret to the host-side
         connector — never a verb surface, never a wire payload."""
@@ -1190,6 +1209,9 @@ class Kernel:
         self.closed = True
         self.presence.close()
         self.jobs.close()
+        if self.board_presence is not None:
+            self.board_presence.close()
+            self.board_presence = None
         self.hub.close()
         self.host_rpc.close()
         self.state_store.close()
