@@ -218,9 +218,9 @@ or is named here as replaced. Existing parts are moved, not written again.
 - Chat bar: permissions, model with effort and speed, helper model, favourites,
   files by button, paste and drop, `/` and `@`, dictation, live voice, steering,
   stop, kept drafts. Only the model
-  picker carries text, everything else is an icon. No field for the target:
-  Klanker decides. To say it beforehand, write `@workspace` or open its stack;
-  only then the workspace icon stands in the bar, a tap on it lets go again.
+  picker carries text, everything else is an icon, and nothing is added for the
+  target: Klanker decides, `@workspace` in the message says it beforehand, and
+  with an open stack the message goes there, which the placeholder names.
 - Chat: everything, with thinking, tool steps, approvals with differences,
   forking, reading aloud, reactions, costs, continuing after a limit.
 - The empty chat with its four suggestions and the temporary chat, bell with
@@ -249,12 +249,14 @@ face stays at the top of the sidebar only, the chat bar gets no second one.
 
 Each step is one pull request that can be used on its own.
 
-1. **States.** One function computes the state of a chat; sidebar, bell and
-   push use it. Approvals, questions, failures and quotas become entries of
-   the one list, with buttons that fit. The entries are written where the
-   thing happens: approvals and questions in `agents-relay`, which already
-   writes the notification for them, budgets in `agents-harness`. The store
-   (`needsyou_store`) has the kinds already. Nothing is removed yet.
+1. **States.** Nothing new is stored beside the chat. The last message of a
+   chat says how it ended: with a question, a failure or a limit. This is
+   synced with the message, so every device knows it. The list "waits for you"
+   is read from there, together with open approvals and the budgets that are in
+   `needsyou_store` today. An answer or any new message removes the entry
+   everywhere by itself; putting an entry away without an answer is stored.
+   Sidebar, bell and push read this one list, with buttons that fit. Known
+   gap: read or unread is still kept per device.
 2. **Reading.** Search in the Klanker chat covers all own workspaces, the open
    one first. A chat finds only its own workspace and the person's memory.
    Test: a word that exists only in workspace B is found from Klanker and not
