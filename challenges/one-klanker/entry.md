@@ -175,6 +175,13 @@ as an overview and not as a wall. A click or a swipe turns to the next card,
 opening the workspace lays all cards out side by side. A stack has as many
 cards as there are points, often just one.
 
+**The grid follows the number of stacks.** Every row fills the same width, the
+rows with fewer and wider stacks come first: 1 in the middle, 2, 3, 2+2, 2+3,
+3+3, 3+4, 4+4, from nine on rows of four that scroll. A narrower window lowers
+the most per row, a phone has one. Within a row names, cards and heights are
+equal. The group stands in the middle of the page. The order is the person's
+own order of workspaces, so a stack moves only when one is added or removed.
+
 **Cards cost no tokens.** Klanker's own code builds them from what is stored
 anyway. No model is asked, not when the page opens and not when it refreshes.
 
