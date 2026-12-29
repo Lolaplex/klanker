@@ -695,3 +695,20 @@ def test_additive_control_plane_upserts_never_resurrect_revocations(host_env):
     row = next(row for row in read_user_workspaces(host, owner.id)
                if row["workspace_id"] == "wsx")
     assert row["status"] == "revoked"
+
+
+def test_read_store_records_treats_schema_less_store_as_empty(tmp_path):
+    """A store.db that exists without the EAV schema (replication-created
+    file mid-first-sync) must read as empty, not raise ``no such table`` —
+    for strict callers too: missing schema is absent state, not busy."""
+    import sqlite3
+
+    from klanker.ownership import read_store_records
+
+    path = tmp_path / "store.db"
+    conn = sqlite3.connect(str(path))
+    conn.close()
+    assert path.is_file()
+
+    assert read_store_records(path, "user_ws:u_x/") == []
+    assert read_store_records(path, "user_ws:u_x/", strict=True) == []

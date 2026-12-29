@@ -179,6 +179,15 @@ def _read_store_raw(
 
     def load(conn) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
         types = _registry_types()
+        # A store.db that exists without the EAV schema is a store whose
+        # bootstrap has not landed yet (e.g. a user-plane file created by
+        # replication mid-first-sync). Read it as empty, same as a missing
+        # file, instead of failing the whole compile.
+        has_attr = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='attr' LIMIT 1"
+        ).fetchone()
+        if not has_attr:
+            return types, {}
         types.update(_attr_types(conn))
         params: list[str] = []
         where = ""
