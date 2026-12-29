@@ -311,8 +311,11 @@ def test_post_ack_wake_and_parallel_workspace_drain(tmp_path, monkeypatch):
     assert sorted(drained) == ["w1", "w2"]
 
 
-def test_sync_status_and_workspace_annotations(host_env, authed):
+def test_sync_status_and_workspace_annotations(host_env, authed, monkeypatch):
     from klanker.ownership import upsert_workspace_member
+
+    monkeypatch.setattr(mgmt, "_runtime", lambda: None)
+    monkeypatch.setattr(mgmt, "_user_runtime", lambda: None)
 
     host = host_env
     owner = host.ensure_owner_user()

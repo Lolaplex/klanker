@@ -493,6 +493,13 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 sync_rt.stop()  # type: ignore[attr-defined]
             except Exception:
                 log.exception("workspace sync shutdown failed")
+            try:
+                from . import wssync as _ws_mod
+
+                if _ws_mod._runtime() is sync_rt:
+                    _ws_mod._set_runtime(None)
+            except Exception:  # noqa: BLE001
+                pass
             cleanup_state["sync_rt"] = None
         user_rt = cleanup_state.get("user_rt")
         if user_rt is not None:
@@ -500,6 +507,13 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 user_rt.stop()  # type: ignore[attr-defined]
             except Exception:
                 log.exception("user sync shutdown failed")
+            try:
+                from . import usersync as _us_mod
+
+                if _us_mod._runtime() is user_rt:
+                    _us_mod._set_runtime(None)
+            except Exception:  # noqa: BLE001
+                pass
             cleanup_state["user_rt"] = None
         ticker_stop = cleanup_state.get("ticker_stop")
         if ticker_stop is not None:

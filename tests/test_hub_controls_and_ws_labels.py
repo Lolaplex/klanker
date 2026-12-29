@@ -268,42 +268,51 @@ def test_disconnect_hub_link_and_self_unpairs_outbound_links(tmp_path, monkeypat
 
 
 def test_synced_workspace_preserves_and_updates_display_label_across_devices(tmp_path, monkeypatch):
-    host = _setup_host(tmp_path, monkeypatch, "ws-label-host")
-    owner = host.ensure_owner_user()
-    uid = owner.id
+    host_a = _setup_host(tmp_path, monkeypatch, "ws-label-device-a")
+    owner_a = host_a.ensure_owner_user()
+    uid = owner_a.id
 
     # Device A creates a non-home workspace with human display label different from its id.
-    host.create("home", label="Home")
-    host.create("proj-alpha", label="Projekt Alpha", sync_policy="synced", sync_hosts=[])
-    enrolled = ownership.enroll_local_workspaces(host, node="host_a")
+    host_a.create("home", label="Home")
+    host_a.create("proj-alpha", label="Projekt Alpha", sync_policy="synced", sync_hosts=[])
+    enrolled = ownership.enroll_local_workspaces(host_a, node="host_a")
     assert "proj-alpha" in enrolled["enrolled"]
 
-    catalog = {r["workspace_id"]: r for r in ownership.read_user_workspaces(host, uid)}
-    assert catalog["proj-alpha"]["label"] == "Projekt Alpha"
+    catalog_a = {r["workspace_id"]: r for r in ownership.read_user_workspaces(host_a, uid)}
+    assert catalog_a["proj-alpha"]["label"] == "Projekt Alpha"
 
-    # Simulate Device B receiving the catalog row when the workspace does not exist yet.
-    host.delete("proj-alpha", hard=True)
-    assert not host.workspace_exists("proj-alpha")
+    # Simulate Device B receiving the replicated user_ws catalog row before the workspace exists locally.
+    host_b = _setup_host(tmp_path, monkeypatch, "ws-label-device-b")
+    host_b.set_owner_user(uid)
+    host_b.ensure_owner_user()
+    ownership.upsert_user_workspace(
+        host_b, uid, "proj-alpha",
+        role="owner",
+        origin_host_id=catalog_a["proj-alpha"]["origin_host_id"],
+        label=catalog_a["proj-alpha"]["label"],
+        node="host_a",
+    )
+    assert not host_b.workspace_exists("proj-alpha")
 
-    ownership.reconcile_user_wide_state(host, node="host_b")
-    assert host.workspace_exists("proj-alpha")
-    ws_b = host.workspace("proj-alpha")
+    ownership.reconcile_user_wide_state(host_b, node="host_b")
+    assert host_b.workspace_exists("proj-alpha")
+    ws_b = host_b.workspace("proj-alpha")
     assert ws_b.label == "Projekt Alpha", f"expected synced display label, got {ws_b.label!r}"
 
     # Simulate an older peer that already materialized a fallback label=ws_id;
     # reconcile heals it back to the replicated human label.
-    host.update_workspace("proj-alpha", label="proj-alpha")
-    assert host.workspace("proj-alpha").label == "proj-alpha"
-    ownership.reconcile_user_wide_state(host, node="host_b")
-    assert host.workspace("proj-alpha").label == "Projekt Alpha"
+    host_b.update_workspace("proj-alpha", label="proj-alpha")
+    assert host_b.workspace("proj-alpha").label == "proj-alpha"
+    ownership.reconcile_user_wide_state(host_b, node="host_b")
+    assert host_b.workspace("proj-alpha").label == "Projekt Alpha"
 
     # Explicit rename propagates to catalog and updates existing local workspaces.
     ownership.upsert_user_workspace(
-        host, uid, "proj-alpha",
+        host_b, uid, "proj-alpha",
         label="Projekt Alpha Neu", force_label=True, node="host_a",
     )
-    ownership.reconcile_user_wide_state(host, node="host_b")
-    assert host.workspace("proj-alpha").label == "Projekt Alpha Neu"
+    ownership.reconcile_user_wide_state(host_b, node="host_b")
+    assert host_b.workspace("proj-alpha").label == "Projekt Alpha Neu"
     # _device_workspace_catalog also reports the human label, not raw ws_id.
-    dev_ws = {w["id"]: w["label"] for w in mgmt._device_workspace_catalog(host, uid)}
+    dev_ws = {w["id"]: w["label"] for w in mgmt._device_workspace_catalog(host_b, uid)}
     assert dev_ws["proj-alpha"] == "Projekt Alpha Neu"
