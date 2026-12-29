@@ -401,6 +401,24 @@ describe("WorkspaceModal workdir lock boundary", () => {
     }
   });
 
+  it("believes the server when it says that nobody else takes part", async () => {
+    const base = modalFetchHandler({});
+    const fx = stubFetch((url: string, init?: RequestInit) => url.includes("/hosts")
+      ? { ok: true, sync_policy: "synced", hosts: [
+          { device_id: "pc", label: "PC", role: "host", self: true, online: true },
+          { device_id: "old", label: "868c308849e7", role: "member", self: false, online: false },
+        ] }
+      : base(url, init));
+    const r = await renderModal(wsRow({ id: "ws-alone", sync_policy: "synced", shared_externally: false, shared_member_count: 1 }));
+    try {
+      const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement;
+      assert.ok(!sw.hasAttribute("disabled") && !sw.hasAttribute("data-disabled"), "an old pairing of the owner's own device forced the lock");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
+
   it("does not take the owner's own computers and hub for other people", async () => {
     const base = modalFetchHandler({});
     const lock = async (role: string) => {
