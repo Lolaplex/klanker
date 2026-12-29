@@ -1,3 +1,4 @@
+import { randomUuid } from "../lib/uuid.ts";
 import { noteServerFace, parseLook, parsePicture, type BlockLook, type PersonaPicture } from "../activity/appearance.ts";
 import type { PersonaRow } from "../components/KlankerList";
 import type { SetupAnswers, SetupRailGroup, StartAnswers, StartRecord } from "../onboarding.ts";
@@ -4016,7 +4017,7 @@ function mapLegacyInstance(raw: Record<string, unknown>): KlankerInstance {
   const endpoint = (raw.endpoint || {}) as { base_url?: string | null };
   const baseUrl = endpoint.base_url || (raw.base_url as string) || "";
   return {
-    id: (raw.id as string) || (raw.slug as string) || crypto.randomUUID(),
+    id: (raw.id as string) || (raw.slug as string) || randomUuid(),
     name: (raw.name as string) || (raw.slug as string) || "instance",
     slug: (raw.slug as string) || "",
     role: (raw.role as string) || "",

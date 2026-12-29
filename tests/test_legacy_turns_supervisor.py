@@ -161,3 +161,25 @@ def test_jobs_mixed_rows_filtering(tmp_path):
     assert ids == ["run-bg", "run-mission"]
     all_rows = _supervised_workspace_jobs(_ws(tmp_path, ws_id), include_interactive=True)
     assert sorted(row["run_id"] for row in all_rows) == ["run-bg", "run-mission", "run-plain"]
+
+
+def test_the_journal_of_an_ended_run_is_closed(tmp_path):
+    """An open file keeps Windows from moving the workspace folder."""
+    from agents_relay.run_journal import RunJournal
+
+    from klanker.legacy_turns import _drive_kernel_chat_run
+
+    class Sub:
+        def next_event(self, timeout_ms):
+            raise RuntimeError("closed")
+
+        def close(self):
+            pass
+
+    journal = RunJournal(tmp_path)
+    journal.mark_active("run-5")
+    entry = {**_entry(journal=journal), "events": [], "run_id": "run-5"}
+    _drive_kernel_chat_run("run-5", entry, sub=Sub(), submit_response={"ok": True}, operation_id="op-1")
+    assert [row["event"] for row in journal.read_after("run-5")]
+    assert all(state.writer is None for state in journal._states.values())
+    assert not (tmp_path / "run-5" / "active").exists()

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- The web app loads over a plain HTTP address in the local network. It stayed black after the login because browsers offer `crypto.randomUUID` only over HTTPS.
 - Deleting a workspace on Windows works while Klanker runs: it closes its own database handles and resting turn processes first and waits a few seconds for a running sync round, instead of answering "in use".
 - The workdir lock can be switched off when nobody else takes part, even if old pairings of your own devices are listed.
 - Workspaces show no red sync symbol on a device that has no hub and no second device.
