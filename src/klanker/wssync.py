@@ -360,6 +360,31 @@ def _sign_ws_control_payload(payload: dict) -> dict:
     return payload
 
 
+def _signers_path() -> Path:
+    from agents_workspace import Host
+
+    return Path(Host.from_env().clients) / "ws_control_signers.json"
+
+
+def _has_signed_before(sender: str, key: str = "") -> bool:
+    """Whether ``sender`` ever sent a control frame signed with its registered
+    key. With ``key`` this is remembered. Such a device always signs, so an
+    unsigned frame in its name comes from somebody else."""
+    path = _signers_path()
+    try:
+        known = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        known = {}
+    except (OSError, ValueError):
+        log.warning("ws control signers unreadable, treating %s as signing", sender)
+        return True
+    if key and known.get(sender) != key:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_json_atomic(path, {**known, sender: key})
+        return True
+    return sender in known
+
+
 def _ws_control_auth_ok(sender: str, ws_id: str, kind: str,
                         payload: dict) -> bool:
     """Fail-closed verification gate for inbound ws control frames.
@@ -373,7 +398,10 @@ def _ws_control_auth_ok(sender: str, ws_id: str, kind: str,
     has_auth = isinstance(payload, Mapping) and \
         isinstance(payload.get("auth"), dict)
     if not has_auth and not _ws_control_strict():
-        return True
+        if not _has_signed_before(sender):
+            return True
+        log.warning("ws %s: %s from %s rejected — this device signs, the frame is unsigned", ws_id, kind, sender)
+        return False
     if verify_control_auth is None:
         log.warning(
             "ws %s: %s from %s rejected — agents-wire control profile "
@@ -386,7 +414,8 @@ def _ws_control_auth_ok(sender: str, ws_id: str, kind: str,
         expected = str(device_pubkey(str(sender or "")) or "").strip()
     except Exception:  # noqa: BLE001 - registry unreadable closes the gate
         expected = ""
-    if not expected.startswith("did:key:z"):
+    registered = expected.startswith("did:key:z")
+    if not registered:
         if not _ws_control_strict():
             signer = str((payload.get("auth") or {}).get("signer") or "").strip()
             if signer.startswith("did:key:z"):
@@ -418,6 +447,8 @@ def _ws_control_auth_ok(sender: str, ws_id: str, kind: str,
         log.warning(
             "ws %s: %s from %s rejected — control signature check failed: "
             "%s", ws_id, kind, sender, reason)
+    elif registered:
+        _has_signed_before(sender, expected)
     return bool(ok)
 
 

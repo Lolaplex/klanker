@@ -3299,7 +3299,7 @@ def _omnisearch_route(h: Any, path: str, query: dict[str, str]) -> None:
     try:
         from agents_memory.omnisearch import omnisearch
 
-        payload = omnisearch(q, limit=limit)
+        payload = omnisearch(q, limit=limit, workspace=ws)
     except Exception as exc:  # noqa: BLE001 - optional search planes fail soft
         h._write_json(
             {"ok": False, "workspace": ws.id, "query": q, "results": [],

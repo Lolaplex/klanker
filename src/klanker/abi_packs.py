@@ -402,9 +402,12 @@ def _b_memory_query(kernel, params, _caller, scope):
     limit = params.get("limit", 20)
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise VerbError("invalid_request", "memory.query limit must be a positive integer")
+    terms = params.get("terms") or []
+    if not isinstance(terms, list) or not all(isinstance(term, str) for term in terms):
+        raise VerbError("invalid_request", "memory.query terms must be a list of texts")
     from agents_memory.store import search_memory
 
-    return {"hits": search_memory(query, project=project, limit=min(limit, 100))}
+    return {"hits": search_memory(query, project=project, limit=min(limit, 100), terms=terms)}
 
 
 def _b_memory_add(kernel, params, _caller, scope):
@@ -1798,8 +1801,8 @@ PACKS: list[dict[str, Any]] = [
                 "verb": "memory.query",
                 "binding": _b_memory_query,
                 "probe": _probe_modules("agents_memory.store"),
-                "description": "Typed memory search; the suite seam is ambient-workspace bound and fails missing_capability for other scopes.",
-                "signature": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "project": {"type": "string"}, "limit": {"type": "integer"}}},
+                "description": "Find memory files, past chats and documents. Pass 3 to 5 terms, other wordings the file may use, also in English. Bound to the ambient workspace, other scopes fail with missing_capability.",
+                "signature": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "terms": {"type": "array", "items": {"type": "string"}}, "project": {"type": "string"}, "limit": {"type": "integer"}}},
             },
             {
                 "verb": "memory.add",

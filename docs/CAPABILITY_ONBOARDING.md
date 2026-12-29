@@ -11,7 +11,7 @@ Each capability registers one row in the onboarding inventory:
 
 | field | meaning |
 | --- | --- |
-| `id` | stable machine id (`llm`, `stt`, `tts`, `vectordb`, `mcp`, `wake-word`, `local-models`) |
+| `id` | stable machine id (`llm`, `stt`, `tts`, `mcp`, `wake-word`, `local-models`) |
 | `label` | human label for the checklist |
 | `status` | `ready` \| `missing` \| `unknown` — never assumed |
 | `hint` | one-line remediation (exact install command or settings pane) |
@@ -42,13 +42,6 @@ Each capability registers one row in the onboarding inventory:
 - **Resolver answers**: whether `agents_voice` is importable and a local
   voice pack is present when `local` is selected.
 - **Lifecycle events**: `tts.ready`, `tts.voice_installed`.
-
-### Vector DB
-
-- **Registered**: vector provider choice (`off`, `local-http`, `fastembed`).
-- **Resolver answers**: embedding endpoint reachability / fastembed
-  availability.
-- **Lifecycle events**: `vectordb.ready`, `vectordb.indexed`.
 
 ### MCP servers / skills
 

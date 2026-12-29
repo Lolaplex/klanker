@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Search finds memory, past chats and documents with one index (`agents-memory`). `memory.query` takes `terms`, other wordings also in another language. The recall before a turn shows the section around a hit instead of one line.
+- A device that signed a workspace control frame once can no longer be impersonated by an unsigned one.
+- The Docker image has `poppler-utils`, so scanned PDFs reach models that see images.
+
+### Fixed
+- The search of the web app looks in the open workspace. It always looked in the default one.
+
+### Removed
+- The embedding choice of the setup (`vectordb_*`). The search does not need it.
+
 ### Added
 - Added `builtin.notes` synced-store plugin package (`src/klanker/notes_plugin/`) with 2-host convergence tests.
 - Added Klanker-side board presence reporter (`src/klanker/kernel/board_presence.py`) with session-to-DID resolution and throttling.

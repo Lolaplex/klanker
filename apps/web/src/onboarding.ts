@@ -101,14 +101,10 @@ export interface SetupAnswers {
   host_pair_code?: string;
   stt_provider?: string;
   tts_provider?: string;
-  vectordb_provider?: string;
-  vectordb_url?: string;
-  vectordb_model?: string;
 }
 
 export const STT_PROVIDER_CHOICES = ["groq", "openai", "local-whisper"] as const;
 export const TTS_PROVIDER_CHOICES = ["groq", "openai", "azure", "local"] as const;
-export const VECTORDB_PROVIDER_CHOICES = ["off", "local-http", "fastembed"] as const;
 
 export interface RemoteHostProbe {
   ok: boolean;
@@ -213,7 +209,7 @@ export function emptyAnswers(): StartAnswers {
 }
 
 export function emptySetup(): SetupAnswers {
-  return { provider: "", provider_model: "", host_place: "", host_url: "", host_did: "", host_pair_code: "", stt_provider: "", tts_provider: "", vectordb_provider: "", vectordb_url: "", vectordb_model: "" };
+  return { provider: "", provider_model: "", host_place: "", host_url: "", host_did: "", host_pair_code: "", stt_provider: "", tts_provider: "" };
 }
 
 /** Continue stays off on the model page until a provider id has text. */
@@ -293,7 +289,6 @@ export const SETUP_RAIL: SetupRailGroup[] = [
       { id: "llm", label: "LLM", page: "model", required: true },
       { id: "stt", label: "STT" },
       { id: "tts", label: "TTS" },
-      { id: "vectordb", label: "Vector DB" },
       { id: "mcp", label: "MCP / Skills" },
       { id: "host", label: "Host", page: "host" },
     ],
@@ -356,7 +351,7 @@ export function setupSavePlan(
     host_place: action === "skip" ? "" : setup.host_place,
   };
   if (action !== "skip") {
-    for (const key of ["host_url", "host_did", "host_pair_code", "stt_provider", "tts_provider", "vectordb_provider", "vectordb_url", "vectordb_model"] as const) {
+    for (const key of ["host_url", "host_did", "host_pair_code", "stt_provider", "tts_provider"] as const) {
       const value = setup[key];
       if (typeof value === "string" && value) answers[key] = value;
     }
@@ -649,9 +644,6 @@ function parseSetup(value: unknown): SetupAnswers {
     host_pair_code: text("host_pair_code"),
     stt_provider: text("stt_provider"),
     tts_provider: text("tts_provider"),
-    vectordb_provider: text("vectordb_provider"),
-    vectordb_url: text("vectordb_url"),
-    vectordb_model: text("vectordb_model"),
   };
 }
 

@@ -4,7 +4,7 @@ area: wire
 needs: []
 accept: two-host pairing roundtrip where every authenticated hub request carries a nonce signature; a request armed with a copied bearer token but no private key is refused loud — no unsigned fallback path exists
 surface: any
-status: landed
+status: open
 evidence: M
 board: klanker#245
 provenance: klanker@5615c52 wire scan 2026-12-10 (epic board klanker#244, card #245)
@@ -42,3 +42,5 @@ bearer-only auth fails the gate even if every legitimate path passes.
   in the contract, not in prose.
 - Board mirror: klanker#245 (wave-35). `remote_dispatch` signing (#247)
   and frame signing (#248) both need this key binding first.
+
+Reopened 2026-12-29: The hub refuses a copied token only with `RELAY_REQUIRE_DEVICE_KEYAUTH=1`, which nobody sets, so the unsigned fallback exists. Until 2026-12-29 the switch was not safe: one lost nonce request stopped a device for good. Next: when every device has that fix, make it the default for devices with a registered key.

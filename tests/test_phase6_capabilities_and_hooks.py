@@ -63,7 +63,7 @@ def _setup_row(page: str) -> dict:
     return row
 
 
-def test_onboarding_persists_media_and_vectordb_provider_choices():
+def test_onboarding_persists_media_provider_choices():
     row = _setup_row("model")
     saved = apply_action(
         row,
@@ -74,35 +74,19 @@ def test_onboarding_persists_media_and_vectordb_provider_choices():
             "provider_model": "small",
             "stt_provider": "openai",
             "tts_provider": "azure",
-            "vectordb_provider": "local-http",
-            "vectordb_url": "http://127.0.0.1:8080/",
-            "vectordb_model": "embed-small",
         },
     )
     assert saved["setup"]["stt_provider"] == "openai"
     assert saved["setup"]["tts_provider"] == "azure"
-    assert saved["setup"]["vectordb_provider"] == "local-http"
-    assert saved["setup"]["vectordb_url"] == "http://127.0.0.1:8080"
-    assert saved["setup"]["vectordb_model"] == "embed-small"
 
 
-def test_onboarding_rejects_unknown_media_provider_choices(monkeypatch):
-    monkeypatch.delenv("AGENTS_MEMORY_EMBED_ALLOW_REMOTE", raising=False)
+def test_onboarding_rejects_unknown_media_provider_choices():
     row = _setup_row("model")
     base = {"provider": "echo", "provider_model": ""}
     with pytest.raises(OnboardingError, match="STT"):
         apply_action(row, "answer", page="model", answers={**base, "stt_provider": "magic"})
     with pytest.raises(OnboardingError, match="TTS"):
         apply_action(row, "answer", page="model", answers={**base, "tts_provider": "magic"})
-    with pytest.raises(OnboardingError, match="embedding"):
-        apply_action(row, "answer", page="model", answers={**base, "vectordb_provider": "magic"})
-    with pytest.raises(OnboardingError, match="loopback"):
-        apply_action(
-            row,
-            "answer",
-            page="model",
-            answers={**base, "vectordb_provider": "local-http", "vectordb_url": "https://embeddings.example.com/v1/embeddings"},
-        )
 
 
 def test_remote_host_requires_url_and_persists_url_and_did():
@@ -277,7 +261,7 @@ def test_secret_redact_binding_returns_names_without_values(tmp_path, monkeypatc
     assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in repr(found)
 
 
-def test_setup_items_vectordb_reports_hybrid_lane_and_dense_choice(tmp_path, monkeypatch):
+def test_setup_items_report_mcp_servers_and_skills(tmp_path, monkeypatch):
     import os
     import types as _types
 
@@ -299,17 +283,9 @@ def test_setup_items_vectordb_reports_hybrid_lane_and_dense_choice(tmp_path, mon
     monkeypatch.setattr(onboarding, "_provider_rows", lambda: [])
     record = {
         "setup_answered": ["model"],
-        "setup": {
-            "vectordb_provider": "local-http",
-            "vectordb_url": "http://127.0.0.1:11434/v1/embeddings",
-            "vectordb_model": "nomic-embed-text",
-        },
+        "setup": {},
     }
     rows = {row["id"]: row for group in onboarding.setup_items(workspace="default", record=record)["groups"] for row in group["rows"]}
-    assert rows["vectordb"]["configured"] is True
-    assert "FTS5 + TF-IDF hybrid ready" in rows["vectordb"]["detail"]
-    assert "dense local-http nomic-embed-text" in rows["vectordb"]["detail"]
-    assert "http://127.0.0.1:11434/v1/embeddings" in rows["vectordb"]["detail"]
     assert rows["mcp"]["configured"] is True
     assert "2 MCP servers (browser, docs)" in rows["mcp"]["detail"]
     assert "research" in rows["mcp"]["detail"]
@@ -326,28 +302,23 @@ def test_legacy_remote_setup_without_url_still_loads_but_new_remote_answers_requ
         apply_action(row, "answer", page="host", answers={"host_place": "remote"})
 
 
-def test_apply_setup_env_bridges_vector_defaults_and_explicit_env_wins(monkeypatch):
-    from klanker.onboarding import apply_setup_env
-
-    for key in ("AGENTS_MEMORY_EMBED_PROVIDER", "AGENTS_MEMORY_EMBED_URL", "AGENTS_MEMORY_EMBED_MODEL", "KLANKER_STT_PROVIDER"):
-        monkeypatch.setenv(key, "")
-    monkeypatch.setenv("AGENTS_MEMORY_EMBED_MODEL", "explicit-model")
-    applied = apply_setup_env(
-        {
-            "setup": {
-                "stt_provider": "openai",
-                "vectordb_provider": "local-http",
-                "vectordb_url": "http://127.0.0.1:11434/v1/embeddings",
-                "vectordb_model": "nomic-embed-text",
-            }
-        }
-    )
+def test_apply_setup_env_keeps_choices_and_explicit_env_wins(monkeypatch):
     import os
 
-    assert applied["AGENTS_MEMORY_EMBED_PROVIDER"] == "local-http"
-    assert os.environ["AGENTS_MEMORY_EMBED_URL"] == "http://127.0.0.1:11434/v1/embeddings"
-    assert os.environ["AGENTS_MEMORY_EMBED_MODEL"] == "explicit-model"
+    from klanker.onboarding import apply_setup_env
+
+    monkeypatch.setenv("KLANKER_STT_PROVIDER", "")
+    monkeypatch.setenv("KLANKER_TTS_PROVIDER", "azure")
+    apply_setup_env({"setup": {"stt_provider": "openai", "tts_provider": "groq"}})
     assert os.environ["KLANKER_STT_PROVIDER"] == "openai"
+    assert os.environ["KLANKER_TTS_PROVIDER"] == "azure"
+
+
+def test_an_old_setup_with_an_embedding_choice_still_loads():
+    from klanker.onboarding import _setup
+
+    loaded = _setup({"provider": "echo", "vectordb_provider": "local-http", "vectordb_url": "http://127.0.0.1:1/"})
+    assert loaded["provider"] == "echo"
 
 
 def test_apply_setup_env_can_update_values_it_previously_applied(monkeypatch):
