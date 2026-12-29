@@ -259,7 +259,7 @@ class Kernel:
             return self.error_response(trace_id, "invalid_request", f"unknown kernel verb: {verb}")
         try:
             if transport_caller is not None:
-                caller = attenuate_caller(validate_caller(transport_caller))
+                caller = attenuate_caller(validate_caller(transport_caller), server_mediated=True)
             elif "caller" in envelope:
                 caller = attenuate_caller(validate_caller(envelope["caller"]))
             else:

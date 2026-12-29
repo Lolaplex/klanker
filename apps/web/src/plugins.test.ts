@@ -203,3 +203,343 @@ test("klankerDebugMode reads only the explicit klanker.debug=1 operator opt-in",
   store.set("klanker.debug", "1");
   assert.equal(klankerDebugMode(), true);
 });
+
+// ---- iframe host: synced streaming + structured errors ----
+
+interface FakeStream {
+  push(frame: unknown): void;
+  body: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }> } };
+}
+
+function makeSseStream(): FakeStream {
+  const chunks: string[] = [];
+  const waiters: Array<() => void> = [];
+  return {
+    push(frame: unknown) {
+      chunks.push(`data: ${JSON.stringify(frame)}\n\n`);
+      for (const wake of waiters.splice(0)) wake();
+    },
+    body: {
+      getReader: () => ({
+        async read() {
+          while (!chunks.length) await new Promise<void>((r) => waiters.push(r));
+          return { done: false, value: new TextEncoder().encode(chunks.shift()!) };
+        },
+      }),
+    },
+  };
+}
+
+interface IframeHarness {
+  iframe: any;
+  posted: any[];
+  streams: FakeStream[];
+  callResponder: (body: unknown) => void;
+  send(data: unknown): void;
+  scope: { dispose(): void };
+}
+
+function mountIframePlugin(manifestExtra: Record<string, unknown> = {}): IframeHarness {
+  const posted: any[] = [];
+  const listeners: Array<(ev: any) => void> = [];
+  const streams: FakeStream[] = [];
+  let callBody: unknown = { ok: true, result: {} };
+  const iframe: any = {
+    setAttribute() {},
+    className: "",
+    src: "",
+    remove() {},
+    contentWindow: { postMessage: (m: unknown) => { posted.push(m); } },
+  };
+  (globalThis as any).document = {
+    ...(globalThis as any).document,
+    createElement: (tag: string) =>
+      tag === "iframe" ? iframe : { remove() {}, dataset: {}, setAttribute() {}, rel: "", href: "" },
+  };
+  (globalThis as any).window = {
+    ...(globalThis as any).window,
+    addEventListener: (_t: string, fn: (ev: any) => void) => { listeners.push(fn); },
+    removeEventListener: () => {},
+  };
+  (globalThis as any).fetch = async (url: unknown) => {
+    const u = String(url);
+    if (u.includes("/v1/abi/stream")) {
+      const s = makeSseStream();
+      streams.push(s);
+      return { ok: true, status: 200, body: s.body };
+    }
+    if (u.includes("/v1/abi/call")) {
+      return { ok: true, status: 200, json: async () => callBody };
+    }
+    throw new Error(`unexpected fetch: ${u}`);
+  };
+  const inst = { endpoint: { base_url: "http://test.local" } } as any;
+  const plugin = {
+    ...WS_PLUGIN,
+    manifest: { ...WS_PLUGIN.manifest, ...manifestExtra },
+  };
+  const host = new PluginHost(inst, "ws_1");
+  const el = { appendChild() {}, dataset: {} } as any;
+  const scope = host.mountSurface(plugin, el);
+  return {
+    iframe,
+    posted,
+    streams,
+    callResponder: (body: unknown) => { callBody = body; },
+    send: (data: unknown) => { for (const fn of listeners) fn({ source: iframe.contentWindow, data }); },
+    scope,
+  };
+}
+
+async function waitFor(cond: () => boolean, label: string): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+test("iframe synced.list: prefix filtering and cross-plugin isolation", async () => {
+  const h = mountIframePlugin({ needs: ["state:synced-store"] });
+  h.send({ id: "l1", method: "synced.list", params: { prefix: "a" } });
+  await waitFor(() => h.streams.length > 0, "ui-state stream subscription");
+  h.streams[0].push({
+    event: "baseline",
+    topic: "ui-state",
+    data: {
+      ws_1: {
+        "ws.board": { a1: { rev: 1, value: "x" }, a2: { rev: 2, value: "y" }, b1: { rev: 3, value: "z" } },
+        "other.plugin": { a9: { rev: 9, value: "leak" } },
+      },
+    },
+  });
+  await waitFor(() => h.posted.some((m) => m.id === "l1"), "synced.list response");
+  const res = h.posted.find((m) => m.id === "l1");
+  assert.deepEqual(Object.keys(res.result.rows).sort(), ["a1", "a2"]);
+  assert.equal(res.result.rows.a1.value, "x");
+  assert.ok(!("a9" in res.result.rows), "another plugin's key leaked into synced.list rows");
+  const baseline = h.posted.find((m) => m.event === "synced.baseline");
+  assert.ok(baseline, "baseline never pushed into the iframe");
+  assert.ok(!("a9" in baseline.rows), "another plugin's key leaked into the baseline push");
+  assert.ok(!("b1" in res.result.rows), "prefix filter failed");
+  h.scope.dispose();
+});
+
+test("iframe synced.delta: single-key write and batch entries push, scoped strictly", async () => {
+  const h = mountIframePlugin({ needs: ["state:synced-store"] });
+  h.send({ id: "l1", method: "synced.list", params: {} });
+  await waitFor(() => h.streams.length > 0, "ui-state stream subscription");
+  h.streams[0].push({
+    event: "baseline",
+    topic: "ui-state",
+    data: { ws_1: { "ws.board": { k: { rev: 1, value: "v" } } } },
+  });
+  await waitFor(() => h.posted.some((m) => m.id === "l1"), "synced.list response");
+
+  // Single-key local write shape.
+  h.streams[0].push({
+    event: "delta",
+    topic: "ui-state",
+    payload: { workspace_id: "ws_1", storage_class: "synced-store", scope: "ws.board", key: "k", rev: 2, value: "v2" },
+  });
+  await waitFor(() => h.posted.some((m) => m.event === "synced.delta"), "single-key delta push");
+  const single = h.posted.find((m) => m.event === "synced.delta");
+  assert.deepEqual(single.entries, [{ key: "k", rev: 2, value: "v2", deleted: false }]);
+
+  // Batch sync entries: mixed scopes — other.plugin rows must never cross.
+  h.streams[0].push({
+    event: "delta",
+    topic: "ui-state",
+    payload: {
+      workspace_id: "ws_1",
+      storage_class: "synced-store",
+      entries: [
+        { scope: "other.plugin", key: "x", rev: 7, value: "leak" },
+        { scope: "ws.board", key: "n", rev: 3, value: "new" },
+        { scope: "ws.board", key: "k", rev: 4, deleted: true },
+        { scope: "ws.board", rev: 5, value: "no-key" },
+      ],
+    },
+  });
+  await waitFor(
+    () => h.posted.some((m) => m.event === "synced.delta" && m.entries.some((e: any) => e.key === "n")),
+    "batch delta push"
+  );
+  const batch = h.posted.find((m) => m.event === "synced.delta" && m.entries.some((e: any) => e.key === "n"));
+  assert.deepEqual(batch.entries, [
+    { key: "n", rev: 3, value: "new", deleted: false },
+    { key: "k", rev: 4, value: null, deleted: true },
+  ]);
+
+  // Deletion landed in the synced rows: a fresh list no longer returns k.
+  h.send({ id: "l2", method: "synced.list", params: {} });
+  await waitFor(() => h.posted.some((m) => m.id === "l2"), "second synced.list response");
+  const res2 = h.posted.find((m) => m.id === "l2");
+  assert.deepEqual(Object.keys(res2.result.rows).sort(), ["n"]);
+
+  // Foreign workspace deltas are dropped entirely.
+  const before = h.posted.length;
+  h.streams[0].push({
+    event: "delta",
+    topic: "ui-state",
+    payload: { workspace_id: "ws_other", storage_class: "synced-store", scope: "ws.board", key: "q", rev: 1, value: 1 },
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(h.posted.length, before, "foreign-workspace delta leaked into the iframe");
+  h.scope.dispose();
+});
+
+test("iframe bridge forwards structured AbiError over postMessage", async () => {
+  const h = mountIframePlugin();
+  h.callResponder({ ok: false, error: { code: "conflict", message: "rev conflict", details: { actual_rev: 3 } } });
+  h.send({ id: "e1", method: "synced.set", params: { key: "k", value: "v", expectedRev: 1 } });
+  await waitFor(() => h.posted.some((m) => m.id === "e1"), "error response");
+  const res = h.posted.find((m) => m.id === "e1");
+  assert.deepEqual(res.error, { code: "conflict", message: "rev conflict", details: { actual_rev: 3 } });
+  assert.equal(res.result, undefined);
+
+  // Non-AbiError stays a plain string.
+  h.send({ id: "e2", method: "bogus.method", params: {} });
+  await waitFor(() => h.posted.some((m) => m.id === "e2"), "unknown-method response");
+  const res2 = h.posted.find((m) => m.id === "e2");
+  assert.equal(typeof res2.error, "string");
+  assert.match(res2.error, /unknown bridge method/);
+  h.scope.dispose();
+});
+
+test("iframe synced.list without the state:synced-store need is refused", async () => {
+  const h = mountIframePlugin();
+  h.send({ id: "n1", method: "synced.list", params: {} });
+  await waitFor(() => h.posted.some((m) => m.id === "n1"), "need refusal response");
+  const res = h.posted.find((m) => m.id === "n1");
+  assert.match(String(res.error), /state:synced-store/);
+  assert.equal(h.streams.length, 0, "stream opened despite missing need");
+  h.scope.dispose();
+});
+
+test("notes_plugin dist/app.js handles array synced.delta and lossless conflict merge", async () => {
+  const fs = await import("node:fs");
+  const url = await import("node:url");
+  const vm = await import("node:vm");
+  const source = fs.readFileSync(
+    url.fileURLToPath(new URL("../../../src/klanker/notes_plugin/dist/app.js", import.meta.url)),
+    "utf-8",
+  );
+  // Minimal DOM + postMessage host implementing the exact wire contract from host.ts.
+  const rows = new Map<string, { rev: number; value: any }>();
+  const msgListeners: Array<(ev: any) => void> = [];
+  const makeEl = () => {
+    let text = "";
+    const el: any = {
+      get textContent() { return text; },
+      set textContent(v: string) { text = String(v ?? ""); this.children = []; },
+      value: "",
+      className: "",
+      dataset: {} as Record<string, string>,
+      children: [] as any[],
+      listeners: {} as Record<string, Array<() => void>>,
+      classList: {
+        set: new Set<string>(),
+        add(c: string) { this.set.add(c); },
+        remove(c: string) { this.set.delete(c); },
+        toggle(c: string, on?: boolean) { if (on) this.set.add(c); else this.set.delete(c); },
+      },
+      style: { props: {} as Record<string, string>, setProperty(k: string, v: string) { this.props[k] = v; } },
+      appendChild(child: any) { this.children.push(child); return child; },
+      addEventListener(ev: string, fn: () => void) { (this.listeners[ev] ??= []).push(fn); },
+      focus() {},
+    };
+    return el;
+  };
+  const els: Record<string, any> = {
+    "note-list": makeEl(),
+    editor: makeEl(),
+    "save-state": makeEl(),
+    "last-saved": makeEl(),
+    "delete-note": makeEl(),
+    "new-note": makeEl(),
+  };
+  const body = makeEl();
+  const docEl = makeEl();
+  const parentWin: any = {};
+  const dispatchFromParent = (data: unknown) => {
+    for (const fn of msgListeners) fn({ source: parentWin, data });
+  };
+  parentWin.postMessage = (msg: any) => {
+    const reply = (result?: unknown, error?: unknown) =>
+      queueMicrotask(() => dispatchFromParent({ id: msg.id, result, error }));
+    if (msg.method === "ui.context") return reply({ lang: "en", theme: "dark", colors: { "bg-main": "rgb(0, 0, 0)" } });
+    if (msg.method === "synced.list") {
+      const prefix = String(msg.params?.prefix ?? "");
+      const out: Record<string, { rev: number; value: any }> = {};
+      for (const [k, v] of rows) if (k.startsWith(prefix)) out[k] = v;
+      return reply({ rows: out });
+    }
+    if (msg.method === "synced.get") {
+      const cur = rows.get(msg.params.key);
+      return reply(cur ? { value: cur.value, rev: cur.rev } : { value: null, rev: 0 });
+    }
+    if (msg.method === "synced.set") {
+      const cur = rows.get(msg.params.key);
+      const curRev = cur?.rev ?? 0;
+      if (msg.params.expectedRev !== undefined && msg.params.expectedRev !== curRev) {
+        return reply(undefined, { code: "conflict", message: "rev mismatch", details: { actual_rev: curRev } });
+      }
+      const nextRev = curRev + 1;
+      rows.set(msg.params.key, { rev: nextRev, value: msg.params.value });
+      return reply({ rev: nextRev });
+    }
+    return reply(undefined, `unknown ${msg.method}`);
+  };
+  const timers: Array<() => void> = [];
+  const ctx: any = {
+    window: { self: {}, top: {} },
+    parent: parentWin,
+    document: {
+      documentElement: docEl,
+      body,
+      getElementById: (id: string) => els[id],
+      createElement: () => makeEl(),
+    },
+    addEventListener: (_t: string, fn: (ev: any) => void) => { msgListeners.push(fn); },
+    setTimeout: (fn: () => void, ms: number) => {
+      if (ms === 800) { timers.push(fn); return timers.length; }
+      return 0;
+    },
+    clearTimeout: () => {},
+    crypto: { randomUUID: () => "uuid-1" },
+  };
+  vm.runInNewContext(source, ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(docEl.style.props["--bg-main"], "rgb(0, 0, 0)", "ui.context color applied");
+
+  // 1. Live array synced.delta from host.ts arrives while empty -> opens & shows note.
+  const baseNote = { id: "shared", title: "Shared", text: "Line 1", updated_at: "2026-12-29T12:00:00Z" };
+  rows.set("note:shared", { rev: 1, value: baseNote });
+  dispatchFromParent({
+    event: "synced.delta",
+    entries: [{ key: "note:shared", rev: 1, value: baseNote, deleted: false }],
+  });
+  assert.equal(els.editor.value, "Line 1");
+  assert.equal(els["note-list"].children.length, 1);
+
+  // 2. Simultaneous shell + agent edit: user types (unsaved), agent writes rev 2, shell save hits conflict -> lossless merge -> rev 3.
+  els.editor.value = "Line 1\nShell addition";
+  for (const fn of els.editor.listeners.input ?? []) fn();
+  const agentNote = { ...baseNote, text: "Line 1\nAgent addition", updated_at: "2026-12-29T12:01:00Z" };
+  rows.set("note:shared", { rev: 2, value: agentNote });
+  dispatchFromParent({
+    event: "synced.delta",
+    entries: [{ key: "note:shared", rev: 2, value: agentNote, deleted: false }],
+  });
+  // Dirty editor must NOT be clobbered before save runs.
+  assert.equal(els.editor.value, "Line 1\nShell addition");
+  // Trigger the debounced save -> expects expectedRev=1 conflict -> reload rev=2 -> lossless merge -> rev=3.
+  assert.ok(timers.length > 0, "debounced save scheduled");
+  timers.pop()!();
+  await waitFor(() => (rows.get("note:shared")?.rev ?? 0) === 3, "lossless conflict merge save");
+  const converged = rows.get("note:shared")!.value.text;
+  assert.ok(converged.includes("Agent addition"), "agent edit lost");
+  assert.ok(converged.includes("Shell addition"), "shell edit lost");
+  assert.equal(els.editor.value, converged);
+});

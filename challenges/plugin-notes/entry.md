@@ -4,8 +4,8 @@ area: serve
 needs: [plugin-web-shell-host]
 accept: notes tab edits a workspace note document; edits persist through the synced-store lane and reach other devices via normal workspace sync; simultaneous shell+agent edits converge without losing either
 surface: web
-status: open
-evidence: M
+status: landed
+evidence: V
 provenance: user direction — notes as a first plugin pane; eureka-engine work windows as model
 ---
 
@@ -32,4 +32,4 @@ synced-store convergence UX before richer panes (design-studio, DWA)
 depend on it. Editor is plain `<textarea>`/contenteditable per the
 no-canvas-editors non-goal.
 
-Reopened 2026-12-29: Not offered to anybody: the plugin is missing in the package and has no entry point. Before that it needs a fix, because the list of notes is one record. Two devices that each add a note within seconds lose one of them, and a save writes without `expected_rev`.
+Wired & verified 2026-12-29: packaged via `pyproject.toml` entry point `notes = "klanker.notes_plugin"` (`plugin.json` `render: "iframe-mcp"`), removed shared `notes:index` so concurrent creates on two devices write disjoint `note:<uuid>` rows and both survive, enforced `expected_rev` + lossless 3-way conflict merge, wired scoped `ui-state` SSE (`synced.list` + live `synced.delta`) in `apps/web/src/plugins/host.ts` and `usersync.py`, and preserved server-mediated `state:synced-store` grants in `kernel/callers.py`. Live in-app proof in `evidence/live-app-run.md`, `evidence/live-plugins-ui.png`, `evidence/live-notes-tab.png`.
