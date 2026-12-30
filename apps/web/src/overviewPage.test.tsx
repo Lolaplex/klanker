@@ -1,5 +1,6 @@
 import "./testing/domSetup.ts";
 import assert from "node:assert/strict";
+import { until } from "./testing/until.ts";
 import { test } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -76,6 +77,19 @@ test("clicking the count turns a stack to the next card", async () => {
   } finally {
     await view.unmount();
   }
+});
+
+test("a work card with several helpers shows them as lights", async () => {
+  const one = card("one", "work", "Angebote", { steps: [], done: 0, total: 0, helpers: 1 });
+  const many = card("many", "work", "Angebote", { steps: [], done: 0, total: 0, helpers: 3 });
+  const single = await render(<Overview {...props({}, [one])} />);
+  try {
+    assert.equal(single.host.querySelector(".ov-lights"), null);
+  } finally { await single.unmount(); }
+  const view = await render(<Overview {...props({}, [many])} />);
+  try {
+    await until(() => view.host.querySelector('.ov-lights [data-total="3"]'), "one light per helper");
+  } finally { await view.unmount(); }
 });
 
 test("arrow keys turn a focused stack", async () => {

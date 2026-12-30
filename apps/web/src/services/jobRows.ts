@@ -1,6 +1,4 @@
-import type { FieldNode } from "../components/TopicField";
 import type { ChatMessage } from "../types/klanker";
-import { prettifyModelId } from "../providerDisplay";
 import type { MissionJob } from "./missionControl";
 import { jobSessionOf, jobSessionsOrderedByChat } from "./missionControl";
 
@@ -11,16 +9,6 @@ const ENDED = new Set(["done", "failed", "canceled", "cancelled", "orphaned"]);
 const LANDING_SEC = 600;
 
 export const isOpenJob = (job: MissionJob): boolean => !ENDED.has(job.status);
-
-export function jobNode(job: MissionJob): FieldNode {
-  const state: FieldNode["state"] = job.status === "running" ? "running"
-    : job.status === "done" ? "done"
-      : ["failed", "orphaned"].includes(job.status) ? "failed"
-        : isOpenJob(job) ? "waiting" : "idle";
-  const model = String(job.turns?.filter((turn) => turn.kind === "order").at(-1)?.model || "");
-  const label = [job.specialist_id, job.title, model && prettifyModelId(model)].filter(Boolean).join(" · ");
-  return { id: job.id, state, label };
-}
 
 /** Jobs a chat ordered whose results it does not show yet, the finished ones
  *  of the same batch included. */
@@ -36,8 +24,8 @@ export function jobsOfChat(
     .sort((a, b) => Number(a.started_at || 0) - Number(b.started_at || 0));
 }
 
-/** Job ids this chat already shows — as a JobRows row or a landed result
- *  card. Delegation chips must not repeat them; jobs JobRows never shows
+/** Job ids this chat already shows — as a helper row or a landed result
+ *  card. Delegation chips must not repeat them; jobs that get no row
  *  keep their chips. */
 export function jobIdsShownInChat(
   jobs: MissionJob[], session: string, messages: ChatMessage[], now = Date.now() / 1000,

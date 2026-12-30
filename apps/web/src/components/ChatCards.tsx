@@ -1,12 +1,7 @@
-import { useEffect, useState } from "react";
-import { ChevronRight, CircleSlash, MessageSquare } from "lucide-react";
-import type { ChatMessage, KlankerInstance } from "../types/klanker";
-import { cancelMissionJob, listMissionJobs, type MissionJob } from "../services/missionControl";
-import { swrKey, useSWR } from "../services/swrCache";
-import { isOpenJob, jobAwaitingApproval, jobNode, jobSessionOf, jobsOfChat } from "../services/jobRows";
-import { humanToolDisplay } from "./ToolTimelineRows";
+import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import type { ChatMessage } from "../types/klanker";
 import { t as tr } from "../i18n";
-import { TopicField } from "./TopicField";
 
 type OpenSession = (sessionId: string, missionId: string, title: string, workspace?: string, specialist?: string) => void;
 
@@ -75,92 +70,6 @@ export function ChatCard({ message, workspace, onOpen }: {
           ) : null}
         </div>
       ))}
-    </div>
-  );
-}
-
-function age(job: MissionJob): string {
-  const start = Number(job.started_at) || 0;
-  if (!start) return "";
-  const end = isOpenJob(job) ? Date.now() / 1000 : Number(job.updated_at) || start;
-  const sec = Math.max(0, Math.round(end - start));
-  return sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m` : `${Math.floor(sec / 3600)}h`;
-}
-
-/** The jobs this chat handed out and still waits for. */
-export function JobRows({ instance, workspace, session, messages, onOpen, approvals = [] }: {
-  instance: KlankerInstance;
-  workspace: string;
-  session: string;
-  messages: ChatMessage[];
-  onOpen?: OpenSession;
-  /** Visible pending approvals — a job whose turn session has one waits
-   *  for the user's decision, not for its next step. */
-  approvals?: { session?: string }[];
-}) {
-  const [note, setNote] = useState("");
-  const [open, setOpen] = useState(false);
-  const swr = useSWR(
-    swrKey(instance.id, workspace, "mission-jobs:chat"),
-    () => listMissionJobs(instance, workspace),
-    { ttlMs: 2_000, refreshIntervalMs: open ? 2_500 : 8_000, enabled: !!workspace && !!session },
-  );
-  const rows = jobsOfChat(swr.data || [], session, messages);
-  useEffect(() => setOpen(rows.length > 0), [rows.length]);
-  if (!rows.length) return null;
-  const show = (job: MissionJob) => onOpen?.(jobSessionOf(job), job.mission_id || "", job.title || job.id, workspace, job.specialist_id);
-  return (
-    <div className="space-y-1.5" data-testid="job-rows">
-      <TopicField
-        className="h-20"
-        nodes={rows.map(jobNode)}
-        label={tr("{done} of {total} jobs finished", { done: rows.filter((j) => j.status === "done").length, total: rows.length })}
-        onOpen={(id) => {
-          const job = rows.find((row) => row.id === id);
-          if (job) show(job);
-        }}
-      />
-      {rows.map((job) => {
-        const ask = [...(job.turns || [])].reverse().find((turn) => turn.kind === "ask");
-        const waitsApproval = isOpenJob(job) && jobAwaitingApproval(job, approvals);
-        const node = jobNode(job);
-        return (
-          <div key={job.id} data-job={job.id} data-status={job.status} className="group flex items-center gap-2 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-[11px]">
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT[node.state]}`} />
-            <button type="button" onClick={() => show(job)} className="flex min-w-0 flex-1 items-center gap-2 text-left" title={tr("Open conversation")}>
-              <span className="shrink-0 font-semibold text-ink-primary">{job.specialist_id}</span>
-              <span className="min-w-0 truncate text-ink-secondary">{job.title}</span>
-              <span className="min-w-0 shrink truncate text-[10px] text-ink-muted">
-                {waitsApproval
-                  ? tr("waiting for your approval")
-                  : ask && isOpenJob(job)
-                    ? tr("asks {name}: {text}", { name: String(ask.to || ""), text: String(ask.text || "") })
-                    : isOpenJob(job) && job.step_summary === "starting" ? tr("starting")
-                    : isOpenJob(job) && job.step_summary ? humanToolDisplay(job.step_summary, {}, tr).label : tr(STATUS[job.status] || job.status)}
-              </span>
-            </button>
-            <span className="shrink-0 tabular-nums text-[10px] text-ink-dim">{age(job)}</span>
-            <MessageSquare className="h-3 w-3 shrink-0 text-ink-dim opacity-0 group-hover:opacity-100" />
-            {isOpenJob(job) ? (
-              <button
-                type="button"
-                aria-label={tr("Stop this job")}
-                title={tr("Stop this job")}
-                className="shrink-0 text-ink-dim hover:text-red-500"
-                onClick={() => {
-                  setNote("");
-                  void cancelMissionJob(instance, workspace, job.id)
-                    .then(() => swr.refresh())
-                    .catch((e) => setNote(e instanceof Error ? e.message : String(e)));
-                }}
-              >
-                <CircleSlash className="h-3 w-3" />
-              </button>
-            ) : null}
-          </div>
-        );
-      })}
-      {note ? <div role="alert" className="text-[10px] text-red-500">{note}</div> : null}
     </div>
   );
 }

@@ -490,13 +490,21 @@ def delegate_task(
     staff.ensure_builtin(ws, specialist)
     request = job_results.running_request(origin_ws or ws, origin_session)
     if not request and origin_session:
+        from .waiting import _last_model
+
         # Direct dispatch API callers still get return-to-chat delivery: the
         # origin card only needs the ordering chat and workspace. Live-turn
         # requests contribute provider/model/persona when they exist.
         request = {
             "session": origin_session,
             "workspace": str(getattr(origin_ws or ws, "id", "") or ""),
+            **_last_model(origin_ws or ws, origin_session),
         }
+        # The person writes to a helper: it goes on with the model picked for it.
+        kept = next((turn["picked"] for turn in reversed((earlier or {}).get("turns") or [])
+                     if turn.get("kind") == "order" and turn.get("picked")), {})
+        if kept and not (provider or model):
+            provider, model = str(kept.get("provider") or ""), str(kept.get("model") or "")
     if job_results.wave_of(request) >= job_results.max_waves():
         raise DelegationError(
             429, "no more automatic rounds without the user; report where things stand and ask")
@@ -524,7 +532,8 @@ def delegate_task(
     choice = _execution_choice(row or {}, request, provider, model, reasoning)
     progress_job(ws, task_id, turn_entry={
         "kind": "order", "session": origin_session, "round": rounds, "text": brief, "ts": time.time(),
-        "model": choice.get("model") or choice.get("provider") or ""})
+        "model": choice.get("model") or choice.get("provider") or "",
+        **({"picked": {"provider": choice.get("provider", ""), "model": model}} if provider or model else {})})
     if origin_session:
         from .a2a_room import record_team_spawn
 

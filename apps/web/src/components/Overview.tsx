@@ -25,6 +25,7 @@ import type { SpecialistScope } from "../services/api";
 import { api } from "../services/api";
 import { AssigneeBadge } from "./AssigneeBadge";
 
+const TopicField = lazy(() => import("./TopicField").then((m) => ({ default: m.TopicField })));
 const AgentsSection = lazy(() => import("./AgentsSection").then((m) => ({ default: m.AgentsSection })));
 
 export interface OverviewProps {
@@ -255,6 +256,19 @@ async function stopTeamCard(props: Pick<OverviewProps, "instance" | "onStopTeam"
   if (run) await api.stopRun(props.instance, run);
 }
 
+/** One light per helper at work, behind the text of the card. */
+function HelperLights({ card, count }: { card: string; count: number }) {
+  const nodes = useMemo(
+    () => Array.from({ length: count }, (_, i) => ({ id: `${card}:${i}`, state: "running" as const, label: "" })),
+    [card, count],
+  );
+  return (
+    <div className="ov-lights" aria-hidden="true">
+      <Suspense fallback={null}><TopicField nodes={nodes} label="" className="h-full" /></Suspense>
+    </div>
+  );
+}
+
 function CardBody({ ws, card, deck, goalEdit, props }: {
   ws: string;
   card: OverviewCard;
@@ -280,6 +294,7 @@ function CardBody({ ws, card, deck, goalEdit, props }: {
         <div className="ov-title">{card.title}</div>
         <StepRows steps={card.steps || []} />
         {card.helpers ? <div className="ov-sub">{t("{count} helpers", { count: card.helpers })}</div> : null}
+        {(card.helpers || 0) > 1 ? <HelperLights card={card.session || ""} count={card.helpers || 0} /> : null}
       </>
     );
   }

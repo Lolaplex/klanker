@@ -337,24 +337,22 @@ export function PrimaryRail({
       <div className={`flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-2 ${collapsed ? "items-center px-0" : "px-2"}`} role="list">
         {chatTree}
       </div>
-      {syncProgressActive(syncStatus) || true ? (
-        <div className={`flex shrink-0 flex-col gap-1 border-t border-subtle py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="rail-workspace-actions">
-          {syncProgressActive(syncStatus) ? (
-            <SyncProgressPill syncStatus={syncStatus} onClick={onOpenSyncSettings} />
-          ) : null}
-          <button
-            type="button"
-            aria-label={t("Add workspace")}
-            title={t("Add workspace")}
-            data-testid="rail-new-workspace"
-            onClick={onNewWorkspace}
-            className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
-          >
-            <Plus className="h-4 w-4 shrink-0" />
-            {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("Workspace")}</span>}
-          </button>
-        </div>
-      ) : null}
+      <div className={`flex shrink-0 flex-col gap-1 border-t border-subtle py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="rail-workspace-actions">
+        {syncProgressActive(syncStatus) ? (
+          <SyncProgressPill syncStatus={syncStatus} onClick={onOpenSyncSettings} />
+        ) : null}
+        <button
+          type="button"
+          aria-label={t("Add workspace")}
+          title={t("Add workspace")}
+          data-testid="rail-new-workspace"
+          onClick={onNewWorkspace}
+          className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
+        >
+          <Plus className="h-4 w-4 shrink-0" />
+          {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("Workspace")}</span>}
+        </button>
+      </div>
       <div className={`flex shrink-0 flex-col gap-1 border-t border-subtle py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="rail-secondary-entries">
         {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: t(entry.label), navEntry: entry }))}
         {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}

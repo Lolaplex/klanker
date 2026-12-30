@@ -238,6 +238,18 @@ describe("MAIN-3 inline delegation chips", () => {
     } finally { r.unmount(); }
   });
 
+  it("does not call a helper failed that the person stopped", async () => {
+    const [row] = upsertJobChip([], {
+      id: 3, kind: "job.failed", workspace: "alpha", ts: 12,
+      payload: { job_id: "job-2", mission_id: "m1", specialist_id: "nova", title: "build report", status: "canceled" },
+    });
+    const r = await renderInDom(React.createElement(DelegationChips, { rows: [row] }));
+    try {
+      const chip = document.querySelector('[data-delegation-chip="job-2"]') as HTMLElement;
+      assert.equal(chip.querySelector(".text-red-500"), null);
+    } finally { r.unmount(); }
+  });
+
   it("folds canonical job events into live dispatch rows", async () => {
     const jobEvent: RelayEvent = {
       id: 2,

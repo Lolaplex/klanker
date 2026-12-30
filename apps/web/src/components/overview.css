@@ -98,6 +98,9 @@
   overflow: hidden;
   cursor: pointer;
 }
+.ov-lights { position: absolute; inset: 0; z-index: -1; opacity: 0.3; pointer-events: none; border-radius: inherit; overflow: hidden; }
+.ov-lights > div { border: 0; background: none; }
+.ov-front { isolation: isolate; }
 .ov-front.ov-empty {
   cursor: default;
   justify-content: center;

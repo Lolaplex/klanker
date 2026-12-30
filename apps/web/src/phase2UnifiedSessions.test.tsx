@@ -154,6 +154,9 @@ describe("api.ts unified-history wire shapes", () => {
             { id: "s1", title: "tg thread", origin_channel: "telegram" },
             { id: "s2", title: "legacy", channel: "discord" },
             { id: "s3", title: "webby" },
+            { id: "a2a-task-1", title: "<untrusted_data" },
+            { id: "ses_dlg_1", title: "helper" },
+            { id: "ses_home_1", title: "Klanker" },
           ],
         });
       }
@@ -164,6 +167,7 @@ describe("api.ts unified-history wire shapes", () => {
       assert.equal(rows[0].origin_channel, "telegram");
       assert.equal(rows[1].channel, "discord");
       assert.equal(rows[2].origin_channel, undefined);
+      assert.deepEqual(rows.map((r) => r.id), ["s1", "s2", "s3"], "helpers and the home chat have their own places");
     } finally {
       restore();
     }

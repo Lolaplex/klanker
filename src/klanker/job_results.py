@@ -150,7 +150,7 @@ def _settle_dead(ws, job: dict[str, Any], origin: dict[str, Any]) -> dict[str, A
     ) or job
 
 
-def message_for(jobs: list[dict[str, Any]], wave: int) -> str:
+def message_for(jobs: list[dict[str, Any]], wave: int, wrote: dict[str, str] | None = None) -> str:
     lines = [
         f"{MARK} round {wave}",
         "All jobs of this chat are finished. Check them against the request. If something is "
@@ -159,6 +159,9 @@ def message_for(jobs: list[dict[str, Any]], wave: int) -> str:
     if wave >= max_waves():
         lines.append("This was the last automatic round. Hand out no more work now: tell the "
                      "user where things stand and what you need.")
+    if wrote:
+        lines.append("person_wrote is what the user told that helper directly. It replaces what you had "
+                     "ordered there, so do not correct it back.")
     for job in jobs:
         head = {
             "task_id": str(job.get("run_id") or ""),
@@ -166,6 +169,9 @@ def message_for(jobs: list[dict[str, Any]], wave: int) -> str:
             "status": str(job.get("status") or ""),
             "title": str(job.get("title") or ""),
         }
+        said = (wrote or {}).get(head["task_id"])
+        if said:
+            head["person_wrote"] = said[:1000]
         text = result_text(job).strip()
         if len(text) > _RESULT_CAP:
             text = text[:_RESULT_CAP] + f"\n(cut; job.status {head['task_id']} has the rest)"
@@ -224,7 +230,8 @@ def deliver_ready(host, send) -> int:
         # The user stopped them all: nothing to report back.
         if any(job.get("status") != "canceled" for _w, _o, job in rows):
             wave = max(int(row[1].get("wave") or 1) for row in rows)
-            status = send(origin, message_for([job for _w, _o, job in rows], wave))
+            wrote = {str(row["task_id"]): str(row["person_wrote"]) for _w, row, _j in rows if row.get("person_wrote")}
+            status = send(origin, message_for([job for _w, _o, job in rows], wave, wrote))
             if status != 200:
                 if status not in (0, 409, 503):
                     log.error("job results for %s refused: HTTP %s", session, status)

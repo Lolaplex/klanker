@@ -13,7 +13,8 @@ import { swrKey, useSWR } from "../services/swrCache";
 import { isOpenJob, jobAwaitingApproval } from "../services/jobRows";
 import { prettifyModelId } from "../providerDisplay";
 import { t as tr, useI18n } from "../i18n";
-import { JobTimeline } from "./JobTimeline";
+import { JobRow } from "./JobTimeline";
+import { humanToolDisplay } from "./ToolTimelineRows";
 
 const DONE = new Set(["done"]);
 const DEAD = new Set(["canceled", "cancelled"]);
@@ -35,6 +36,15 @@ function titleOf(job: MissionJob): string {
   return job.title || job.prompt || job.goal || job.summary || job.id;
 }
 
+/** What the helper does or asks right now. */
+function stepOf(job: MissionJob): string {
+  if (!isOpenJob(job)) return "";
+  const ask = [...(job.turns || [])].reverse().find((turn) => turn.kind === "ask");
+  if (ask) return tr("asks {name}: {text}", { name: String(ask.to || ""), text: String(ask.text || "") });
+  if (!job.step_summary) return "";
+  return job.step_summary === "starting" ? tr("starting") : humanToolDisplay(job.step_summary, {}, tr).label;
+}
+
 function HelperRow({ job, waiting, onOpen }: { job: MissionJob; waiting?: boolean; onOpen: (job: MissionJob) => void }) {
   useI18n();
   const working = isOpenJob(job);
@@ -48,7 +58,8 @@ function HelperRow({ job, waiting, onOpen }: { job: MissionJob; waiting?: boolea
       )}
       <button type="button" onClick={() => onOpen(job)} className="flex min-w-0 flex-1 items-center gap-2 text-left" title={tr("Open conversation")}>
         <span className="min-w-0 flex-1 truncate text-ink-primary">{titleOf(job)}</span>
-        {waiting ? <span className="shrink-0 text-[10px] text-amber-500">{tr("waiting for your approval")}</span> : null}
+        {waiting ? <span className="shrink-0 text-[10px] text-amber-500">{tr("waiting for your approval")}</span>
+          : stepOf(job) ? <span className="max-w-[45%] shrink truncate text-[10px] text-ink-muted" title={stepOf(job)}>{stepOf(job)}</span> : null}
         {modelOf(job) ? <span className="shrink-0 text-[10px] text-ink-muted">{modelOf(job)}</span> : null}
       </button>
       <span className="shrink-0 tabular-nums text-[10px] text-ink-dim">{age(job)}</span>
@@ -67,19 +78,21 @@ function HelperDetail({ instance, workspace, job, onBack, onChanged }: {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [error, setError] = useState("");
   const running = isOpenJob(job);
   const send = async () => {
     const value = text.trim();
     if (!value || busy) return;
     setBusy(true);
     setNote("");
+    setError("");
     try {
       const out = await messageMissionJob(instance, workspace, job.id, value);
       setText("");
       setNote(out.queued ? tr("Queued — the helper takes it next.") : tr("Sent — the helper goes on."));
       onChanged();
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -87,9 +100,10 @@ function HelperDetail({ instance, workspace, job, onBack, onChanged }: {
   const stop = () => {
     setBusy(true);
     setNote("");
+    setError("");
     void cancelMissionJob(instance, workspace, job.id)
       .then(() => onChanged())
-      .catch((e) => setNote(e instanceof Error ? e.message : String(e)))
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false));
   };
   return (
@@ -105,7 +119,7 @@ function HelperDetail({ instance, workspace, job, onBack, onChanged }: {
           </button>
         ) : null}
       </div>
-      <JobTimeline jobs={[job]} />
+      <JobRow job={job} defaultOpen />
       <div className="flex items-center gap-1.5">
         <input
           value={text}
@@ -122,6 +136,7 @@ function HelperDetail({ instance, workspace, job, onBack, onChanged }: {
         </button>
       </div>
       {note ? <div className="text-[10px] text-ink-muted" role="status">{note}</div> : null}
+      {error ? <div className="text-[10px] text-red-500" role="alert">{error}</div> : null}
     </div>
   );
 }

@@ -894,6 +894,11 @@ function mapSpecialistRow(workspace: string, p: WireRow | string): SpecialistLis
   };
 }
 
+/** Klanker's own chat is the overview, and helpers show inside their chat. */
+function isListedChat(row: SessionListRow): boolean {
+  return !/^(ses_home_|ses_dlg_|delegation:|a2a-)/.test(row.id);
+}
+
 function mapSessionListRow(s: WireRow): SessionListRow {
   return {
     id: wstr(s.id) || wstr(s.session) || "",
@@ -1478,6 +1483,7 @@ export const api = {
         ? rows
             .filter((row): row is WireRow => Boolean(row) && typeof row === "object" && !Array.isArray(row))
             .map(mapSessionListRow)
+            .filter(isListedChat)
             .filter((row) => row.id)
         : [];
     }
@@ -2127,8 +2133,7 @@ export const api = {
         `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sessions`,
         { headers: headers(inst) }
       );
-      // The home chat has its own place: the Overview.
-      return (r.sessions || []).map(mapSessionListRow).filter((row) => !row.id.startsWith("ses_home_"));
+      return (r.sessions || []).map(mapSessionListRow).filter(isListedChat);
     } catch (e) {
       // Only "not there" means no chats. A server that is starting or away
       // must not leave an empty list behind.

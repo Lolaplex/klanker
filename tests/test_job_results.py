@@ -113,6 +113,26 @@ def test_home_chat_job_never_creates_a_topic(ws, conn):
     assert mission_store.list_missions(conn) == []
 
 
+def test_a_helper_keeps_its_model_when_the_person_writes_to_it(ws, conn, monkeypatch):
+    from klanker import waiting
+    from klanker.jobs import origin_request_for
+
+    _turn(ws)
+    plain, asked = _order(ws, conn), _order(ws, conn, provider="p3", model="big")
+    for job in (plain, asked):
+        delegation.finalize_delegation(conn, ws, mission_id="", task_id=job["task_id"],
+                                       specialist="helper", state="done", reply="ready")
+    # No turn of the chat runs any more; its last answer came from p1/m1.
+    (ws.relay_state / "runs" / "run_ses_lead" / "request.json").unlink()
+    monkeypatch.setattr(waiting, "_last_model", lambda ws, session: {"provider": "p1", "model": "m1"})
+    more = _order(ws, conn, brief="shorter", continue_task=plain["task_id"])
+    assert _metadata(conn, more)["metadata"]["model"] == "m1"
+    assert origin_request_for(ws, more["task_id"])["model"] == "m1", "the chat goes on with its own model"
+    more = _order(ws, conn, brief="shorter", continue_task=asked["task_id"])
+    meta = _metadata(conn, more)["metadata"]
+    assert (meta["provider"], meta["model"]) == ("p3", "big")
+
+
 def test_model_comes_from_call_then_role_then_lead(ws, conn):
     _turn(ws)
     meta = _metadata(conn, _order(ws, conn))["metadata"]

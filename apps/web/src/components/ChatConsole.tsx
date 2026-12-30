@@ -138,7 +138,7 @@ interface ChatConsoleProps {
   onReplyDelegation?: (row: DelegationChip) => void;
   /** FIFO approval queue position (`1/N`) for the visible row. */
   approvalQueue?: { index: number; total: number };
-  /** Visible pending approvals (own session + ordered jobs) — JobRows marks
+  /** Visible pending approvals (own session + ordered jobs) — the helper rows mark
    *  jobs waiting for the user's decision. */
   approvalRows?: PendingApproval[];
   /** Small persona mark for the thinking line. The shell owns the state. */

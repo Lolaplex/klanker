@@ -112,7 +112,7 @@ def _active_pairs() -> set[tuple[str, str]]:
 
 def _is_delegate(session: str, meta: dict) -> bool:
     return (
-        str(session).startswith("ses_dlg_")
+        str(session).startswith(("ses_dlg_", "delegation:", "a2a-"))
         or str(meta.get("channel") or "") == "delegate"
         or str(meta.get("origin_channel") or "") == "delegate"
     )

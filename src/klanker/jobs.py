@@ -220,7 +220,7 @@ def message_job(ws, job_id: str, text: str) -> dict[str, Any]:
         origin_ws = None
     conn = connect(Path(ws.dir) / "store.db", check_same_thread=False)
     try:
-        delegation.delegate_task(
+        receipt = delegation.delegate_task(
             ws,
             conn,
             specialist=str(job.get("specialist_id") or job.get("persona") or ""),
@@ -231,6 +231,14 @@ def message_job(ws, job_id: str, text: str) -> dict[str, Any]:
         )
     finally:
         conn.close()
+    new_task = str(receipt.get("task_id") or "")
+    ordered = origin_request_for(ws, new_task) if new_task else {}
+    if ordered:
+        from . import job_results
+
+        wave = max(0, int(ordered.get("wave") or 1) - 1)
+        job_results.remember_origin(
+            ws, new_task, {**ordered, "text": f"[job-results] round {wave}", "person_wrote": text})
     return {"ok": True, "job_id": job_id, "queued": False}
 
 
@@ -271,6 +279,7 @@ def continue_queued(host, ws, job: dict[str, Any], origin: dict[str, Any]) -> bo
             except (TypeError, ValueError):
                 wave = 0
             request["text"] = f"[job-results] round {wave}"
+            request["person_wrote"] = text
             job_results.remember_origin(ws, new_task, request)
         clear_messages(ws, task_id)
         job_results.forget_origin(ws, task_id)

@@ -512,6 +512,22 @@ def test_a_card_names_the_agent_its_chat_belongs_to(host, ws, conn, authed):
     assert card["persona"] == "nora"
 
 
+def test_a_helper_has_no_card_of_its_own(host, ws, conn, authed):
+    project(ws, conn, [
+        line(iso_at(-60), "user", "<untrusted_data source=a2a>", session="a2a-task-1", persona="helper"),
+        line(iso_at(-50), "assistant", "done", session="a2a-task-1", persona="helper"),
+    ])
+    assert not [c for w in overview_mod.overview_payload(host)["workspaces"] for c in w["cards"]
+                if c.get("session") == "a2a-task-1"]
+
+
+def test_a_chat_whose_helpers_still_run_is_at_work(host, ws, conn, authed, monkeypatch):
+    completed_chat(ws, conn, "ses_boss", "They are running.", 40)
+    monkeypatch.setattr(overview_mod, "_running_helpers", lambda host: {(str(ws.id), "ses_boss"): [3.0, 2.0]})
+    cards = [c for c in get_overview()["workspaces"][0]["cards"] if c.get("session") == "ses_boss"]
+    assert [(c["kind"], c["helpers"]) for c in cards] == [("work", 2)]
+
+
 def test_an_answer_that_broke_off_at_once_is_no_result(host, ws, conn, authed):
     for session, text in (("ses_none", "[interrupted]"), ("ses_half", "half a text\n\n[interrupted]")):
         project(ws, conn, [

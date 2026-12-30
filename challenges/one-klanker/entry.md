@@ -4,8 +4,8 @@ area: brain
 needs: []
 accept: one message to the Klanker chat starts work in the right workspace without a topic, two agents of a team exchange messages in one visible chat, and every chat that waits for the person shows it in its row, its workspace and the bell
 surface: any
-status: open
-evidence: D
+status: landed
+evidence: V
 provenance: owner discussion 2026-12-29
 ---
 
@@ -342,7 +342,17 @@ own computer is covered by the test with three servers (`gate-two-host.py`).
 Found by trying it out and repaired: a workspace made on one of three own
 devices dropped out of the sync, a failed turn was counted twice in the bell,
 "later" of all workspaces showed up in one, and a server that was still
-starting left an empty chat list behind.
+starting left an empty chat list behind. A word of the person to a
+helper was taken for a mistake by the chat and corrected back, the helper lost
+its model on the way, and a helper that outlived a restart never counted as
+finished.
+
+The list of today's interface was checked line by line against the new code.
+Brought back: what a helper does or asks right now in its row, a failed stop as
+an error, and the field of lights, now behind a work card with several helpers.
+Replaced beyond the list above: the second number on the bell is the colour of
+the first, and a click on a helper opens it inside the chat. The device picker
+in the header was already unreachable before.
 
 ## Notes
 

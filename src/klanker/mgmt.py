@@ -4152,6 +4152,14 @@ def _mark_stale_hosts(payload: dict, liveness: dict[str, bool] | None) -> dict:
     return {**payload, "hosts": hosts}
 
 
+def _shared_meta(ws) -> dict:
+    """Is it shared with other people, and how many take part, the owner included."""
+    from .peers import shared_with
+
+    others = len(shared_with(ws))
+    return {"shared_externally": others > 0, "shared_member_count": others + 1 if others else 0}
+
+
 def _annotate_workspace_row(host, row: dict) -> dict:
     out = dict(row or {})
     ws_id = str(out.get("id") or out.get("workspace") or "")
@@ -4159,6 +4167,7 @@ def _annotate_workspace_row(host, row: dict) -> dict:
         return out
     try:
         ws = host.workspace(ws_id)
+        out.update(_shared_meta(ws))
         out["sync_state"] = _workspace_live_sync_state(
             ws_id, str(out.get("sync_policy") or getattr(ws, "sync_policy", "local") or "local"))
     except Exception:  # noqa: BLE001 - replicated catalog rows may not exist locally

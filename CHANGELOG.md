@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+- A helper you stopped is shown as stopped, not as failed, and helpers no longer appear as chats of their own in the sidebar. A chat stays "at work" on the start page while its helpers run.
+- What you write to a helper counts: its chat hears about it and no longer has it corrected back, and the helper goes on with its model instead of the default one.
+- The bell counts a failed turn once.
+- After a server start the sidebar fills by itself; a server that was still starting left the chat list empty.
 - With three or more own devices a workspace made on one of them no longer drops out of the sync. A device that did not know the maker yet wrote "member" into the shared list, and all devices were shut out. Workspaces that were hit already come back by themselves.
 - No red sync symbol on a lone device that offers a hub itself. It counted its own hub as a connection.
 - The view of all workspaces (Workshop, before: Map) opens again. It turned the whole window black.

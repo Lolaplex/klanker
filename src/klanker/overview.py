@@ -83,7 +83,7 @@ def _is_home(session: str) -> bool:
 def _is_delegate(session: str, meta: dict | None = None) -> bool:
     meta = meta or {}
     return (
-        str(session or "").startswith(("ses_dlg_", "delegation:"))
+        str(session or "").startswith(("ses_dlg_", "delegation:", "a2a-"))
         or str(meta.get("channel") or "") == "delegate"
         or str(meta.get("origin_channel") or "") == "delegate"
     )
@@ -257,15 +257,12 @@ def _team_bits(ws, session: str, meta: dict) -> dict:
     }
 
 
-def _helper_count(host, ws, session: str) -> int:
-    count = 0
-    try:
-        workspaces = list(host.list_workspaces())
-    except Exception:  # noqa: BLE001
-        workspaces = [ws]
+def _running_helpers(host) -> dict[tuple[str, str], list[float]]:
+    """Start times of the running helpers, by the chat that ordered them."""
     from . import jobs
 
-    for job_ws in workspaces:
+    found: dict[tuple[str, str], list[float]] = {}
+    for job_ws in host.list_workspaces():
         try:
             running = jobs.supervisor_for(job_ws).list_runs(ws_id=str(job_ws.id), status="running")
         except Exception:  # noqa: BLE001 - one bad job plane means no helpers there
@@ -279,13 +276,34 @@ def _helper_count(host, ws, session: str) -> int:
                 origin = json.loads((root / task_id / "origin.json").read_text("utf-8"))
             except (OSError, ValueError):
                 continue
-            origin_ws = str(origin.get("workspace") or "")
-            if str(origin.get("session") or "") == session and (not origin_ws or origin_ws == str(ws.id)):
-                count += 1
-    return count
+            session = str(origin.get("session") or "")
+            if session:
+                key = (str(origin.get("workspace") or job_ws.id), session)
+                found.setdefault(key, []).append(float(job.get("started_at") or 0) or time.time())
+    return found
 
 
-def _work_cards(host, ws, sessions: dict[str, dict], active: set[tuple[str, str]]) -> list[dict]:
+def _helper_cards(ws, sessions: dict[str, dict], active: set[tuple[str, str]], helpers: dict) -> list[dict]:
+    """A chat that has answered while its helpers still run."""
+    cards = []
+    for (ws_id, session), starts in sorted(helpers.items()):
+        meta = sessions.get(session)
+        if ws_id != str(ws.id) or (ws_id, session) in active or meta is None or _skip_session(session, meta):
+            continue
+        cards.append({
+            "key": f"work:{session}",
+            "kind": "work",
+            "title": str(meta.get("title") or "Chat"),
+            "at": _iso(datetime.fromtimestamp(min(starts), timezone.utc)),
+            "session": session,
+            "persona": str(meta.get("persona") or ""),
+            "steps": [], "done": 0, "total": 0, "tool": "",
+            "helpers": len(starts),
+        })
+    return cards
+
+
+def _work_cards(ws, sessions: dict[str, dict], active: set[tuple[str, str]], helpers: dict) -> list[dict]:
     try:
         from agents_relay import web
         from agents_relay.run_journal import RunJournal
@@ -332,7 +350,7 @@ def _work_cards(host, ws, sessions: dict[str, dict], active: set[tuple[str, str]
             "done": sum(1 for row in steps if row.get("state") == "done"),
             "total": len(steps),
             "tool": str(state.get("tool") or ""),
-            "helpers": _helper_count(host, ws, session),
+            "helpers": len(helpers.get((ws_id, session)) or ()),
             **_team_bits(ws, session, meta),
         })
     for key in list(_RUN_STATE):
@@ -577,12 +595,14 @@ def _later_card(conn, ws) -> dict | None:
     }
 
 
-def workspace_cards(host, ws, planned_rows: list[dict] | None = None) -> list[dict]:
+def workspace_cards(host, ws, planned_rows: list[dict] | None = None, helpers: dict | None = None) -> list[dict]:
     sessions = _synced_sessions(ws)
     active = _active_pairs()
     waiting = _waiting_cards(host, ws, sessions)
-    work = _work_cards(host, ws, sessions, active)
-    results = _result_cards(ws, sessions, active, waiting)
+    helpers = _running_helpers(host) if helpers is None else helpers
+    asking = {(str(ws.id), str((c.get("item") or {}).get("session") or c.get("session") or "")) for c in waiting}
+    work = _work_cards(ws, sessions, active, helpers) + _helper_cards(ws, sessions, active | asking, helpers)
+    results = _result_cards(ws, sessions, active | set(helpers), waiting)
     for card in waiting + results:
         if card.get("session"):
             card["persona"] = str((sessions.get(card["session"]) or {}).get("persona") or "")
@@ -615,9 +635,10 @@ def overview_payload(host) -> dict:
         planned_rows = planned.rows()
     except Exception:  # noqa: BLE001 - no schedule plane means no date cards
         planned_rows = []
+    helpers = _running_helpers(host)
     for ws in host.list_workspaces():
         try:
-            cards = workspace_cards(host, ws, planned_rows)
+            cards = workspace_cards(host, ws, planned_rows, helpers)
         except Exception:  # noqa: BLE001 - one bad workspace never blanks the overview
             log.exception("overview cards failed for %s", getattr(ws, "id", ""))
             cards = []

@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { DelegationChips } from "./components/DelegationChips.tsx";
 import { until } from "./testing/until.ts";
 import { eventsToMessages, jobBrief, orchestrationLine } from "./chatSync.ts";
-import { jobAwaitingApproval, jobIdsShownInChat, jobNode, jobSessionsOrderedByChat, jobsOfChat, jobSessionOf } from "./services/jobRows.ts";
+import { jobAwaitingApproval, jobIdsShownInChat, jobSessionsOrderedByChat, jobsOfChat, jobSessionOf } from "./services/jobRows.ts";
 import { filterPendingApprovals } from "./services/api.ts";
 import { brightness, nodePlace } from "./components/TopicField.tsx";
 import type { MissionJob } from "./services/missionControl.ts";
@@ -72,7 +72,7 @@ describe("topic field", () => {
       return v;
     };
     assert.ok(sum(1) > sum(0.5) && sum(0.5) > sum(0));
-    const node = { ...at, state: jobNode(job("task-1", "running")).state };
+    const node = { ...at, state: "running" as const };
     assert.ok(brightness(at.x, at.y, 50, 4, 0, [node]) > brightness(at.x, at.y, 50, 4, 0, []) + 0.4);
   });
 });
@@ -82,14 +82,14 @@ describe("delegation chips versus job rows", () => {
     const jobs = [
       job("a", "running"),
       job("b", "done"),
-      job("c", "canceled", { updated_at: 100 }), // long past the landing window: JobRows never shows it
+      job("c", "canceled", { updated_at: 100 }), // long past the landing window: it has no row any more
       job("d", "running", { turns: [{ kind: "order", session: "ses_b" }] }),
     ];
     const landed = [{ jobResults: [{ task_id: "b" }] }] as unknown as ChatMessage[];
     const shown = jobIdsShownInChat(jobs, "ses_a", landed, 5000);
-    assert.ok(shown.has("a"), "running ordered job is JobRows territory");
+    assert.ok(shown.has("a"), "running ordered job has its own row");
     assert.ok(shown.has("b"), "landed result card is chat territory");
-    assert.ok(!shown.has("c"), "a job JobRows never shows keeps its chip");
+    assert.ok(!shown.has("c"), "a job without a row keeps its chip");
     assert.ok(!shown.has("d"), "foreign chats keep their chips");
   });
 });

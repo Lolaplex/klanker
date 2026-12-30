@@ -644,6 +644,18 @@ def test_strangers_can_not_lock_a_person_out(pair):
     assert pair.sync() is True
 
 
+def test_the_workspace_list_says_what_is_shared(pair):
+    from klanker import mgmt
+
+    def said(host):
+        row = mgmt._annotate_workspace_row(host, {"id": "w1", "sync_policy": "local"})
+        return row["shared_externally"], row["shared_member_count"]
+
+    assert said(pair.a) == (False, 0)
+    pair.join()
+    assert said(pair.a) == said(pair.b) == (True, 2)
+
+
 def test_agents_are_told_with_whom_a_workspace_is_shared(pair, monkeypatch):
     from klanker import turn
 

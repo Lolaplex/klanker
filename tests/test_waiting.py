@@ -212,6 +212,7 @@ def test_limit_with_waiting_time_does_not_appear(ws, host, conn):
 
 def test_delegate_sessions_do_not_appear(ws, host, conn):
     _project_question(ws, conn, session="ses_dlg_child")
+    _project_question(ws, conn, session="a2a-task-1")
     _project_question(ws, conn, session="room", ts="2026-11-22T10:04:05Z")
     # Mark the second chat as a delegate-originated room and project one more end.
     _project(ws, conn, [

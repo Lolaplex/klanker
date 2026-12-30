@@ -89,7 +89,7 @@ describe("helpers inside their chat", () => {
       await click(row.querySelector("button") || row);
       await until(() => mounted.host.querySelector("[data-helper-detail='j1']"), "the in-place helper detail");
       assert.ok(mounted.host.textContent?.includes("Back to chat"));
-      assert.ok(mounted.host.querySelector("[data-testid='job-timeline']"), "the helper timeline opens in place");
+      assert.ok(mounted.host.querySelector("[data-helper-detail] [data-job-row]"), "the helper timeline opens in place");
       assert.ok(mounted.host.querySelector("[data-helper-stop='j1']"), "a running helper can be stopped");
       const input = mounted.host.querySelector("input[aria-label='Write to this helper']") as HTMLInputElement;
       assert.ok(input, "the helper write field is present");
@@ -100,6 +100,36 @@ describe("helpers inside their chat", () => {
       assert.deepEqual(posts[0].body, { text: "use the shorter version" });
       await click(mounted.host.querySelector("[data-helper-back]") as Element);
       await until(() => !mounted.host.querySelector("[data-helper-detail]"), "back to the chat rows");
+    } finally {
+      await act(async () => mounted.root.unmount());
+      mounted.host.remove();
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("says in the row what a helper asks and shows a failed stop as an error", async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method || "GET") !== "GET") return new Response(JSON.stringify({ ok: false, error: "no such job" }), { status: 500 });
+      return new Response(JSON.stringify({
+        ok: true,
+        jobs: [
+          job("asks", "running", { turns: [{ kind: "order", session: "ses_main" }, { kind: "ask", to: "ben", text: "Which colour?" }] }),
+          job("works", "running", { step_summary: "Comparing three offers" }),
+        ],
+      }), { status: 200 });
+    }) as typeof fetch;
+    const mounted = await renderHelpers(
+      <HelpersInChat instance={instance("helpers-status")} workspace="w" session="ses_main" messages={[]} />,
+    );
+    try {
+      await until(() => mounted.host.querySelector("[data-helper-row='asks']"), "the asking helper");
+      assert.ok(mounted.host.querySelector("[data-helper-row='asks']")?.textContent?.includes("Which colour?"));
+      assert.ok(mounted.host.querySelector("[data-helper-row='works']")?.textContent?.includes("Comparing three offers"));
+      await click(mounted.host.querySelector("[data-helper-row='works'] button") as Element);
+      await until(() => mounted.host.querySelector("[data-helper-stop='works']"), "the stop button");
+      await click(mounted.host.querySelector("[data-helper-stop='works']") as Element);
+      await until(() => mounted.host.querySelector("[role='alert']"), "the error of the stop");
     } finally {
       await act(async () => mounted.root.unmount());
       mounted.host.remove();

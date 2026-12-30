@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Clock3, FileText, Wrench } from "lucide-react";
 import type { MissionJob, MissionJobTurn } from "../services/missionControl";
-import { t as tr, useI18n } from "../i18n";
+import { t as tr } from "../i18n";
 
 function missionTimeText(value: unknown): string {
   if (value === null || value === undefined || value === "") return "";
@@ -20,14 +20,12 @@ function clipText(text: string, max = 180): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
-const LIVE = new Set(["queued", "running", "waiting", "waiting_input", "blocked"]);
-const TERMINAL = new Set(["done", "failed", "canceled", "cancelled", "orphaned"]);
-
 function statusClass(status: string): string {
   const s = (status || "").toLowerCase();
   if (s === "done") return "border-accent text-accent";
   if (s === "blocked" || s === "waiting" || s === "waiting_input") return "border-amber-500 text-amber-500";
-  if (s === "failed" || s === "canceled" || s === "cancelled" || s === "orphaned") return "border-red-500 text-red-500";
+  if (s === "failed" || s === "orphaned") return "border-red-500 text-red-500";
+  if (s === "canceled" || s === "cancelled") return "border-subtle text-ink-muted";
   return "border-accent text-accent";
 }
 
@@ -53,23 +51,6 @@ function stepText(step: Record<string, unknown>): string {
 
 function artifactLabel(row: Record<string, unknown>): string {
   return String(row.name || row.title || row.path || row.ref || row.id || tr("artifact"));
-}
-
-function jobLanes(jobs: MissionJob[]): { live: MissionJob[]; recurring: MissionJob[]; history: MissionJob[] } {
-  const live: MissionJob[] = [];
-  const recurring: MissionJob[] = [];
-  const history: MissionJob[] = [];
-  for (const job of jobs) {
-    const status = (job.status || "").toLowerCase();
-    if (job.trigger_id) recurring.push(job);
-    if (LIVE.has(status)) live.push(job);
-    else if (TERMINAL.has(status) || status) history.push(job);
-  }
-  const recent = (a: MissionJob, b: MissionJob) => Number(b.updated_at || b.started_at || 0) - Number(a.updated_at || a.started_at || 0);
-  live.sort(recent);
-  recurring.sort(recent);
-  history.sort(recent);
-  return { live, recurring, history };
 }
 
 function TurnRow({ turn, index }: { turn: MissionJobTurn; index: number }) {
@@ -111,7 +92,7 @@ function TurnRow({ turn, index }: { turn: MissionJobTurn; index: number }) {
   );
 }
 
-function JobRow({
+export function JobRow({
   job,
   defaultOpen = false,
 }: {
@@ -175,44 +156,3 @@ function JobRow({
     </div>
   );
 }
-
-function Lane({ label, jobs, empty, defaultOpenFirst = false }: {
-  label: string;
-  jobs: MissionJob[];
-  empty: string;
-  defaultOpenFirst?: boolean;
-}) {
-  return (
-    <section className="flex flex-col gap-1" aria-label={label} data-job-lane={label}>
-      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-ink-dim">
-        <span>{label}</span><span className="rounded-full border border-subtle px-1.5 py-0.5">{jobs.length}</span>
-      </div>
-      {jobs.length === 0 ? (
-        <div className="rounded-md border border-subtle bg-surface-raised px-3 py-2 text-center text-[10px] text-ink-dim">{empty}</div>
-      ) : (
-        <div className="flex flex-col gap-1.5">
-          {jobs.map((job, index) => (
-            <JobRow key={`${label}-${job.id}`} job={job} defaultOpen={defaultOpenFirst && index === 0} />
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** ORCH-4 Job→Turn timeline. Every job is expandable in place; turns and
- *  their step rows come straight from the durable job manifest so the cockpit
- *  is an execution view, not a black-box status pill. */
-export function JobTimeline({ jobs }: { jobs: MissionJob[] }) {
-  useI18n();
-  const lanes = useMemo(() => jobLanes(jobs), [jobs]);
-  return (
-    <div className="flex flex-col gap-3" data-testid="job-timeline">
-      <Lane label={tr("Live & Blocked")} jobs={lanes.live} defaultOpenFirst empty={tr("no live or blocked jobs.")} />
-      <Lane label={tr("Recurring Triggers")} jobs={lanes.recurring} empty={tr("no recurring trigger jobs.")} />
-      <Lane label={tr("History")} jobs={lanes.history} empty={tr("no job history yet.")} />
-    </div>
-  );
-}
-
-export default JobTimeline;

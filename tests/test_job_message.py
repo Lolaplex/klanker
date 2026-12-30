@@ -93,3 +93,22 @@ def test_queued_message_goes_in_before_the_result_is_reported(host, ws, monkeypa
     assert jobs.pending_messages(ws, "task-1") == []
     assert not (ws.relay_state / "runs" / "task-1" / "origin.json").exists()
     assert (ws.relay_state / "runs" / "task-2" / "origin.json").exists()
+
+
+def test_the_chat_hears_what_the_person_wrote_to_its_helper(host, ws, monkeypatch):
+    _job(ws, status="done")
+    jobs.queue_message(ws, "task-1", "only five rules")
+    job_results.remember_origin(ws, "task-1", {"session": "ses_origin", "workspace": "w1"})
+
+    def fake_delegate(ws_arg, conn, **kwargs):
+        jobs.register_job(ws, "task-2", specialist_id="coder", title="only five rules", session_id="a2a-room")
+        jobs.finish_job(ws, "task-2", status="done", turn_entry={
+            "kind": "result", "status": "done", "text": "five rules"})
+        return {"task_id": "task-2"}
+
+    sent = []
+    monkeypatch.setattr(delegation, "delegate_task", fake_delegate)
+    send = lambda origin, text: sent.append(text) or 200  # noqa: E731
+    assert job_results.deliver_ready(host, send) == 0
+    assert job_results.deliver_ready(host, send) == 1
+    assert '"person_wrote": "only five rules"' in sent[0]
