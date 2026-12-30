@@ -153,3 +153,44 @@ describe("fluid workspace sidebar", () => {
     }
   });
 });
+
+describe("chat attention states", () => {
+  it("marks rows and folded workspace headers by the most urgent state", async () => {
+    const rowsAlpha = [
+      session("chat-a1", "Needs answer", now),
+      session("chat-a2", "Busy chat", now),
+    ];
+    const rowsBeta = [session("chat-b1", "Finished chat", now)];
+    const stateOf = (wsId: string, row: SessionRow) => {
+      if (wsId === "alpha" && row.session === "chat-a1") return "needs_you" as const;
+      if (wsId === "alpha" && row.session === "chat-a2") return "working" as const;
+      if (wsId === "beta" && row.session === "chat-b1") return "done" as const;
+      return "idle" as const;
+    };
+    const view = await renderSidebar({
+      workspaces: [ws("beta", "Beta"), ws("alpha", "Alpha")],
+      activeWsId: "alpha",
+      activeSession: "",
+      sessions: rowsAlpha,
+      sessionsByWorkspace: { alpha: rowsAlpha, beta: rowsBeta },
+      stateOf,
+    });
+    try {
+      const rowNeeds = document.querySelector('[data-testid="chat-sidebar-row-chat-a1"]');
+      const rowWorking = document.querySelector('[data-testid="chat-sidebar-row-chat-a2"]');
+      assert.ok(rowNeeds?.querySelector('[aria-label="Needs you"]'), "needs_you row mark missing");
+      assert.ok(rowWorking?.querySelector('[aria-label="Working"]'), "working row mark missing");
+
+      await click(document.querySelector('[data-testid="ws-section-toggle-beta"]'));
+      const rowDone = document.querySelector('[data-testid="chat-sidebar-row-chat-b1"]');
+      assert.ok(rowDone?.querySelector('[aria-label="Done, not read yet"]'), "done row mark missing");
+
+      const alphaHeader = document.querySelector('[data-testid="ws-section-alpha"]')?.firstElementChild;
+      const betaHeader = document.querySelector('[data-testid="ws-section-beta"]')?.firstElementChild;
+      assert.ok(alphaHeader?.querySelector('[aria-label="Needs you"]'), "workspace needs_you mark missing");
+      assert.ok(betaHeader?.querySelector('[aria-label="Done, not read yet"]'), "folded workspace done mark missing");
+    } finally {
+      view.unmount();
+    }
+  });
+});

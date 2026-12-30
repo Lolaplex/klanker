@@ -44,6 +44,8 @@ import { cancelMissionJob, jobSessionsOrderedByChat, listMissionJobs } from "./s
 import { useHelperPick } from "./hooks/useHelperPick";
 import { upsertDelegationChip, upsertJobChip, type DelegationChip } from "./services/delegationChips";
 import { actOnNeedsYou } from "./services/needsYouApi";
+import { useNeedsYouQueue } from "./components/NeedsYouPanel";
+import { chatState, waitingKeys } from "./chatState";
 import {
   ChatBucket,
   TurnBusy,
@@ -500,6 +502,7 @@ export function App() {
     deviceRef: approvalsDeviceRef,
     sessionsRef: approvalsJobSessionsRef,
   });
+  const needsYouQueue = useNeedsYouQueue(activeInstance);
   const relayCompat = useRelayCompat({ activeInstance, managedId: inst.managedId, herd: inst.herd });
 
   // Probe optional store / voice capabilities for active running relay.
@@ -1588,6 +1591,9 @@ export function App() {
     },
     onEvent: (ev) => {
       notifications.handleRelayEvent(ev);
+      if (ev.kind === "needsyou.changed" || ev.kind === "approval.changed" || ev.kind === "session.changed") {
+        void needsYouQueue.refresh();
+      }
       if (ev.kind === "inbox.changed") {
         const ws = ev.workspace || selWs;
         tree.refreshInbox(ws || undefined);
@@ -3299,6 +3305,32 @@ export function App() {
     }
     return keys;
   }, [turnBusy, remoteActive, isLoadingTurn, selWs, selPersona, openSession]);
+  const needsYouWaitingKeys = useMemo(() => waitingKeys(needsYouQueue.openItems), [needsYouQueue.openItems]);
+  const chatWorkingKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const row of needsYouQueue.working) {
+      if (row.workspace && row.session) keys.add(sessionReadKey(row.workspace, row.session));
+    }
+    for (const key of activityLiveKeys) {
+      const parts = key.split("\u0000");
+      if (parts[0] && parts[2]) keys.add(sessionReadKey(parts[0], parts[2]));
+    }
+    if ((remoteActive || isLoadingTurn) && selWs && openSession) keys.add(sessionReadKey(selWs, openSession));
+    return keys;
+  }, [needsYouQueue.working, activityLiveKeys, remoteActive, isLoadingTurn, selWs, openSession]);
+  const chatStateOf = useCallback((wsId: string, row: SessionRow) => {
+    const session = row.session || row.chatId;
+    const key = sessionReadKey(wsId, session);
+    return chatState({
+      waiting: needsYouWaitingKeys.has(key),
+      working: chatWorkingKeys.has(key),
+      unread: isSessionUnread(wsId, session, row.last_active || row.created_at, openTopicKey),
+    });
+  }, [needsYouWaitingKeys, chatWorkingKeys, openTopicKey]);
+  const workspaceStateOf = useCallback((wsId: string) => {
+    const has = (keys: Set<string>) => [...keys].some((key) => key.startsWith(sessionReadKey(wsId, "")));
+    return chatState({ waiting: has(needsYouWaitingKeys), working: has(chatWorkingKeys), unread: false });
+  }, [needsYouWaitingKeys, chatWorkingKeys]);
   const activityEnv = useMemo<ActivityEnv>(() => ({
     link: activityLink,
     liveKeys: activityLiveKeys,
@@ -3734,6 +3766,8 @@ export function App() {
             <Suspense fallback={null}>
               <AttentionCenter
                 instance={activeInstance}
+                queue={needsYouQueue}
+                onOpenChat={(workspace, session) => handleRailSelectWorkspaceSession(workspace, { chatId: session, session, label: session, pending: false })}
                 items={notifications.items}
                 unreadCount={notifications.unreadCount}
                 loading={notifications.loading}
@@ -3786,6 +3820,8 @@ export function App() {
           onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
           onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
           onNewChatInWorkspace={handleRailNewChatInWorkspace}
+          stateOf={chatStateOf}
+          workspaceStateOf={workspaceStateOf}
           topicMissions={topicMissions}
           onOpenTopicMission={openTopicMission}
           onTopicAction={(action, topic) => void handleTopicAction(action, topic)}

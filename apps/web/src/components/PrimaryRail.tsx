@@ -9,6 +9,7 @@ import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { useI18n } from "../i18n";
 import type { ShellMode } from "../shellMode";
 import type { SessionRow } from "./KlankerList";
+import type { ChatState } from "../chatState";
 
 const ChatSidebarView = React.lazy(() =>
   import("./ChatSidebarView").then((mod) => ({ default: mod.ChatSidebarView })),
@@ -70,6 +71,8 @@ export interface PrimaryRailProps {
   onExpandWorkspace?: (wsId: string) => void;
   onSelectWorkspaceSession?: (wsId: string, row: SessionRow) => void;
   onNewChatInWorkspace?: (wsId: string) => void;
+  stateOf?: (wsId: string, row: SessionRow) => ChatState;
+  workspaceStateOf?: (wsId: string) => ChatState;
 }
 
 export const CORE_ENTRIES: { id: CorePrimaryView; key: "navChat" | "navMissions" | "navSpecialists"; icon: typeof MessageSquare }[] = [
@@ -127,6 +130,8 @@ export function PrimaryRail({
   onExpandWorkspace,
   onSelectWorkspaceSession,
   onNewChatInWorkspace,
+  stateOf,
+  workspaceStateOf,
 }: PrimaryRailProps) {
   const { t } = useI18n();
   const { openMenu } = useContextMenu();
@@ -367,6 +372,8 @@ export function PrimaryRail({
         onNewChatInWorkspace={onNewChatInWorkspace}
         onWorkspaceSettings={onWorkspaceSettings}
         onWorkspaceMenu={(e, w) => openWorkspaceMenu(e, w)}
+        stateOf={stateOf}
+        workspaceStateOf={workspaceStateOf}
       />
     </Suspense>
   );

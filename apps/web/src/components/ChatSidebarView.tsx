@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, MessageSquare, Pencil, Plus, Settings2, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, MessageSquare, Pencil, Plus, Settings2, Trash2 } from "lucide-react";
 import type { SessionRow } from "./KlankerList";
 import type { WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
 import { SyncBadge } from "./WorkspaceSwitcherMenu";
 import { loadWorkspaceOrder, resolveWorkspaceOrder } from "../lib/workspaceOrder";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
-import { useI18n } from "../i18n";
+import { useI18n, t as tr } from "../i18n";
+import { workspaceState, type ChatState } from "../chatState";
 
 export const EXPANDED_WS_STORAGE_KEY = "klanker.sidebar.expanded_ws";
 
@@ -27,6 +28,9 @@ export interface ChatSidebarViewProps {
   onNewChatInWorkspace?: (wsId: string) => void;
   onWorkspaceSettings?: (wsId: string) => void;
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow) => void;
+  stateOf?: (wsId: string, row: SessionRow) => ChatState;
+  /** What is known about a workspace whose chats are not loaded yet. */
+  workspaceStateOf?: (wsId: string) => ChatState;
 }
 
 function readExpandedWsIds(): string[] {
@@ -58,6 +62,19 @@ function isVisibleSession(row: SessionRow): boolean {
   return Boolean(row.session);
 }
 
+function ChatStateMark({ state }: { state: ChatState }) {
+  if (state === "needs_you") {
+    return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" role="img" aria-label={tr("Needs you")} />;
+  }
+  if (state === "working") {
+    return <Loader2 className="h-3 w-3 shrink-0 animate-spin" role="img" aria-label={tr("Working")} />;
+  }
+  if (state === "done") {
+    return <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" role="img" aria-label={tr("Done, not read yet")} />;
+  }
+  return null;
+}
+
 export function ChatSidebarView({
   sessions,
   activeSession,
@@ -75,6 +92,8 @@ export function ChatSidebarView({
   onNewChatInWorkspace,
   onWorkspaceSettings,
   onWorkspaceMenu,
+  stateOf,
+  workspaceStateOf,
 }: ChatSidebarViewProps) {
   const { t } = useI18n();
   const { openMenu } = useContextMenu();
@@ -236,7 +255,11 @@ export function ChatSidebarView({
       >
         <MessageSquare className="h-3.5 w-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-[11px] font-medium max-md:text-[13px]">{row.label || row.session}</span>
-        {row.pending ? <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" aria-label="pending" /> : null}
+        {stateOf ? (
+          <ChatStateMark state={stateOf(wsId ?? activeWsId ?? "", row)} />
+        ) : row.pending ? (
+          <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" aria-label="pending" />
+        ) : null}
       </button>
     );
   };
@@ -265,6 +288,7 @@ export function ChatSidebarView({
               .filter(isVisibleSession)
               .slice()
               .sort((a, b) => sessionMs(b) - sessionMs(a));
+            const wsState = stateOf ? workspaceState([workspaceStateOf?.(ws.id) ?? "idle", ...rows.map((row) => stateOf(ws.id, row))]) : "idle";
             return (
               <section key={ws.id} data-testid={`ws-section-${ws.id}`} className="pb-1.5">
                 <div
@@ -305,6 +329,7 @@ export function ChatSidebarView({
                     <span className="min-w-0 flex-1 truncate text-[11px] font-semibold max-md:text-[13px]">{label}</span>
                     {badge ? <SyncBadge badge={badge} /> : null}
                   </button>
+                  {stateOf ? <ChatStateMark state={wsState} /> : null}
                   {onNewChatInWorkspace ? (
                     <button
                       type="button"

@@ -3,7 +3,7 @@ import { t as tr } from "../i18n";
 import { Bell } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
-import { NeedsYouQueue, useNeedsYouQueue } from "./NeedsYouPanel";
+import { NeedsYouQueue, useNeedsYouQueue, type NeedsYouQueueController } from "./NeedsYouPanel";
 import { PlannedList } from "./PlannedList";
 import { NotificationCenterBody, type NotificationCenterProps } from "./NotificationCenter";
 
@@ -14,17 +14,15 @@ type AttentionTab = "action" | "activity" | "planned";
 
 export interface AttentionCenterProps extends NotificationCenterProps {
   instance: KlankerInstance;
+  queue?: NeedsYouQueueController;
+  onOpenChat?: (workspace: string, session: string) => void;
 }
 
-/** One shell attention entry point: Action Required is the decision queue,
- *  Activity is the passive notification feed,
- *  Planned is what will come. They share this single Bell so
- *  the topbar carries one attention mental model instead of two adjacent
- *  badge machines. */
-export function AttentionCenter({ instance, ...notifications }: AttentionCenterProps) {
+type AttentionCenterSurfaceProps = AttentionCenterProps & { queue: NeedsYouQueueController };
+
+function AttentionCenterSurface({ instance, queue, onOpenChat, ...notifications }: AttentionCenterSurfaceProps) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<AttentionTab>("action");
-  const queue = useNeedsYouQueue(instance);
   const urgentCount = queue.openItems.length;
   const unreadCount = notifications.unreadCount;
   const totalCount = urgentCount + unreadCount;
@@ -96,7 +94,7 @@ export function AttentionCenter({ instance, ...notifications }: AttentionCenterP
           </div>
           {tab === "action" ? (
             <div role="tabpanel" aria-label="Action Required" data-testid="attention-action-panel">
-              <NeedsYouQueue queue={queue} />
+              <NeedsYouQueue queue={queue} onOpenChat={onOpenChat} />
             </div>
           ) : tab === "planned" ? (
             <div role="tabpanel" aria-label={tr("Planned")} data-testid="attention-planned-panel">
@@ -111,6 +109,21 @@ export function AttentionCenter({ instance, ...notifications }: AttentionCenterP
       )}
     </AdaptivePopover>
   );
+}
+
+function AttentionCenterWithOwnQueue(props: AttentionCenterProps) {
+  const queue = useNeedsYouQueue(props.instance);
+  return <AttentionCenterSurface {...props} queue={queue} />;
+}
+
+/** One shell attention entry point: Action Required is the decision queue,
+ *  Activity is the passive notification feed,
+ *  Planned is what will come. They share this single Bell so
+ *  the topbar carries one attention mental model instead of two adjacent
+ *  badge machines. */
+export function AttentionCenter(props: AttentionCenterProps) {
+  if (props.queue) return <AttentionCenterSurface {...props} queue={props.queue} />;
+  return <AttentionCenterWithOwnQueue {...props} />;
 }
 
 export default AttentionCenter;

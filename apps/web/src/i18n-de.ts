@@ -1102,4 +1102,27 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "Target workspace: {label}": "Zielbereich: {label}",
   "Select": "Auswählen",
 
+  // Needs-you queue types and actions.
+  "needsYouType.question": "Frage",
+  "needsYouType.failed": "Fehler",
+  "needsYouType.limit": "Limit",
+  "needsYouType.approval": "Freigabe",
+  "needsYouType.budget": "Budget",
+  "Needs you": "Braucht dich",
+  "Working": "Arbeitet",
+  "Done, not read yet": "Fertig, noch nicht gelesen",
+  "Answer": "Antworten",
+  "Dismiss": "Weglegen",
+  "Try again": "Nochmal versuchen",
+  "Continue": "Fortsetzen",
+  "Allow": "Erlauben",
+  "Deny": "Ablehnen",
+  "Allow more": "Mehr erlauben",
+  "Stop": "Stoppen",
+  "approve": "freigeben",
+  "reject": "ablehnen",
+  "snooze": "später",
+  "reply": "antworten",
+  "send": "senden",
+
 };
