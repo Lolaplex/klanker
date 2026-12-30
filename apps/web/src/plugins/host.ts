@@ -1,6 +1,6 @@
-import { AbiError, api, type AbiStreamFrame } from "../services/api";
+import { AbiError, api, pluginFilesBase, type AbiStreamFrame } from "../services/api";
 import type { KlankerInstance } from "../types/klanker";
-import { activeLang } from "../i18n";
+import { activeLang, t } from "../i18n";
 import { createBridge, type PluginBridge } from "./bridge";
 import {
   renderKind,
@@ -80,8 +80,7 @@ export function pluginAssetUrl(plugin: LoadedPlugin, rel: string, inst: KlankerI
   // two don't double up.
   const clean = rel.replace(/^\.\//, "").replace(/^\/+/, "").replace(/^dist\//, "");
   if (plugin.origin === "first-party") return `/builtin/${plugin.row.id}/${clean}`;
-  const base = (inst.endpoint?.base_url || inst.base_url || "").replace(/\/+$/, "");
-  return `${base}/plugins/${plugin.row.id}@${encodeURIComponent(workspaceId)}/dist/${clean}`;
+  return `${pluginFilesBase(inst)}/plugins/${plugin.row.id}@${encodeURIComponent(workspaceId)}/dist/${clean}`;
 }
 
 export class PluginHost {
@@ -243,9 +242,19 @@ export class PluginHost {
       const src = plugin.manifest.entry
         ? pluginAssetUrl(plugin, plugin.manifest.entry, this.inst, this.workspaceId)
         : "about:blank";
+      // An empty or failed page is white. Show the window once it is there, and
+      // say what is wrong instead of showing the server's error page.
+      iframe.style.visibility = "hidden";
+      iframe.addEventListener("load", () => { iframe.style.visibility = ""; });
       iframe.src = src;
       el.appendChild(iframe);
-      scope.add(() => iframe.remove());
+      let mounted = true;
+      scope.add(() => { mounted = false; iframe.remove(); });
+      void fetch(src, { cache: "no-cache" }).then((res) => {
+        if (res.ok || !mounted) return;
+        iframe.remove();
+        el.dataset.pluginError = t("Its files are not available here ({status}).", { status: String(res.status) });
+      }).catch(() => { /* another origin does not let us look; the window itself still loads */ });
       // Scoped ui-state streaming, gated on the manifest's state:synced-store
       // need. The stream is lazy — it opens on the first synced.list — and
       // rows are filtered to this plugin's scope before anything crosses the

@@ -15,16 +15,42 @@ async function render(el: React.ReactElement) {
 }
 
 const pinned = { key: "x:board", viewId: "plugin:x:board", label: "Board", icon: "layout-grid", pluginId: "x" } as unknown as NavEntry;
+const pinned2 = { key: "x:notes", viewId: "plugin:x:notes", label: "Notes", icon: "layout-grid", pluginId: "x" } as unknown as NavEntry;
+const pinned3 = { key: "x:stats", viewId: "plugin:x:stats", label: "Stats", icon: "layout-grid", pluginId: "x" } as unknown as NavEntry;
 
 describe("mobile navigation", () => {
-  it("lists Overview first, then Chats, one favorite and Plugins", async () => {
+  it("lists Chats first, then Overview and Plugins last without plugins", async () => {
+    const r = await render(<MobileTabBar active="overview" onSelect={() => {}} />);
+    const ids = [...r.host.querySelectorAll("button")].map((b) => b.dataset.testid);
+    r.unmount();
+    assert.deepEqual(ids, [
+      "mobile-tab-chats",
+      "mobile-tab-overview",
+      "mobile-tab-plugins",
+    ]);
+  });
+
+  it("places one pinned entry after Overview and before Plugins", async () => {
     const r = await render(<MobileTabBar active="overview" onSelect={() => {}} pluginEntries={[pinned]} />);
     const ids = [...r.host.querySelectorAll("button")].map((b) => b.dataset.testid);
     r.unmount();
     assert.deepEqual(ids, [
-      "mobile-tab-overview",
       "mobile-tab-chats",
+      "mobile-tab-overview",
       "mobile-tab-plugin-x:board",
+      "mobile-tab-plugins",
+    ]);
+  });
+
+  it("shows at most two pinned entries with Plugins last", async () => {
+    const r = await render(<MobileTabBar active="overview" onSelect={() => {}} pluginEntries={[pinned, pinned2, pinned3]} />);
+    const ids = [...r.host.querySelectorAll("button")].map((b) => b.dataset.testid);
+    r.unmount();
+    assert.deepEqual(ids, [
+      "mobile-tab-chats",
+      "mobile-tab-overview",
+      "mobile-tab-plugin-x:board",
+      "mobile-tab-plugin-x:notes",
       "mobile-tab-plugins",
     ]);
   });

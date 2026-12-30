@@ -61,7 +61,6 @@ function pageProps(overrides: Partial<ChatsPageProps> = {}): ChatsPageProps {
     onExpandWorkspace: noop,
     onWorkspaceSettings: noop,
     onNewWorkspace: noop,
-    onJoinWorkspace: noop,
     ...overrides,
   };
 }
@@ -92,20 +91,49 @@ test("the page shows multiple workspace sections with their chats", () => {
   assert.match(html, /Beta first chat/);
 });
 
-test("the page shows footer actions for new/join workspace and settings", () => {
+test("the page puts the add-workspace action at the end of the workspace list", () => {
   const html = renderPage();
-  assert.match(html, /chats-page-footer/);
-  assert.match(html, /chats-page-new-workspace/);
-  assert.match(html, /chats-page-join-workspace/);
-  assert.match(html, /chats-page-workspace-settings/);
-  assert.match(html, /New workspace/);
-  assert.match(html, /Join workspace/);
-  assert.match(html, /Workspace settings/);
-});
-
-test("footer actions hide when their handlers are absent", () => {
-  const html = renderPage({ onNewWorkspace: undefined, onJoinWorkspace: undefined, onWorkspaceSettings: undefined });
+  assert.equal(html.match(/chats-page-add-workspace/g)?.length, 1);
+  assert.match(html, /Add workspace/);
+  assert.doesNotMatch(html, /chats-page-footer/);
   assert.doesNotMatch(html, /chats-page-new-workspace/);
   assert.doesNotMatch(html, /chats-page-join-workspace/);
+  assert.doesNotMatch(html, /chats-page-workspace-settings/);
+  assert.match(html, /ws-section-settings-ws-alpha/);
+  assert.match(html, /ws-section-settings-ws-beta/);
+
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const sidebar = doc.querySelector('[data-testid="chat-sidebar-view"]');
+  assert.ok(sidebar);
+  const list = sidebar.querySelector('[role="list"]');
+  assert.ok(list);
+  const add = list.querySelector('[data-testid="chats-page-add-workspace"]');
+  assert.ok(add);
+  assert.equal(list.lastElementChild, add);
+  const children = Array.from(list.children);
+  assert.ok(children.indexOf(add) > children.findIndex((el) => el.getAttribute("data-testid") === "ws-section-ws-beta"));
+});
+
+test("the add-workspace action hides when its handler is absent and solo workspaces keep settings", () => {
+  const html = renderPage({ onNewWorkspace: undefined });
+  assert.doesNotMatch(html, /chats-page-add-workspace/);
   assert.doesNotMatch(html, /chats-page-footer/);
+  assert.doesNotMatch(html, /chats-page-workspace-settings/);
+  assert.match(html, /ws-section-settings-ws-alpha/);
+  assert.match(html, /ws-section-settings-ws-beta/);
+
+  const soloHtml = renderPage({
+    workspaces: [wsAlpha],
+    sessionsByWorkspace: { "ws-alpha": alphaChats },
+    onNewWorkspace: undefined,
+  });
+  assert.match(soloHtml, /ws-solo-row-ws-alpha/);
+  assert.match(soloHtml, /ws-section-settings-ws-alpha/);
+  assert.doesNotMatch(soloHtml, /chats-page-workspace-settings/);
+
+  const doc = new DOMParser().parseFromString(soloHtml, "text/html");
+  const list = doc.querySelector('[data-testid="chat-sidebar-view"] [role="list"]');
+  assert.ok(list);
+  assert.equal(list.firstElementChild?.getAttribute("data-testid"), "ws-solo-row-ws-alpha");
+  assert.equal(doc.querySelectorAll('[data-testid="ws-section-settings-ws-alpha"]').length, 1);
 });

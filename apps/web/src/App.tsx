@@ -632,6 +632,8 @@ export function App() {
     setOverlayPos(loadOverlayPos(activeInstance.id, effectiveSelWs));
     setActivePluginTab(null);
     setOpenOverlays([]);
+    // The plugin that was open belongs to the workspace before.
+    setPrimaryView((view) => (view.startsWith("plugin:") ? "overview" : view));
   }, [activeInstance?.id, effectiveSelWs]);
 
   const togglePluginPin = useCallback((entry: RibbonEntry, pinned: boolean) => {
@@ -3807,7 +3809,7 @@ export function App() {
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
                   {plugins.host && activePlugin && pluginTabMeta ? (
-                    <PluginTabSurface host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
+                    <PluginTabSurface key={pluginTabMeta.key} host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
                   ) : primaryView === "computer-use" && shellDebugMode ? (
                     <Suspense fallback={null}>
                       <ComputerUsePanel

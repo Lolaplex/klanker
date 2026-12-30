@@ -75,6 +75,8 @@ describe("plugin gallery/mobile layout", () => {
     try {
       assert.ok(document.querySelector('[data-testid="plugin-gallery-empty"]'), "empty state missing");
       assert.equal(document.querySelector('[data-testid="plugin-gallery-list"]'), null, "list rendered without entries");
+      assert.ok(document.querySelector("h1")?.classList.contains("sr-only"), "plugins title is not visually hidden");
+      assert.equal(document.querySelector('[data-testid="surface-header-layout"]'), null, "visible title row rendered above the toolbar");
     } finally {
       r.unmount();
     }
@@ -165,11 +167,30 @@ describe("plugin gallery/mobile layout", () => {
     );
     try {
       const pinnedRow = document.querySelector('[data-testid="plugin-gallery-two:beta"]') as HTMLButtonElement;
-      assert.ok(pinnedRow.textContent?.includes("pinned"), "pinned row does not indicate navigation state");
+      assert.equal(pinnedRow.textContent?.includes("pinned"), false, "grey meta line still says pinned");
       const pinBeta = document.querySelector('[data-testid="plugin-pin-two:beta"]') as HTMLButtonElement;
       const pinAlpha = document.querySelector('[data-testid="plugin-pin-one:alpha"]') as HTMLButtonElement;
+      assert.ok(pinAlpha, "pin button missing before arranging");
+      assert.equal(pinAlpha.className.includes("max-md:hidden"), false, "pin button hidden before arranging");
       assert.equal(pinBeta.getAttribute("aria-pressed"), "true", "pinned state not pressed");
       assert.equal(pinAlpha.getAttribute("aria-pressed"), "false", "unpinned state incorrectly pressed");
+      assert.ok(pinAlpha.textContent?.includes("Show in bar"), "unpinned pin label missing");
+      assert.ok(pinBeta.textContent?.includes("In bar"), "pinned pin label missing");
+      assert.equal(pinAlpha.getAttribute("aria-label"), "Show Alpha app in the bar");
+      assert.equal(pinBeta.getAttribute("aria-label"), "Remove Beta app from the bar");
+      assert.equal(document.querySelector('[data-testid="plugin-bar-limit"]'), null, "phone bar limit note shown under the limit");
+      const arrangeGroup = document.querySelector('[aria-label="Alpha app navigation controls"]') as HTMLElement;
+      assert.ok(arrangeGroup, "arrange group missing");
+      assert.equal(arrangeGroup.querySelector('[data-testid="plugin-pin-one:alpha"]'), null, "pin button still inside the arrange group");
+      const arrange = document.querySelector('[data-testid="plugin-gallery-arrange"]') as HTMLButtonElement;
+      assert.ok(arrange, "arrange button missing");
+      await act(async () => {
+        arrange.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+      assert.ok(pinAlpha.className.includes("max-md:hidden"), "pin button does not yield phone room while arranging");
+      await act(async () => {
+        arrange.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
       const firstUp = document.querySelector('[data-testid="plugin-move-up-one:alpha"]') as HTMLButtonElement;
       const secondUp = document.querySelector('[data-testid="plugin-move-up-two:beta"]') as HTMLButtonElement;
       const secondDown = document.querySelector('[data-testid="plugin-move-down-two:beta"]') as HTMLButtonElement;
@@ -182,6 +203,40 @@ describe("plugin gallery/mobile layout", () => {
       });
       assert.deepEqual(pins, [["one:alpha", false], ["two:beta", true]]);
       assert.deepEqual(moves, [["two:beta", -1]]);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it("notes the phone bar limit when more than two ordered entries are pinned", async () => {
+    const threeEntries: RibbonEntry[] = [
+      ...entries,
+      {
+        key: "three:gamma",
+        pluginId: "three",
+        contributionId: "gamma",
+        label: "Gamma app",
+        icon: { kind: "symbol", value: "sparkles" },
+        action: "tab:gamma",
+      },
+    ];
+    const r = await renderInDom(
+      <PluginGalleryPanel
+        entries={threeEntries}
+        order={["one:alpha", "two:beta", "three:gamma"]}
+        plugins={[]}
+        pinnedKeys={new Set(["one:alpha", "two:beta", "three:gamma"])}
+        onAction={() => {}}
+        onTogglePin={() => {}}
+      />
+    );
+    try {
+      assert.ok(document.querySelector('[data-testid="plugin-pin-one:alpha"]'), "pin button missing without reorder controls");
+      assert.equal(document.querySelector('[data-testid="plugin-gallery-arrange"]'), null, "arrange rendered without onReorder");
+      const note = document.querySelector('[data-testid="plugin-bar-limit"]') as HTMLElement;
+      assert.ok(note, "phone bar limit note missing");
+      assert.equal(note.textContent, "The bar on the phone shows the first two. Arrange changes the order.");
+      assert.ok(note.className.includes("md:hidden"), "limit note is not phone-only");
     } finally {
       r.unmount();
     }

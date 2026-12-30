@@ -74,7 +74,7 @@ describe("OWN-4 SurfaceShell kicker", () => {
   it("suppresses a duplicate kicker but keeps a genuinely distinct parent kicker", async () => {
     const dup = await renderInDom(<SurfaceShell title="Agents" kicker="agents"><div>x</div></SurfaceShell>);
     try {
-      const headerText = document.querySelector("header")?.textContent || "";
+      const headerText = document.querySelector("[data-testid=\"surface-header-layout\"]")?.textContent || "";
       assert.equal((headerText.match(/agents/gi) || []).length, 1);
     } finally {
       dup.unmount();
@@ -82,7 +82,7 @@ describe("OWN-4 SurfaceShell kicker", () => {
     document.body.innerHTML = "";
     const distinct = await renderInDom(<SurfaceShell title="Detail view" kicker="detail:m1"><div>x</div></SurfaceShell>);
     try {
-      const headerText = document.querySelector("header")?.textContent || "";
+      const headerText = document.querySelector("[data-testid=\"surface-header-layout\"]")?.textContent || "";
       assert.ok(headerText.includes("detail:m1"));
       assert.ok(headerText.includes("Detail view"));
     } finally {

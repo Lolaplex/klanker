@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A helper you stopped is shown as stopped, not as failed, and helpers no longer appear as chats of their own in the sidebar. A chat stays "at work" on the start page while its helpers run.
 - What you write to a helper counts: its chat hears about it and no longer has it corrected back, and the helper goes on with its model instead of the default one.
 - The bell counts a failed turn once.
+- A plugin window no longer opens as a white page: it loads from the same address as the rest of the app, also when the local server moved to another port or the device is reached through a hub, and the desktop app may show it. When its files are missing, it says so. Notes fits on the phone.
 - After a server start the sidebar fills by itself; a server that was still starting left the chat list empty.
 - With three or more own devices a workspace made on one of them no longer drops out of the sync. A device that did not know the maker yet wrote "member" into the shared list, and all devices were shut out. Workspaces that were hit already come back by themselves.
 - No red sync symbol on a lone device that offers a hub itself. It counted its own hub as a connection.
@@ -43,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The first start says "AI provider already connected" only when one is: a stored key, a local server that showed models, or an agent someone signed in to. On every new computer it counted Ollama, LM Studio and the test provider.
 
 ### Changed
+- A plugin is switched on first and put into the bar as a step of its own. In the sidebar it stands above Plugins, on the phone left of Plugins, up to two of them.
+- The bar on the phone is Chats, Overview, Plugins, with Plugins always on the right.
+- "Add workspace" (create or join) is the end of the workspace list. The fixed settings button below it is gone; every workspace has its own.
+- Pages of the bar no longer repeat their name, and the spacing is tighter. On phones with a notch they no longer leave its height free a second time.
 - Answers are plain text on the background. Only your own messages are in a bubble.
 - One name per thing: the Workbench is where you build plugins, the Workshop shows all workspaces on your devices (it was called Map), and the panel on the right shows everything about one workspace: who and what has access, changes, files, terminal, memory, skills, sharing, jobs. It replaces the settings window, and a button above the chat always names the workspace and opens it.
 - Auto-recall finds notes that use other words or another language: a small model names the search terms, in all projects, and small talk searches nothing. `recall.provider` and `recall.model` in the workspace config choose that model, else the model of the chat is asked. Shared rooms get no recall. After 2.5 seconds the turn goes on without it.

@@ -103,6 +103,56 @@ describe("MAIN-3B unified primary rail", () => {
     } finally { r.unmount(); }
   });
 
+  it("places Add workspace at the end of the scrolling list, not in a fixed block", async () => {
+    for (const collapsed of [true, false]) {
+      const r = await renderRail(railProps({ collapsed, onToggleCollapse: () => {} }));
+      try {
+        const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
+        const list = rail.querySelector('[role="list"]') as HTMLElement;
+        assert.ok(list, "scrolling list missing");
+        const button = rail.querySelector('[data-testid="rail-new-workspace"]') as HTMLElement;
+        assert.ok(button, "workspace creation action missing");
+        assert.ok(list.contains(button), `Add workspace must live inside the scrolling list (collapsed=${collapsed})`);
+        assert.equal(rail.querySelector('[data-testid="rail-workspace-actions"]'), null, "rail-workspace-actions must not render without sync progress");
+        assert.equal(button.closest('[data-testid="rail-workspace-actions"]'), null, "Add workspace must not sit in a fixed block");
+        const chips = Array.from(list.querySelectorAll('[data-testid^="rail-ws-chip-"]'));
+        if (chips.length > 0) {
+          const lastChip = chips[chips.length - 1];
+          assert.ok(
+            (lastChip.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            "Add workspace must come after the workspace chips",
+          );
+        }
+      } finally { r.unmount(); }
+    }
+  });
+
+  it("renders the sync pill block only while sync progress is active", async () => {
+    const r = await renderRail(railProps({ collapsed: false, onToggleCollapse: () => {}, syncStatus: { phase: "syncing", total_count: 3, synced_count: 1 } }));
+    try {
+      const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
+      const block = rail.querySelector('[data-testid="rail-workspace-actions"]') as HTMLElement;
+      assert.ok(block, "sync progress block missing during active sync");
+      assert.equal(block.querySelector('[data-testid="rail-new-workspace"]'), null, "Add workspace must not live in the sync block");
+      assert.ok(!(block.className || "").includes("border-t"), "sync block must not carry a top border");
+    } finally { r.unmount(); }
+  });
+
+  it("keeps pinned plugins before Plugins in rail-secondary-entries", async () => {
+    const r = await renderRail(railProps({ collapsed: false, onToggleCollapse: () => {}, pluginEntries: [PINNED_BOARD, PINNED_MINI] }));
+    try {
+      const block = document.querySelector('[data-testid="rail-secondary-entries"]') as HTMLElement;
+      assert.ok(block, "secondary entries block missing");
+      const order = Array.from(block.querySelectorAll("button")).map((button) => button.getAttribute("data-testid"));
+      const pluginsIdx = order.indexOf("primary-rail-plugins");
+      const boardIdx = order.indexOf("primary-rail-plugin-ws.board:board");
+      const miniIdx = order.indexOf("primary-rail-plugin-ws.board:mini");
+      assert.ok(boardIdx !== -1 && miniIdx !== -1 && pluginsIdx !== -1, `expected entries missing: ${order.join(",")}`);
+      assert.ok(boardIdx < pluginsIdx && miniIdx < pluginsIdx, "pinned plugins must come before Plugins");
+      assert.equal(pluginsIdx, order.length - 1, "Plugins must be last in rail-secondary-entries");
+    } finally { r.unmount(); }
+  });
+
   it("routes direct view selection without a tab strip or the removed topic count badge", async () => {
     const seen: string[] = [];
     const r = await renderRail(railProps({ active: "overview", onSelect: (v: string) => seen.push(v) }));
@@ -164,7 +214,7 @@ describe("MAIN-3B mobile bottom navigation", () => {
     } finally { r.unmount(); }
   });
 
-  it("keeps mobile navigation within five slots with at most one pinned favorite", async () => {
+  it("keeps mobile navigation within five slots with up to two pinned favorites", async () => {
     const seen: string[] = [];
     const r = await renderInDom(React.createElement(MobileTabBar, {
       active: "plugin:ws.board:board" as PrimaryView,
@@ -173,17 +223,17 @@ describe("MAIN-3B mobile bottom navigation", () => {
     }));
     try {
       const bar = document.querySelector('[data-testid="mobile-tabbar"]') as HTMLElement;
-      assert.equal(bar.querySelectorAll("button").length, 4, "mobile bottom bar renders the remaining core entries plus one favorite");
+      assert.equal(bar.querySelectorAll("button").length, 5, "mobile bottom bar renders the core entries plus two favorites");
       const pinned = bar.querySelector('[data-testid="mobile-tab-plugin-ws.board:board"]') as HTMLButtonElement;
       assert.ok(pinned, "first pinned favorite missing");
       assert.equal(pinned.getAttribute("data-nav-key"), "ws.board:board");
       assert.equal(pinned.getAttribute("aria-current"), "page");
-      assert.equal(bar.querySelector('[data-testid="mobile-tab-plugin-ws.board:mini"]'), null, "second pinned plugin crowded the finite mobile bar");
       const order = Array.from(bar.querySelectorAll("button")).map((button) => button.getAttribute("data-testid"));
       assert.deepEqual(order, [
-        "mobile-tab-overview",
         "mobile-tab-chats",
+        "mobile-tab-overview",
         "mobile-tab-plugin-ws.board:board",
+        "mobile-tab-plugin-ws.board:mini",
         "mobile-tab-plugins",
       ]);
       await click(pinned);

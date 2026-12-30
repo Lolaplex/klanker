@@ -49,7 +49,7 @@ export function Workshop({ inst, workspaceId, entries, onOpen, onBuild }: Worksh
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="workshop">
-      <SurfaceShell title={tr("Workbench")} subtitle={tr("Build your own apps and extensions for Klanker")}>
+      <SurfaceShell title={tr("Workbench")}>
         <form onSubmit={build} className="rounded-lg border border-strong bg-surface p-3">
           <label htmlFor="workshop-wish" className="text-[13px] font-semibold text-ink-primary">
             {target ? tr("What should change in {name}?", { name: target.name || target.id }) : tr("What do you want to build?")}

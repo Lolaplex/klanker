@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, Pin, PinOff, Puzzle } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, Pin, Puzzle } from "lucide-react";
 import type { RibbonEntry } from "../plugins/host";
 import type { LoadedPlugin } from "../plugins/types";
 import type { KlankerInstance } from "../types/klanker";
@@ -7,6 +7,7 @@ import { WORKSHOP_TAB_KEY } from "../plugins/builtinWorkshop";
 import { PluginQuestion, PluginSwitch, usePluginSwitches, type SwitchablePlugin } from "./pluginSwitches";
 import { RibbonGlyph, orderedRibbonEntries, ribbonAssetBase } from "../plugins/mounts";
 import { SurfaceShell, SurfaceSection, SurfaceEmpty, surfaceBtnClass, surfaceInputClass } from "./SurfaceShell";
+import { MOBILE_BAR_PLUGINS } from "./MobileTabBar";
 import { t as tr, useI18n } from "../i18n";
 
 interface PluginGalleryPanelProps {
@@ -44,6 +45,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
   );
   const q = query.trim().toLowerCase();
   const visible = ordered.filter((entry) => `${tr(entry.label)} ${entry.label} ${entry.pluginId}`.toLowerCase().includes(q));
+  const pinnedOrderedCount = ordered.filter((entry) => pinnedKeys?.has(entry.key)).length;
   const shown = new Set(ordered.map((entry) => entry.pluginId));
   // Off, only offered, or without a window of its own.
   const rest = switches.rows.filter((row) => !shown.has(row.id) && `${tr(row.name || row.id)} ${row.id}`.toLowerCase().includes(q));
@@ -56,7 +58,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
     <div className="flex min-h-0 flex-1 flex-col" data-testid="plugin-gallery">
       <SurfaceShell
         title={tr("Plugins")}
-        subtitle={tr("Apps inside Klanker. Pin your favorites to the navigation.")}
+        hideTitle
         toolbar={
           <input
             value={query}
@@ -105,7 +107,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
         <SurfaceSection
           label={tr("All plugins")}
           count={count}
-          action={(onTogglePin || onReorder) && visible.length ? (
+          action={onReorder && visible.length ? (
             <button type="button" aria-pressed={arranging} data-testid="plugin-gallery-arrange" onClick={() => setArranging((on) => !on)} className={`${surfaceBtnClass} md:hidden`}>
               <ArrowUpDown className="h-3.5 w-3.5" />
               {tr(arranging ? "Done" : "Arrange")}
@@ -120,120 +122,123 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
               testId="plugin-gallery-empty"
             />
           ) : (
-            <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-list">
-              {visible.map((entry, index) => {
-                // A plugin with several entries has one switch, at the first.
-                const row = visible.findIndex((other) => other.pluginId === entry.pluginId) === index
-                  ? switches.rows.find((candidate) => candidate.id === entry.pluginId)
-                  : undefined;
-                const owner = switches.rows.find((candidate) => candidate.id === entry.pluginId);
-                const label = tr(entry.label);
-                const active = activeKeys?.has(entry.key);
-                const pinned = pinnedKeys?.has(entry.key) === true;
-                const isOverlay = entry.action.startsWith("overlay:");
-                const orderIndex = ordered.findIndex((candidate) => candidate.key === entry.key);
-                const canMoveUp = orderIndex > 0;
-                const canMoveDown = orderIndex >= 0 && orderIndex < ordered.length - 1;
-                return (
-                  <li key={entry.key} className={`rounded-lg border px-2 py-2 transition-colors ${
-                    active
-                      ? "border-strong bg-hover/60"
-                      : "border-subtle bg-surface/60 hover:border-strong hover:bg-hover/60"
-                  }`}>
-                    <div className="flex min-h-9 w-full items-center gap-2">
-                      <button
-                        type="button"
-                        data-testid={`plugin-gallery-${entry.key}`}
-                        aria-pressed={active}
-                        onClick={() => onAction(entry)}
-                        className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-1 py-0.5 text-left"
-                      >
-                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main text-ink-secondary">
-                          <RibbonGlyph icon={entry.icon} assetBase={ribbonAssetBase(entry, plugins)} />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[12px] font-medium text-ink-primary">{label}</span>
-                          <span className="block truncate font-mono text-[10px] text-ink-dim">
-                            {origin(owner)}{isOverlay ? ` · ${tr("overlay")}` : ""}{pinned ? ` · ${tr("pinned")}` : ""}
+            <>
+              <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-list">
+                {visible.map((entry, index) => {
+                  // A plugin with several entries has one switch, at the first.
+                  const row = visible.findIndex((other) => other.pluginId === entry.pluginId) === index
+                    ? switches.rows.find((candidate) => candidate.id === entry.pluginId)
+                    : undefined;
+                  const owner = switches.rows.find((candidate) => candidate.id === entry.pluginId);
+                  const label = tr(entry.label);
+                  const active = activeKeys?.has(entry.key);
+                  const pinned = pinnedKeys?.has(entry.key) === true;
+                  const isOverlay = entry.action.startsWith("overlay:");
+                  const orderIndex = ordered.findIndex((candidate) => candidate.key === entry.key);
+                  const canMoveUp = orderIndex > 0;
+                  const canMoveDown = orderIndex >= 0 && orderIndex < ordered.length - 1;
+                  return (
+                    <li key={entry.key} className={`rounded-lg border px-2 py-2 transition-colors ${
+                      active
+                        ? "border-strong bg-hover/60"
+                        : "border-subtle bg-surface/60 hover:border-strong hover:bg-hover/60"
+                    }`}>
+                      <div className="flex min-h-9 w-full items-center gap-2">
+                        <button
+                          type="button"
+                          data-testid={`plugin-gallery-${entry.key}`}
+                          aria-pressed={active}
+                          onClick={() => onAction(entry)}
+                          className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-1 py-0.5 text-left"
+                        >
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main text-ink-secondary">
+                            <RibbonGlyph icon={entry.icon} assetBase={ribbonAssetBase(entry, plugins)} />
                           </span>
-                        </span>
-                        {active ? (
-                          <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">{tr("open")}</span>
-                        ) : null}
-                      </button>
-                      {onTogglePin || onReorder ? (
-                        <span role="group" className={`${arranging ? "flex" : "hidden md:flex"} shrink-0 items-center gap-1`} aria-label={tr("{label} navigation controls", { label })}>
-                          {onReorder ? (
-                            <>
-                              <button
-                                type="button"
-                                data-testid={`plugin-move-up-${entry.key}`}
-                                aria-label={tr("Move {label} up", { label })}
-                                disabled={!canMoveUp}
-                                onClick={() => onReorder(entry.key, -1)}
-                                className="flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`plugin-move-down-${entry.key}`}
-                                aria-label={tr("Move {label} down", { label })}
-                                disabled={!canMoveDown}
-                                onClick={() => onReorder(entry.key, 1)}
-                                className="flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
-                            </>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[12px] font-medium text-ink-primary">{label}</span>
+                            <span className="block truncate font-mono text-[10px] text-ink-dim">
+                              {origin(owner)}{isOverlay ? ` · ${tr("overlay")}` : ""}
+                            </span>
+                          </span>
+                          {active ? (
+                            <span className="shrink-0 rounded-md border border-subtle px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">{tr("open")}</span>
                           ) : null}
-                          {onTogglePin ? (
+                        </button>
+                        {onReorder ? (
+                          <span role="group" className={`${arranging ? "flex" : "hidden md:flex"} shrink-0 items-center gap-1`} aria-label={tr("{label} navigation controls", { label })}>
                             <button
                               type="button"
-                              data-testid={`plugin-pin-${entry.key}`}
-                              aria-label={tr(pinned ? "Unpin {label} from navigation" : "Pin {label} to navigation", { label })}
-                              aria-pressed={pinned}
-                              onClick={() => onTogglePin(entry, pinned)}
-                              className={`flex h-7 max-md:h-10 items-center justify-center gap-1 rounded-md border px-1.5 transition-colors ${
-                                pinned
-                                  ? "border-strong bg-surface-active text-accent"
-                                  : "border-subtle text-ink-dim hover:bg-hover hover:text-ink-primary"
-                              }`}
+                              data-testid={`plugin-move-up-${entry.key}`}
+                              aria-label={tr("Move {label} up", { label })}
+                              disabled={!canMoveUp}
+                              onClick={() => onReorder(entry.key, -1)}
+                              className="flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
                             >
-                              {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-                              <span className="text-[9px] font-medium uppercase tracking-wider">{tr(pinned ? "Unpin" : "Pin")}</span>
+                              <ArrowUp className="h-3.5 w-3.5" />
                             </button>
-                          ) : null}
+                            <button
+                              type="button"
+                              data-testid={`plugin-move-down-${entry.key}`}
+                              aria-label={tr("Move {label} down", { label })}
+                              disabled={!canMoveDown}
+                              onClick={() => onReorder(entry.key, 1)}
+                              className="flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-md border border-subtle text-ink-dim transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                          </span>
+                        ) : null}
+                        {onTogglePin ? (
+                          <button
+                            type="button"
+                            data-testid={`plugin-pin-${entry.key}`}
+                            aria-label={tr(pinned ? "Remove {label} from the bar" : "Show {label} in the bar", { label })}
+                            aria-pressed={pinned}
+                            onClick={() => onTogglePin(entry, pinned)}
+                            className={`${arranging ? "max-md:hidden " : ""}flex h-7 max-md:h-10 items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 text-[10px] font-medium transition-colors ${
+                              pinned
+                                ? "border-strong bg-surface-active text-accent"
+                                : "border-subtle text-ink-dim hover:bg-hover hover:text-ink-primary"
+                            }`}
+                          >
+                            <Pin className="h-3.5 w-3.5 max-md:hidden" />
+                            <span>{tr(pinned ? "In bar" : "Show in bar")}</span>
+                          </button>
+                        ) : null}
+                        {row ? (
+                          <span className={`${arranging ? "hidden md:flex" : "flex"} shrink-0 items-center gap-1`}>
+                            <PluginSwitch row={row} switches={switches} />
+                          </span>
+                        ) : null}
+                      </div>
+                      {row ? <PluginQuestion row={row} switches={switches} /> : null}
+                    </li>
+                  );
+                })}
+                {rest.map((row) => (
+                  <li key={row.id} data-testid={`plugin-row-${row.id}`} className="rounded-lg border border-subtle bg-surface/60 px-2 py-2">
+                    <div className="flex min-h-9 items-center gap-2">
+                      <span className="flex min-w-0 flex-1 items-center gap-3 px-1">
+                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main ${row.enabled ? "text-ink-secondary" : "text-ink-dim"}`}>
+                          <RibbonGlyph icon={row.icon ? { kind: "symbol", value: row.icon } : undefined} />
                         </span>
-                      ) : null}
-                      {row ? (
-                        <span className={`${arranging ? "hidden md:flex" : "flex"} shrink-0 items-center gap-1`}>
-                          <PluginSwitch row={row} switches={switches} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[12px] font-medium text-ink-primary">{tr(row.name || row.id)}</span>
+                          <span className="block truncate font-mono text-[10px] text-ink-dim">{origin(row)}</span>
                         </span>
-                      ) : null}
+                      </span>
+                      <PluginSwitch row={row} switches={switches} />
                     </div>
-                    {row ? <PluginQuestion row={row} switches={switches} /> : null}
+                    <PluginQuestion row={row} switches={switches} />
                   </li>
-                );
-              })}
-              {rest.map((row) => (
-                <li key={row.id} data-testid={`plugin-row-${row.id}`} className="rounded-lg border border-subtle bg-surface/60 px-2 py-2">
-                  <div className="flex min-h-9 items-center gap-2">
-                    <span className="flex min-w-0 flex-1 items-center gap-3 px-1">
-                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main ${row.enabled ? "text-ink-secondary" : "text-ink-dim"}`}>
-                        <RibbonGlyph icon={row.icon ? { kind: "symbol", value: row.icon } : undefined} />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12px] font-medium text-ink-primary">{tr(row.name || row.id)}</span>
-                        <span className="block truncate font-mono text-[10px] text-ink-dim">{origin(row)}</span>
-                      </span>
-                    </span>
-                    <PluginSwitch row={row} switches={switches} />
-                  </div>
-                  <PluginQuestion row={row} switches={switches} />
-                </li>
-              ))}
-            </ul>
+                ))}
+              </ul>
+              {pinnedOrderedCount > MOBILE_BAR_PLUGINS ? (
+                <p className="text-[11px] text-ink-dim md:hidden" data-testid="plugin-bar-limit">
+                  {tr("The bar on the phone shows the first two. Arrange changes the order.")}
+                </p>
+              ) : null}
+            </>
           )}
           {switches.error ? <p role="alert" className="text-[11px] text-danger">{switches.error}</p> : null}
         </SurfaceSection>
