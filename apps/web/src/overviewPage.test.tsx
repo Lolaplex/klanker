@@ -7,6 +7,11 @@ import { createRoot } from "react-dom/client";
 import { Overview, type OverviewProps } from "./components/Overview.tsx";
 import type { OverviewCard, OverviewWorkspace } from "./services/overviewApi.ts";
 import type { WorkspaceRow } from "./types/klanker.ts";
+import { HIDDEN_STACKS_STORAGE_KEY } from "./overview.ts";
+import { markSessionRead } from "./readState.ts";
+
+// The cards of these tests are newer than the first use of the browser.
+localStorage.setItem("klanker.session.firstUse", "1");
 
 async function render(el: React.ReactElement) {
   const host = document.createElement("div");
@@ -84,7 +89,7 @@ test("a work card with several helpers shows them as lights", async () => {
   const many = card("many", "work", "Angebote", { steps: [], done: 0, total: 0, helpers: 3 });
   const single = await render(<Overview {...props({}, [one])} />);
   try {
-    assert.equal(single.host.querySelector(".ov-lights"), null);
+    assert.ok(!single.host.querySelector(".ov-lights"));
   } finally { await single.unmount(); }
   const view = await render(<Overview {...props({}, [many])} />);
   try {
@@ -165,7 +170,7 @@ test("arrow keys inside a waiting-card reply do not turn the stack", async () =>
 
 test("clicking a workspace name opens that workspace", async () => {
   const opened: (string | null)[] = [];
-  const view = await render(<Overview {...props({ onOpenWorkspace: (id) => opened.push(id) })} />);
+  const view = await render(<Overview {...props({ onOpenWorkspace: (id) => opened.push(id) }, [card("goal", "goal", "Ziel", { text: "Ziel", done: 0, total: 0 })])} />);
   try {
     await click(view.host.querySelector('[data-testid="overview-name-ws-one"]')!);
     assert.deepEqual(opened, ["ws-one"]);
@@ -221,14 +226,64 @@ test("answering a waiting card uses the needs-you reply action and note", async 
   }
 });
 
-test("a workspace without cards shows the quiet empty card", async () => {
-  const view = await render(<Overview {...props()} />);
+test("only workspaces with something open have a stack", async () => {
+  const view = await render(<Overview {...props({}, [card("work", "work", "Header", { steps: [], done: 0, total: 0, helpers: 0 })])} />);
   try {
-    const empty = view.host.querySelector('[data-testid="overview-empty-ws-two"]');
-    assert.ok(empty);
-    assert.ok(empty.textContent?.includes("Nothing open"));
-    assert.equal(view.host.querySelector('[data-testid="overview-count-ws-two"]'), null);
+    assert.ok(view.host.querySelector('[data-testid="overview-stack-ws-one"]'));
+    assert.ok(!view.host.querySelector('[data-testid="overview-stack-ws-two"]'));
   } finally {
     await view.unmount();
+  }
+});
+
+test("a read answer alone keeps no stack, an unread one does", async () => {
+  const rows = [card("read", "answer", "Fertig", { text: "Fertig" })];
+  const before = await render(<Overview {...props({}, rows)} />);
+  try {
+    assert.ok(before.host.querySelector('[data-testid="overview-stack-ws-one"]'));
+  } finally {
+    await before.unmount();
+  }
+  markSessionRead("ws-one", "ses-read", Date.parse(rows[0].at));
+  const after = await render(<Overview {...props({}, rows)} />);
+  try {
+    assert.ok(!after.host.querySelector('[data-testid="overview-stack-ws-one"]'));
+    assert.ok(after.host.querySelector('[data-testid="overview-nothing-open"]'));
+  } finally {
+    await after.unmount();
+  }
+});
+
+test("before the first answer of the server the start page does not claim that nothing is open", async () => {
+  const view = await render(<Overview {...props({ loaded: false })} />);
+  try {
+    assert.ok(!view.host.querySelector('[data-testid="overview-nothing-open"]'));
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("a hidden stack stays away after a reload, says when it waits, and comes back", async () => {
+  localStorage.removeItem(HIDDEN_STACKS_STORAGE_KEY);
+  const item = { id: "need-hidden", type: "question", title: "Frage", text: "Ja?", options: [], workspace: "ws-one" };
+  const rows = [card("waiting", "waiting", "Frage", { item })];
+  const first = await render(<Overview {...props({}, rows)} />);
+  try {
+    await click(first.host.querySelector('[data-testid="overview-hide-ws-one"]')!);
+    assert.ok(!first.host.querySelector('[data-testid="overview-stack-ws-one"]'));
+  } finally {
+    await first.unmount();
+  }
+  const second = await render(<Overview {...props({}, rows)} />);
+  try {
+    assert.ok(!second.host.querySelector('[data-testid="overview-stack-ws-one"]'));
+    const back = second.host.querySelector('[data-testid="overview-unhide-ws-one"]')!;
+    assert.ok(back.querySelector(".ov-dot-waiting"));
+    await click(back);
+    assert.ok(second.host.querySelector('[data-testid="overview-stack-ws-one"]'));
+    assert.ok(!second.host.querySelector('[data-testid="overview-unhide-ws-one"]'));
+  } finally {
+    await second.unmount();
+    localStorage.removeItem(HIDDEN_STACKS_STORAGE_KEY);
   }
 });

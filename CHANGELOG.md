@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- One start page: a stack of cards for every workspace, with what waits for you, what runs and what is done. A tap opens the workspace there, with its goal, "later", chats and agents. The sidebar and the chat bar stay.
+- One start page: a stack of cards for every workspace, with what waits for you, what runs and what is done. Only workspaces with something open have a stack; an × hides one, and a click on its name below brings it back. A tap opens the workspace there, with its goal, "later", chats and agents. The sidebar and the chat bar stay.
 - "Needs you" collects questions, approvals, failed and limited turns of all workspaces and devices in one place, with one number.
 - The chat on the start page works across workspaces: it lists and creates workspaces, starts chats in them and puts tasks into "later".
 - Teams: several agents answer in one chat, a lead hands over, and a limit ends the round. Helpers of a chat are shown inside that chat; you can look in, write to them and stop them.

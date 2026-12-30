@@ -3824,6 +3824,7 @@ export function App() {
                         <Overview
                           workspaces={orderedOverviewWorkspaces}
                           data={overviewData}
+                          loaded={overviewLoaded}
                           openWorkspace={overviewOpenWorkspace}
                           onOpenWorkspace={setOverviewOpenWorkspace}
                           onOpenChat={openOverviewChat}
