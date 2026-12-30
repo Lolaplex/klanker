@@ -71,7 +71,7 @@ export function ChatsPage({
       <SurfaceShell title={tr("Chats")} ariaLabel={tr("Chats")} hideTitle>
         {onOpenSearch ? (
           <div className="shrink-0 px-2 pb-1">
-            {footerButton("chats-page-search", tr("Search"), <Search className="h-4 w-4 shrink-0" />, onOpenSearch)}
+            {footerButton("chats-page-search", tr("Search and commands"), <Search className="h-4 w-4 shrink-0" />, onOpenSearch)}
           </div>
         ) : null}
         <div className="min-h-0 px-2" data-testid="chats-page-list">

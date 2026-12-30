@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - A plugin is switched on first and put into the bar as a step of its own. In the sidebar it stands above Plugins, on the phone left of Plugins, up to two of them.
 - The bar on the phone is Chats, Overview, Plugins, with Plugins always on the right.
+- On the phone, export, workspace, notifications and settings are icons of their own in the top bar; the menu behind the three dots is gone. The search on the Chats page says that it also finds commands.
 - "Add workspace" (create or join) is the end of the workspace list. The fixed settings button below it is gone; every workspace has its own.
 - Pages of the bar no longer repeat their name, and the spacing is tighter. On phones with a notch they no longer leave its height free a second time.
 - Answers are plain text on the background. Only your own messages are in a bubble.

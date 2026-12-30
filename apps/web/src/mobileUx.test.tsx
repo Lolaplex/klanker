@@ -42,7 +42,7 @@ async function renderInDom(el: React.ReactElement) {
 }
 
 describe("mobile native shell regression", () => {
-  it("renders the mobile app bar with identity, notifications and overflow, without a second workspace picker", async () => {
+  it("renders the mobile app bar with identity and one icon per action, without a second workspace picker", async () => {
     const r = await renderInDom(
       React.createElement(Header, {
         activeInstance: inst,
@@ -52,8 +52,8 @@ describe("mobile native shell regression", () => {
         onOpenSettings: () => {},
         onOpenWorkspace: () => {},
         onOpenNav: () => {},
-        onOpenPalette: () => {},
-        onToggleWorkbench: () => {},
+        workspaceChip: () => React.createElement("button", { type: "button", "aria-label": "Workspace" }, "ws"),
+        exportMenu: { onExport: () => {} },
         notificationCenter: React.createElement("button", { type: "button", "aria-label": "Attention center" }, "attention"),
       })
     );
@@ -62,7 +62,10 @@ describe("mobile native shell regression", () => {
       assert.ok(html.includes('aria-label="Customize Klanker"'), "Klanker identity missing");
       assert.equal(document.querySelector('[data-testid="topbar-live-voice"]'), null, "pinned mobile live-voice button must stay removed");
       assert.equal(html.includes('aria-label="Open navigation"'), false, "legacy hamburger navigation resurrected");
-      assert.ok(html.includes('aria-label="More actions"'), "overflow trigger missing");
+      assert.equal(html.includes('aria-label="More actions"'), false, "every action has its own icon, no overflow menu");
+      const bar = document.querySelector('[data-testid="main-client-topbar-identity"]')?.closest(".grid");
+      const icons = Array.from(bar?.querySelectorAll("button") ?? []).slice(1).map((b) => b.getAttribute("aria-label"));
+      assert.deepEqual(icons, ["Export chat", "Workspace", "Attention center", "App settings"]);
       assert.ok(html.includes("Nova Klanker"), "Klanker title missing");
       assert.ok(html.includes('data-testid="main-client-topbar-identity"'), "topbar Klanker identity hook missing");
       assert.equal(document.querySelector('[aria-label="Switch workspace"]'), null, "the workspaces are on the Chats page");
@@ -165,15 +168,13 @@ describe("mobile native shell regression", () => {
         onOpenSettings: () => {},
         onOpenWorkspace: () => {},
         onOpenNav: () => {},
-        onOpenPalette: () => {},
-        onToggleWorkbench: () => {},
         notificationCenter,
         mobileHost: null,
       })
     );
     try {
       assert.ok(document.querySelector('button[aria-label="Attention center"]'), "attention button missing");
-      assert.ok(document.querySelector('button[aria-label="More actions"]'), "overflow button missing");
+      assert.ok(document.querySelector('[data-testid="mobile-settings"]'), "settings button missing");
       assert.equal(document.querySelector('button[aria-label="Switch host"]'), null, "host picker still occupies mobile topbar chrome");
     } finally {
       header.unmount();

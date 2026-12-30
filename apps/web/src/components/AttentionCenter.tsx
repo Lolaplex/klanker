@@ -65,7 +65,7 @@ function AttentionCenterSurface({ instance, queue, onOpenChat, ...notifications 
       widthClass="w-96 sm:w-[28rem]"
       trigger={
         <button type="button" aria-label="Attention center" data-testid="attention-bell" className={bellBtn}>
-          <Bell className="h-3.5 w-3.5" />
+          <Bell className="h-5 w-5 md:h-3.5 md:w-3.5" />
           {totalCount > 0 ? (
             <span
               data-testid="attention-badge"

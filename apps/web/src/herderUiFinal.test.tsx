@@ -159,8 +159,6 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
         onOpenDevices: () => {},
         onOpenSettings: () => {},
         onOpenWorkspace: () => {},
-        onOpenPalette: () => {},
-        onToggleWorkbench: () => {},
       } as never)
     );
     try {

@@ -3700,13 +3700,9 @@ export function App() {
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           mainClientName={mainClient.name}
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onToggleWorkbench={toggleWorkspacePanel}
-          workbenchOpen={workbenchOpen}
-          workspaceName={chatWorkspace?.label || chatWorkspace?.id}
-          workspaceChip={chatWorkspace && !showOverviewSurface ? (compact) => (
+          workspaceChip={chatWorkspace ? (compact) => compact || !showOverviewSurface ? (
             <WorkspaceChip workspace={chatWorkspace} hosts={tree.wsHostsOf(chatWorkspace.id)} open={workbenchOpen} onClick={toggleWorkspacePanel} compact={compact} />
-          ) : undefined}
+          ) : null : undefined}
           pendingApprovals={approvals.pendingCount}
           personaMark={headerMark}
           notificationCenter={activeInstance ? (
