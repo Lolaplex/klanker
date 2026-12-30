@@ -53,15 +53,6 @@
     },
     {
       "method": "POST",
-      "path": "/v1/ws/invite",
-      "owner": "agents-relay",
-      "source": "src/agents_relay/http_adapter.py:1972",
-      "classification": "core-pack",
-      "target_verb_or_pack": "host.pair.* / workspace share",
-      "notes": "ws-share invite mint (klanker#145). klanker mgmt intercepts this path on spokes (mgmt.py:1569) to proxy the mint to the hub — dual implementation is a migration hazard to pin in the ABI."
-    },
-    {
-      "method": "POST",
       "path": "/v1/remotes",
       "owner": "agents-relay",
       "source": "src/agents_relay/http_adapter.py:2256",
@@ -418,7 +409,7 @@
       "source": "src/agents_relay/http_adapter.py:3460",
       "classification": "core-pack",
       "target_verb_or_pack": "session.* create",
-      "notes": "ws_member callers cannot set workdir/policy fields — attenuation precedent."
+      "notes": "Persona-scoped session creation over the legacy wire."
     },
     {
       "method": "GET",
@@ -427,7 +418,7 @@
       "source": "src/agents_relay/http_adapter.py:5300",
       "classification": "core-pack",
       "target_verb_or_pack": "session.* list",
-      "notes": "List sessions; include_empty/user filters."
+      "notes": "Persona-scoped session creation over the legacy wire."
     },
     {
       "method": "GET",
@@ -544,7 +535,7 @@
       "source": "src/agents_relay/http_adapter.py:3298",
       "classification": "adapter",
       "target_verb_or_pack": "turn.submit",
-      "notes": "Canonical unary turn. Honors remote_turn_dispatch forwarding, lease conflict gate, ws_member workdir/policy denial — the exact multi-host behavior the kernel must internalize."
+      "notes": "Canonical unary turn. Honors remote_turn_dispatch forwarding and the lease conflict gate — the exact multi-host behavior the kernel must internalize."
     },
     {
       "method": "POST",
@@ -643,7 +634,7 @@
       "source": "src/agents_relay/http_adapter.py:4713",
       "classification": "core-pack",
       "target_verb_or_pack": "onboarding.* + capability.list",
-      "notes": "Provider catalog; ws_member guests see acp-only scrubbed rows (_guest_provider_row) — attenuation precedent."
+      "notes": "Provider catalog; migrates into the onboarding and capability-list verb surface."
     },
     {
       "method": "POST",
@@ -652,7 +643,7 @@
       "source": "src/agents_relay/http_adapter.py:2960",
       "classification": "core-pack",
       "target_verb_or_pack": "onboarding.* provider config",
-      "notes": "Provider manifest create/update."
+      "notes": "Provider catalog; migrates into the onboarding and capability-list verb surface."
     },
     {
       "method": "PATCH",

@@ -27,6 +27,7 @@ import { LanguageSwitcher } from "./ui/LanguageSwitcher";
 import { UiScaleSwitcher } from "./ui/UiScaleSwitcher";
 import { useI18n, t as tr } from "../i18n";
 import { readAlwaysShowTelemetry, writeAlwaysShowTelemetry } from "../telemetryPref";
+import { readStartView, writeStartView, type StartView } from "../startView";
 import { UpdaterSection } from "./UpdaterSection";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { ArchivePanel } from "./ArchivePanel";
@@ -139,6 +140,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [hostNote, setHostNote] = useState<string | null>(null);
   const [saveNote, setSaveNote] = useState<string | null>(null);
   const [alwaysTelemetry, setAlwaysTelemetry] = useState(readAlwaysShowTelemetry);
+  const [startView, setStartView] = useState<StartView>(readStartView);
   const [quickAsk, setQuickAsk] = useState<QuickAskConfig>({ enabled: true, shortcut: "Alt+Space" });
   const [quickAskShortcut, setQuickAskShortcut] = useState("Alt+Space");
   const [quickAskBusy, setQuickAskBusy] = useState(false);
@@ -348,6 +350,26 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <div className="text-[10px] text-ink-muted uppercase tracking-wider mb-1">{tr("Display & font size")}</div>
                 <UiScaleSwitcher />
                 <p className="text-[10px] text-ink-dim mt-1">{tr("Scales text and controls proportionally across the app.")}</p>
+              </div>
+              <div data-testid="start-with-setting">
+                <div className="text-[10px] uppercase tracking-wider text-ink-dim mb-1">{t("Start with")}</div>
+                <div className="inline-flex rounded-md border border-subtle bg-surface p-0.5 text-[11px]">
+                  {(["overview", "last-chat"] as const).map((view) => (
+                    <button
+                      key={view}
+                      type="button"
+                      data-testid={`start-with-${view}`}
+                      aria-pressed={startView === view}
+                      onClick={() => {
+                        writeStartView(view);
+                        setStartView(view);
+                      }}
+                      className={`rounded px-2 py-1 transition-colors ${startView === view ? "bg-elevated text-ink-primary" : "text-ink-dim hover:text-ink-primary"}`}
+                    >
+                      {t(view === "overview" ? "navOverview" : "Last chat")}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div>
                 <label className="inline-flex min-h-9 items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">

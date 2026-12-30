@@ -13,7 +13,6 @@ from agents_relay.config import RelayConfig
 from agents_workspace import Host
 
 import agents_relay.http_adapter as adapter
-from agents_relay.devices import mint_device
 from klanker import mgmt
 from klanker.abi_http import kernel_for_host, reset_kernel_cache
 
@@ -287,49 +286,6 @@ def test_transport_caller_overwrites_client_asserted_identity_and_grants(abi_ser
     assert status == 403
     assert response["ok"] is False
     assert response["error"]["code"] == "forbidden"
-
-
-def test_ws_member_device_workspace_attenuation_is_preserved(abi_server):
-    abi_server["host"].create("ws-other", label="ABI other workspace")
-    device = mint_device("abi-guest", role="ws_member", allowlist=["ws-test"])
-    headers = {"Authorization": f"Bearer {device['device_token']}"}
-
-    status, allowed = _json(
-        abi_server,
-        "POST",
-        "/v1/abi/call",
-        obj=_envelope("state.set", {"storage_class": "local-ui", "key": "guest.key", "value": 1, "expected_rev": 0}),
-        headers=headers,
-        auth=False,
-    )
-    assert status == 200
-    assert allowed["ok"] is True
-
-    denied_env = _envelope("state.get", {"storage_class": "local-ui", "key": "guest.key"})
-    denied_env["scope"]["workspace_id"] = "ws-other"
-    status, denied = _json(
-        abi_server,
-        "POST",
-        "/v1/abi/call",
-        obj=denied_env,
-        headers=headers,
-        auth=False,
-    )
-    assert status == 403
-    assert denied["error"]["code"] == "forbidden"
-    assert denied["error"]["details"]["workspace_id"] == "ws-other"
-
-    # Stream terminals are operator control-plane data in A1a.  A ws-scoped
-    # device must not bypass jobs.* authorization by subscribing host-wide.
-    status, stream_denied = _json(
-        abi_server,
-        "GET",
-        "/v1/abi/stream?topics=jobs",
-        headers=headers,
-        auth=False,
-    )
-    assert status == 403
-    assert stream_denied["error"]["code"] == "forbidden"
 
 
 def test_sse_stream_opens_with_schema_shaped_baseline(abi_server):

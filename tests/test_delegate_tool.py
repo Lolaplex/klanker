@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 from agents_keys.store import load as load_key, mint
-from agents_store import mission_store
 from agents_store.db import connect
 from agents_workspace import Host
 
@@ -86,7 +85,7 @@ def test_delegate_tool_outputs_single_json_and_spawns_planeless_supervisor(ws, m
     assert payload["delegate"] == f"a2a:{payload['message_id']}"
     assert payload["session"] == f"delegation:{payload['task_id']}"
     assert payload["state"] == "running"
-    assert payload["mission_id"]
+    assert payload["mission_id"] == ""
     assert payload["task_id"]
     assert payload["message_id"]
     assert payload["supervisor_pid"] == 4321
@@ -202,9 +201,8 @@ def test_delegate_supervisor_executes_once_and_finalizes(ws, conn, monkeypatch, 
     assert outcome["status"] == "done"
     assert outcome["claim_state"] == "done"
     assert len(calls) == 1
-    mission = mission_store.get_mission(conn, receipt["mission_id"])
-    assert any(str(m.get("evidence_ref") or "") == receipt["task_id"]
-               for m in mission["milestones"])
+    assert receipt["mission_id"] == ""
+    assert outcome["mission_id"] == ""
 
 
 def test_delegated_brief_dead_letters_after_one_executor_failure(ws, conn):

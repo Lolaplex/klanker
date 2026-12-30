@@ -129,6 +129,8 @@ export function PowerComposer(props: {
   canStop?: boolean;
   sendHold: boolean;
   displaySpeaker: string;
+  /** Explicit composer placeholder; the speaker default stays unchanged. */
+  placeholder?: string;
   session: string;
   workspace: string;
   persona: string;
@@ -153,7 +155,7 @@ export function PowerComposer(props: {
   const {
     instance, input: externalInput, onInput, onSubmit, onKeyDown, onPaste, onPickFiles, onDrop,
     files, fileProblem, setFiles, textareaRef, fileRef, isLoading, canStop = isLoading, sendHold, displaySpeaker,
-    session, workspace, persona, providers = [], pickProvider, onSteer, onStop, onOpenLiveVoice, steerNote,
+    placeholder, session, workspace, persona, providers = [], pickProvider, onSteer, onStop, onOpenLiveVoice, steerNote,
     executionOptions, onExecutionOptionsChange, helperPick, onPickHelpers,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
@@ -744,7 +746,7 @@ export function PowerComposer(props: {
               ))}
               {mentions.map((m, i) => (
                 <button key={`${m.kind}:${m.label}`} type="button" onMouseDown={(e) => { e.preventDefault(); chooseMention(m); }} className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] ${i === menuIndex ? "bg-hover text-ink-primary" : "text-ink-secondary"}`}>
-                  <span className={`uppercase text-[9px] ${m.kind === "persona" ? "rounded-full border border-accent px-1 text-accent" : "text-ink-muted"}`} data-mention-kind={m.kind}>{m.kind === "persona" ? "specialist" : m.kind}</span><span className="truncate">{m.label}</span>
+                  <span className={`uppercase text-[9px] ${m.kind === "persona" ? "rounded-full border border-accent px-1 text-accent" : "text-ink-muted"}`} data-mention-kind={m.kind}>{m.kind === "persona" ? t("agent") : m.kind}</span><span className="truncate">{m.label}</span>
                 </button>
               ))}
             </div>
@@ -758,7 +760,7 @@ export function PowerComposer(props: {
             onBlur={flushDraft}
             onKeyDown={keyDown}
             onPaste={onPaste}
-            placeholder={t("composerPlaceholder", { speaker: displaySpeaker })}
+            placeholder={placeholder || t("composerPlaceholder", { speaker: displaySpeaker })}
             className={`w-full min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent font-mono leading-snug text-ink-primary outline-none placeholder-ink-dim ${hero ? "min-h-20 px-4 py-3.5 text-sm" : "self-center px-3.5 py-3 text-sm"}`}
           />
         </div>

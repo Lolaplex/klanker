@@ -5,7 +5,7 @@ export interface LaunchDeepLink {
   ws: string;
   persona: string;
   session: string;
-  view: "" | "inbox" | "workshop" | "workbench";
+  view: "" | "inbox" | "workshop" | "workbench" | "overview";
   /** Composer draft carried by the OS share sheet or web+klanker prompt. */
   draft?: string;
   /** True only when the link explicitly named a Klanker/persona. */
@@ -16,7 +16,7 @@ export interface KlankerProtocolLink {
   ws: string;
   persona: string;
   session: string;
-  view: "" | "inbox" | "workshop" | "workbench";
+  view: "" | "inbox" | "workshop" | "workbench" | "overview";
   prompt: string;
   personaExplicit: boolean;
 }
@@ -28,7 +28,7 @@ export interface ShareTargetLink {
 }
 
 export interface KlankerProtocolUri {
-  action: "chat" | "open" | "mission";
+  action: "chat" | "open" | "mission" | "missions" | "specialists";
   workspace?: string;
   persona?: string;
   prompt?: string;
@@ -98,8 +98,9 @@ export function parseShareTarget(search: string): ShareTargetLink | null {
 export { appendComposerDraft } from "./composerDraft";
 
 /** Strict canonical protocol parser for
- *  `web+klanker://chat?ws=…&persona=…&prompt=…` plus the `open` and `mission`
- *  actions. Only the exact web+klanker scheme and those three actions are
+ *  `web+klanker://chat?ws=…&persona=…&prompt=…` plus `open`, `mission`
+ *  and the retired missions/specialists surfaces. Only the exact web+klanker
+ *  scheme and those actions are
  *  meaningful; foreign schemes, malformed URLs, credentials, extra paths and
  *  unknown actions degrade inertly to null. */
 export function parseKlankerProtocolUri(raw: string | null | undefined): KlankerProtocolUri | null {
@@ -116,7 +117,7 @@ export function parseKlankerProtocolUri(raw: string | null | undefined): Klanker
   const path = url.pathname.replace(/^\/+|\/+$/gu, "").trim().toLowerCase();
   if (host && path) return null;
   const action = host || path;
-  if (action !== "chat" && action !== "open" && action !== "mission") return null;
+  if (action !== "chat" && action !== "open" && action !== "mission" && action !== "missions" && action !== "specialists") return null;
   const q = url.searchParams;
   const workspace = cleanId(firstParam(q, "workspace", "ws"));
   const persona = cleanId(firstParam(q, "persona", "klanker"));
@@ -130,7 +131,8 @@ export function parseKlankerProtocolUri(raw: string | null | undefined): Klanker
 }
 
 /** Parse the legacy `web+klanker://chat?workspace=…&klanker=…&prompt=…` and
- *  inbox / workshop forms. Unknown actions and malformed URLs return null —
+ *  inbox / workshop plus retired missions/specialists forms. Unknown actions
+ *  and malformed URLs return null —
  *  protocol input is external and must degrade inertly. */
 export function parseKlankerProtocol(raw: string | null | undefined): KlankerProtocolLink | null {
   const input = (raw || "").trim();
@@ -145,13 +147,13 @@ export function parseKlankerProtocol(raw: string | null | undefined): KlankerPro
   const host = url.hostname.trim().toLowerCase();
   const path = url.pathname.replace(/^\/+|\/+$/gu, "").trim().toLowerCase();
   const action = host || path || "chat";
-  if (action !== "chat" && action !== "inbox" && action !== "workshop" && action !== "workbench") return null;
+  if (action !== "chat" && action !== "inbox" && action !== "workshop" && action !== "workbench" && action !== "mission" && action !== "missions" && action !== "specialists") return null;
   const q = url.searchParams;
   const ws = cleanId(firstParam(q, "workspace", "ws"));
   const personaValue = cleanId(firstParam(q, "klanker", "persona"));
   const session = cleanPart(q.get("session"));
   const prompt = cleanExternal(firstParam(q, "prompt", "text"));
-  const view = action === "inbox" || action === "workshop" || action === "workbench" ? action : "";
+  const view = action === "inbox" || action === "workshop" || action === "workbench" ? action : action === "mission" || action === "missions" || action === "specialists" ? "overview" : "";
   if (!ws && !session && !prompt && !view) return null;
   return {
     ws,
@@ -185,7 +187,8 @@ export function parseLaunchDeepLink(search: string): LaunchDeepLink | null {
   let persona = outerPersona || "default";
   let personaExplicit = Boolean(outerPersona);
   const v = cleanPart(params.get("view"));
-  let view: "" | "inbox" | "workshop" | "workbench" = v === "inbox" || v === "workshop" || v === "workbench" ? v : "";
+  let view: "" | "inbox" | "workshop" | "workbench" | "overview" =
+    v === "inbox" || v === "workshop" || v === "workbench" ? v : v === "missions" || v === "specialists" ? "overview" : "";
   let draft = parseShareTarget(search)?.draft || "";
 
   const canonical = parseKlankerProtocolUri(params.get("klanker_uri"));
@@ -195,6 +198,7 @@ export function parseLaunchDeepLink(search: string): LaunchDeepLink | null {
       persona = canonical.persona;
       personaExplicit = true;
     }
+    if (canonical.action === "mission" || canonical.action === "missions" || canonical.action === "specialists") view = "overview";
     draft = mergeDrafts(draft, canonical.prompt || "");
   }
 

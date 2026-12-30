@@ -114,64 +114,20 @@ def test_missions_patch_and_locks(ws, authed, conn):
     assert h.error[0] == 400
 
 
-def test_missions_merge_split_dismiss(ws, authed, conn):
+def test_missions_dismiss_and_removed_curation_routes(ws, authed, conn):
     m1 = _make_mission(conn, "alpha")
-    m2 = _make_mission(conn, "beta")
-    mission_store.add_link(conn, m1, kind="task", ref="task-a")
-    mission_store.add_link(conn, m1, kind="artifact", ref="art-a")
 
-    # split one link out of alpha
-    links = mission_store.get_mission(conn, m1)["links"]
-    link_id = links[0]["id"]
-    h = call(H(f"/v1/missions/{m1}/split", body={"link_ids": [link_id], "title": "splitout"}), "POST")
-    assert h.error is None, h.error
-    result = h.json_body[1]["result"]
-    assert result["split"] is True
-    new_id = result["mission_id"]
-    assert mission_store.get_mission(conn, new_id)["meta"]["title"] == "splitout"
-
-    # merge beta into alpha
-    h = call(H(f"/v1/missions/{m2}/merge", body={"target_id": m1}), "POST")
-    assert h.error is None, h.error
-    merged = mission_store.get_mission(conn, m2)
-    assert merged["meta"]["status"] == "archived"
-    assert merged["meta"]["merged_into"] == m1
-
-    # dismiss splitout
-    h = call(H(f"/v1/missions/{new_id}/dismiss", body={}), "POST")
+    h = call(H(f"/v1/missions/{m1}/dismiss", body={}), "POST")
     assert h.error is None
-    dismissed = mission_store.get_mission(conn, new_id)
+    dismissed = mission_store.get_mission(conn, m1)
     assert dismissed["meta"]["dismissed"] is True
     assert dismissed["meta"]["status"] == "archived"
 
-    # errors are loud
-    h = call(H(f"/v1/missions/{m1}/merge", body={}), "POST")
-    assert h.error[0] == 400
-    h = call(H(f"/v1/missions/{m1}/split", body={"link_ids": ["missing"], "title": "x"}), "POST")
-    assert h.error[0] == 400
-    h = call(H("/v1/missions/nope/merge", body={"target_id": m1}), "POST")
+    for action in ("merge", "split", "move-link"):
+        h = call(H(f"/v1/missions/{m1}/{action}", body={}), "POST")
+        assert h.error[0] == 404
+    h = call(H("/v1/missions/nope/dismiss", body={}), "POST")
     assert h.error[0] == 404
-
-
-def test_missions_move_link(ws, authed, conn):
-    m1 = _make_mission(conn, "alpha")
-    m2 = _make_mission(conn, "beta")
-    mission_store.add_link(conn, m1, kind="task", ref="task-move")
-    link_id = mission_store.get_mission(conn, m1)["links"][0]["id"]
-
-    h = call(H(f"/v1/missions/{m1}/move-link", body={"link_id": link_id, "target_id": m2}), "POST")
-    assert h.error is None, h.error
-    result = h.json_body[1]["result"]
-    assert result["updated"] is True
-    assert result["from"] == m1
-    assert result["to"] == m2
-    assert mission_store.get_mission(conn, m1)["links"] == []
-    assert [l["id"] for l in mission_store.get_mission(conn, m2)["links"]] == [link_id]
-
-    h = call(H(f"/v1/missions/{m1}/move-link", body={"link_id": link_id, "target_id": m2}), "POST")
-    assert h.error[0] == 400
-    h = call(H(f"/v1/missions/{m1}/move-link", body={"target_id": m2}), "POST")
-    assert h.error[0] == 400
 
 
 def test_mission_updated_sse_on_mutation(ws, authed, conn):

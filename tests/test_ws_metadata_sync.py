@@ -103,6 +103,33 @@ def _host(monkeypatch, path):
     return host
 
 
+def _own_fleet(host, *device_ids):
+    """Prove the fake channel ids are active machines of this host's owner."""
+    from klanker import ownership
+
+    owner = host.ensure_owner_user()
+    uid = str(getattr(owner, "id", owner))
+    rows = {}
+    devices_path = host.clients / "devices.json"
+    if devices_path.is_file():
+        try:
+            rows = dict(json.loads(devices_path.read_text(encoding="utf-8")).get("devices") or {})
+        except json.JSONDecodeError:
+            rows = {}
+    for device_id in device_ids:
+        did = str(device_id)
+        if not did:
+            continue
+        host_id = f"h-{did}"
+        rows[did] = {"label": did, "host_id": host_id, "role": "host",
+                     "created_at": 1, "last_seen": 1}
+        ownership.upsert_user_machine(
+            host, uid, host_id, credential_ids=[did], status="active")
+    host.clients.mkdir(parents=True, exist_ok=True)
+    devices_path.write_text(json.dumps({"devices": rows}), encoding="utf-8")
+    return owner
+
+
 def _announces(client):
     return [p for k, p in client.sent if k == "ws:announce"]
 
@@ -458,6 +485,7 @@ def test_execution_change_roundtrips_owner_hub_spoke(tmp_path, monkeypatch):
     """Focused two-host gate: owner metadata edit is merged on the hub and
     adopted by the spoke on the next announce roundtrip."""
     owner_host = _host(monkeypatch, tmp_path / "owner-host")
+    _own_fleet(owner_host, "dev-a", "dev-b")
     owner_host.create("w1", label="shared-ws", persona="builder")
     owner_host.update_workspace(
         "w1",
@@ -479,6 +507,7 @@ def test_execution_change_roundtrips_owner_hub_spoke(tmp_path, monkeypatch):
         initial = _announces(owner_client)[-1]
 
         hub_host = _host(monkeypatch, tmp_path / "hub-host")
+        _own_fleet(hub_host, "dev-a", "dev-b")
         hub_rt = SyncRuntime()
         hub = _FakeHub()
         hub_rt.attach_hub(hub, {}, "hubNode")
@@ -494,6 +523,7 @@ def test_execution_change_roundtrips_owner_hub_spoke(tmp_path, monkeypatch):
         assert down1["isolation"] == "container"
 
         spoke_host = _host(monkeypatch, tmp_path / "spoke-host")
+        _own_fleet(spoke_host, "dev-a", "dev-b")
         spoke_rt = SyncRuntime()
         spoke = _SpokeClient()
         spoke_rt.attach_client(spoke, [])

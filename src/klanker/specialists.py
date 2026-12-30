@@ -40,7 +40,7 @@ def list_specialist_rows(ws) -> list[dict]:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        if _persona_row_role(row) != "specialist":
+        if _persona_row_role(row) != "specialist" or row.get("team"):
             continue
         pid = str(row.get("id") or "").strip()
         if not pid:
@@ -49,8 +49,11 @@ def list_specialist_rows(ws) -> list[dict]:
         # target, even if a manifest wrongly carries the specialist role.
         if pid == "main_client" or pid == main_id:
             continue
+        from .staff import BUILTIN
+
         item = dict(row)
         item["id"] = pid
+        item["builtin"] = pid in BUILTIN
         item["workspace"] = str(getattr(ws, "id", "") or "")
         item["status"] = specialist_status(ws, pid, row)
         out.append(item)

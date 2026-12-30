@@ -11,7 +11,6 @@ anchors:
   - klanker:src/klanker/router.py:render_workspace_router
   - klanker:src/klanker/router.py:router_prompt_block
   - klanker:src/klanker/surface.py:apply_patch
-  - klanker:src/klanker/staged_topics.py:inspect_staged_topics
 ---
 # Workspace Surface
 
@@ -46,14 +45,9 @@ The Workspace Router is a computed, unsynced orientation block: a short (≤ 60 
 - Rollback: `KLANKER_ROUTER=0` disables injection entirely (`router_enabled()` false).
 - Inspection: `klanker workspace router [--workspace ID] [--json]` prints the computed block or its JSON payload for a workspace without running a turn.
 
-## Staged Topics
+## Topic Files
 
-Staged topics are an opt-in, file-backed workflow layer under `topics/<topic_id>/<stage>/` inside the workspace root. Each stage carries `CONTEXT.md` (stage intent and inputs), `check.md` (the falsifying stage gate), and `out/` (stage outputs). Because everything is plain files inside the workspace, stages inherit surface validation, sync, and quarantine behavior for free — there is no second persistence channel.
-
-- `inspect_staged_topics` in `src/klanker/staged_topics.py` reads the tree into `TopicWorkflowSnapshot` objects (topic id, title, current stage, status, `needs_you` reason) without ever mutating it.
-- Stage files evolve through atomic multi-file `apply_patch` in `src/klanker/surface.py`: a patch is validated as a whole and either lands completely or not at all — zero disk writes on any validation error. Omitted files are inherited unchanged from the prior state, and a file mapped to `None` is deleted.
-- The `check.md` gate is the bridge into operator attention: a `fail: <reason>` verdict makes `inspect_staged_topics` report the topic in the `needs_you` state with the fail reason attached.
-- Router integration: `render_workspace_router` merges active staged topics with read-only store missions into the `Active topics:` block, deduplicated by `topic_id == mission_id`. Entries render as `- <title> [stage <stage> · <status>]`, or `- <title> [stage <stage> · needs_you: <reason>]` for blockers. Done topics are omitted, and because `router_cache_fingerprint` hashes the rendered router plus the surface tree, any `pending` → `pass`/`fail:` transition invalidates cached prompts immediately.
+`topics/` remains an ordinary workspace file domain for Markdown notes (depth- and suffix-limited through `WORKSPACE_FILE_DOMAINS`). Klanker no longer interprets a staged workflow in those files: directory names, `CONTEXT.md` sections, and `check.md` verdicts have no execution or prompt-routing meaning. They are validated and synced only as workspace Markdown files.
 
 ## What Breaks If Changed
 

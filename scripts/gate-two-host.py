@@ -5,15 +5,18 @@ Real-process topology on one machine (loopback, free ports):
 
     hub   -- `klanker serve` with no paired hubs (channel hub role)
     A     -- `klanker serve` paired to hub (role=host device)
-    B     -- `klanker serve` joined via ws invite (role=ws_member device)
+    B     -- `klanker serve` paired to hub (role=host device)
 
-Scenarios (order matters — all after takeover build on the shared ws "alpha"):
+Both spokes are owner-fleet devices of one person: pairing between a
+person's own devices, never guests in somebody else's workspace.
+
+Scenarios (order matters — all after takeover build on the synced ws "alpha"):
 
     pair-isolation    fresh-pair A->hub; owner-fleet workspaces auto-replicate (OWN-2)
     takeover          a chat goes on at the other computer; what both wrote
                       without contact ends up in two chats, nothing is lost
-    share-sync        invite->join only; turns on A+B; mem/cfg converge;
-                      a 3rd ws-scoped non-member device probes every ACL (W02)
+    fleet-sync        turns on both owner devices A+B; mem/persona converge;
+                      v_current byte-identical on all three (W02)
     divergence-scrub  B offline -> concurrent LWW + entity/attr scrubs ->
                       rejoin merges; forged frames + late datoms refused (W03)
     bind-switch       mutating tool binds host; approval mirror roundtrip;
@@ -138,19 +141,12 @@ def wait_http(url: str, timeout: float = 30.0) -> bool:
     return False
 
 
-def klanker_cli(node: dict, *args: str,
-                timeout: float = 45.0) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [PY, "-m", "klanker", *args], env=node_env(node),
-        capture_output=True, text=True, timeout=timeout)
-
-
 def create_ws(node: dict, ws_id: str, label: str) -> None:
     """Gate setup creation with a deterministic cross-node id.
 
     Board #263: the `klanker workspace create` positional is a label now
     (the CLI always mints). The gate is sync/convergence infrastructure
-    whose scenarios key on a fixed id propagated via ws:announce/invite —
+    whose scenarios key on a fixed id propagated via ws:announce —
     explicit-id creation stays available on the low-level Host API for
     exactly this class of caller."""
     from agents_workspace import Host
@@ -738,44 +734,49 @@ class Gate:
                        self.nodes[n]["base"])
             if not ok:
                 return False
-        # A pairs to hub as a compute device (role=host) over the live
-        # mgmt route — same path `klanker remote pair` drives.
-        st, res = api(self.nodes[HUB], "POST", "/v1/pair/create",
-                      {"mode": "remote", "ttl_sec": 120})
-        code = str(res.get("code") or "")
-        self.check("hub mints remote pair code", st == 200 and bool(code),
-                   f"code len={len(code)}")
-        if not code:
-            return False
-        st, res = api(self.nodes[A], "POST", "/v1/hub/connect",
-                      {"url": self.nodes[HUB]["base"], "code": code,
-                       "label": "gate-A"})
-        self.dev_a = str(res.get("device_id") or "")
-        self.check("A pairs via /v1/hub/connect",
-                   st == 200 and bool(self.dev_a),
-                   f"device_id={self.dev_a}")
-        if not self.dev_a:
-            return False
-        row = poll(lambda: next(
-            (d for d in (api(self.nodes[HUB], "GET",
-                             "/v1/hub/devices")[1].get("devices") or [])
-             if d.get("id") == self.dev_a and d.get("connected")), None),
-            timeout=60)
-        self.check("hub sees A connected", bool(row),
-                   f"devices={api(self.nodes[HUB], 'GET', '/v1/hub/devices')[1].get('devices')}")
+        # A and B pair to hub as compute devices (role=host) over the live
+        # mgmt route — same path `klanker remote pair` drives. Both are
+        # owner-fleet devices of one person; no guest membership exists.
+        for node, attr, label in ((A, "dev_a", "gate-A"),
+                                  (B, "dev_b", "gate-B")):
+            st, res = api(self.nodes[HUB], "POST", "/v1/pair/create",
+                          {"mode": "remote", "ttl_sec": 120})
+            code = str(res.get("code") or "")
+            self.check(f"hub mints remote pair code for {node}",
+                       st == 200 and bool(code), f"code len={len(code)}")
+            if not code:
+                return False
+            st, res = api(self.nodes[node], "POST", "/v1/hub/connect",
+                          {"url": self.nodes[HUB]["base"], "code": code,
+                           "label": label})
+            dev = str(res.get("device_id") or "")
+            setattr(self, attr, dev)
+            self.check(f"{node} pairs via /v1/hub/connect",
+                       st == 200 and bool(dev), f"device_id={dev}")
+            if not dev:
+                return False
+            row = poll(lambda dev=dev: next(
+                (d for d in (api(self.nodes[HUB], "GET",
+                                 "/v1/hub/devices")[1].get("devices") or [])
+                 if d.get("id") == dev and d.get("connected")), None),
+                timeout=60)
+            self.check(f"hub sees {node} connected", bool(row),
+                       f"devices={api(self.nodes[HUB], 'GET', '/v1/hub/devices')[1].get('devices')}")
+            if not row:
+                return False
         for n in (HUB, A, B):
             self.host_ids[n] = host_id(self.nodes[n])
-        return bool(row)
+        return True
 
-    # -- shared ws lifecycle ----------------------------------------------
+    # -- synced ws lifecycle ----------------------------------------------
 
     def ensure_alpha(self) -> bool:
-        """Create + announce + invite + join: ALPHA on all three nodes.
+        """Create ALPHA on A; owner-fleet sync provisions hub + B.
 
-        Membership comes only from invite->join (ws_grant_apply), never
-        `share --to`. The invite POST needs the hub to already know the
-        owner — it lands via A's ws:announce, so the gate waits for that
-        announce BEFORE minting: exactly one invite attempt, no retries.
+        A and B are host-role devices of one owner. The workspace flips
+        to ``synced`` with both fleet credentials in ``sync_hosts`` and
+        converges over the same ws:announce/op-log path every owner
+        device uses — no invite, no join, no foreign member.
         """
         if self.alpha_ready:
             return True
@@ -786,17 +787,19 @@ class Gate:
                 mk_err = ""
             except Exception as exc:  # noqa: BLE001
                 mk_err = str(exc)
-            self.check("setup: create shared ws on A", not mk_err, mk_err)
+            self.check("setup: create synced ws on A", not mk_err, mk_err)
 
-        # The same workspace.json mutation `workspace invite` performs
-        # before POSTing — done up front so the announce it triggers can
-        # reach the hub first (announce -> owner visible -> invite 200).
-        flipped = update_ws(
-            node_a, ALPHA, sync_policy="synced",
-            sync_hosts=[self.dev_a],
-            execution={"owner": self.dev_a, "failover": "none"})
+        # Flip through the live PATCH surface on A's running serve — the
+        # operator path. An out-of-process Host write leaves the serve's
+        # cached workspace stale and the re-announce never fires.
+        st, res = api(node_a, "PATCH", f"/v1/workspaces/{ALPHA}", {
+            "sync_policy": "synced",
+            "sync_hosts": [self.dev_a, self.dev_b],
+            "execution": {"owner": self.dev_a, "failover": "none"}})
+        flipped = st == 200 and bool(
+            (ws_meta(node_a, ALPHA).get("sync_policy") == "synced"))
         self.check("setup: ws flipped synced+owner on A", flipped,
-                   f"meta={ws_meta(node_a, ALPHA)}")
+                   f"rc={st} meta={ws_meta(node_a, ALPHA)}")
         owner_seen = poll(lambda: str(
             (ws_meta(node_h, ALPHA).get("execution") or {})
             .get("owner") or "") == self.dev_a or None, timeout=90)
@@ -804,66 +807,22 @@ class Gate:
                    bool(owner_seen),
                    f"hub meta={ws_meta(node_h, ALPHA)}")
 
-        inv = klanker_cli(node_a, "workspace", "invite", ALPHA,
-                          "--json", timeout=30)
-        pair_url, code = "", ""
-        if inv.returncode == 0:
-            try:
-                res = json.loads(inv.stdout.strip())
-                pair_url, code = res.get("pair_url") or "", \
-                    res.get("code") or ""
-            except Exception:  # noqa: BLE001
-                pass
-        self.check("setup: ws invite minted on hub (single attempt)",
-                   inv.returncode == 0 and bool(code),
-                   f"rc={inv.returncode} {(inv.stderr or inv.stdout).strip()[-140:]}")
-        if not code:
-            return False
-
-        join = klanker_cli(node_b, "workspace", "join", pair_url,
-                           "--label", "gate-B", timeout=45)
-        self.check("setup: B joined via invite url",
-                   join.returncode == 0,
-                   (join.stderr or join.stdout).strip()[-160:])
-        if join.returncode != 0:
-            return False
-        self.dev_b = next(
-            (str(r.get("device_id") or "")
-             for r in hubs_rows(node_b).values() if r.get("device_id")), "")
-        self.check("setup: B device id recorded", bool(self.dev_b),
-                   f"device_id={self.dev_b}")
-        dev_row = poll(lambda: next(
-            (d for d in (api(node_h, "GET", "/v1/hub/devices")[1]
-                         .get("devices") or [])
-             if d.get("id") == self.dev_b and d.get("connected")), None),
-            timeout=60)
-        self.check("setup: hub sees B connected", bool(dev_row),
-                   f"role={dev_row.get('role') if dev_row else '?'}")
-        if dev_row:
-            self.check("setup: B role is ws_member",
-                       dev_row.get("role") == "ws_member",
-                       f"allowlist={dev_row.get('allowlist')}")
-        # invite->join is the ONLY membership path: hub ws_grant_apply
-        # adds B; the announce fan-out provisions ALPHA on B.
         meta_h = poll(lambda: (lambda m: m
-                               if self.dev_b in (m.get("sync_hosts") or [])
+                               if self.dev_a in (m.get("sync_hosts") or [])
+                               and self.dev_b in (m.get("sync_hosts") or [])
                                else None)(ws_meta(node_h, ALPHA)),
-                      timeout=60)
-        self.check("setup: hub member set grew via ws grant (A+B)",
+                      timeout=90)
+        self.check("setup: hub member set is the owner fleet (A+B)",
                    bool(meta_h),
                    f"hub sync_hosts={(meta_h or {}).get('sync_hosts')}")
         meta_b = poll(lambda: (lambda m: m
-                               # invite redemption is multi-party access:
-                               # the converged policy is shared, never the
-                               # owner-fleet-only synced policy
-                               if m.get("sync_policy") == "shared"
+                               if m.get("sync_policy") == "synced"
                                and self.dev_b in (m.get("sync_hosts") or [])
                                else None)(ws_meta(node_b, ALPHA)),
                       timeout=90)
-        self.check("setup: ws:announce provisioned + membered B",
-                   bool(meta_b), f"B meta={meta_b}")
-        self.alpha_ready = bool(
-            self.dev_b and dev_row and meta_h and meta_b)
+        self.check("setup: ws:announce provisioned B", bool(meta_b),
+                   f"B meta={meta_b}")
+        self.alpha_ready = bool(owner_seen and meta_h and meta_b)
         return self.alpha_ready
 
     # -- scenarios --------------------------------------------------------
@@ -908,8 +867,9 @@ class Gate:
                    bool(replicated),
                    f"hub rows={_sql(node_h, solo, 'SELECT v FROM v_current WHERE e=?', (f'solo:{SUFFIX}',))}")
         devices = api(node_h, "GET", "/v1/hub/devices")[1].get("devices") or []
-        self.check("hub device registry has only A",
-                   [d.get("id") for d in devices] == [self.dev_a],
+        self.check("hub device registry is exactly the owner fleet (A+B)",
+                   sorted(d.get("id") for d in devices)
+                   == sorted([self.dev_a, self.dev_b]),
                    f"devices={[d.get('id') for d in devices]}")
 
     def s_takeover(self) -> None:
@@ -1005,8 +965,8 @@ class Gate:
                                  and t[:6] == want or None)(texts(node)),
                                  timeout=60)), f"{texts(node)}")
 
-    def s_share_sync(self) -> None:
-        self.section("scenario 3 — share/invite + convergence")
+    def s_fleet_sync(self) -> None:
+        self.section("scenario 3 — owner-fleet convergence")
         node_a, node_b, node_h = self.nodes[A], self.nodes[B], self.nodes[HUB]
         if not self.ensure_alpha():
             self.check("alpha shared on all three nodes", False,
@@ -1121,99 +1081,6 @@ class Gate:
             timeout=90)
         self.check("persona:* datom converges A -> B", bool(persona_ok))
 
-        # --- a paired non-member device (dev_c) probes every ACL ---------
-        dev_c, tok_c = self._pair_dev_c(node_h)
-        self.check("dev_c pairs (ws_member outside alpha)", bool(tok_c),
-                   f"device_id={dev_c}")
-        if tok_c:
-            probes = [
-                ("dev_c ws lease refused 403",
-                 req("POST", node_h["base"] + "/v1/hub/lease",
-                     {"action": "acquire", "ws": ALPHA,
-                      "session": "ses_c", "run_id": "gate"},
-                     token=tok_c, device_id=dev_c), (403,)),
-                ("dev_c device registry read refused 403",
-                 req("GET", node_h["base"] + "/v1/hub/devices",
-                     token=tok_c, device_id=dev_c), (403,)),
-                ("dev_c device delete refused 403",
-                 req("DELETE",
-                     node_h["base"] + f"/v1/hub/devices/{dev_c}",
-                     token=tok_c, device_id=dev_c), (403,)),
-                ("dev_c workspace create refused 403",
-                 req("POST", node_h["base"] + "/v1/workspaces",
-                     {"id": "rogue", "label": "rogue"},
-                     token=tok_c, device_id=dev_c), (403,)),
-                ("dev_c send refused 403",
-                 req("POST", node_h["base"] + "/v1/send",
-                     {"chat_id": "1", "text": "x"},
-                     token=tok_c, device_id=dev_c), (403,)),
-                ("dev_c approval decide refused 403",
-                 req("POST",
-                     node_h["base"] + "/v1/approvals/ap_deadbeef",
-                     {"allow": True},
-                     token=tok_c, device_id=dev_c), (403,)),
-            ]
-            for name, (st, res), want in probes:
-                self.check(name, st in want,
-                           f"http={st} body={res}")
-            # ws-scoped lease listing is member-filtered: dev_c sees none
-            st, res = req("GET", node_h["base"] + "/v1/hub/leases",
-                          token=tok_c, device_id=dev_c)
-            self.check("dev_c lease view hides alpha",
-                       st == 200 and not any(
-                           l.get("ws") == ALPHA
-                           for l in res.get("leases") or []),
-                           f"http={st} leases={res.get('leases')}")
-
-            # forged upstream op frame: well-formed but from a non-member
-            # — the hub must drop it before ingest (zero rows anywhere).
-            forged_e = f"msg:forged{SUFFIX}"
-            st, res = frame_send(node_h, dev_c, tok_c, [op_frame(ALPHA, [
-                make_envelope("forge@c", 1,
-                              f"{int(time.time()*1000):013d}.00000.forgeC",
-                              [{"e": forged_e, "a": "msg:text",
-                                "v": "forged-by-dev_c", "added": True}])])])
-            self.check("dev_c ws:op frame accepted by transport",
-                       st == 200, f"resp={res}")
-            time.sleep(max(2.0, float(TICK)))
-            rows = _sql(node_h, ALPHA,
-                        "SELECT COUNT(*) FROM v_current WHERE e=?",
-                        (forged_e,))
-            rows_b = _sql(node_b, ALPHA,
-                          "SELECT COUNT(*) FROM v_current WHERE e=?",
-                          (forged_e,))
-            self.check("forged op never ingested (hub+B stay clean)",
-                       rows == [[0]] and rows_b == [[0]],
-                       f"hub={rows} B={rows_b}")
-
-            # forged ws:announce from a non-owner is dropped — member
-            # set must not gain dev_c.
-            members_before = set(
-                (ws_meta(node_h, ALPHA).get("sync_hosts") or []))
-            frame_send(node_h, dev_c, tok_c, [
-                {"v": 1, "kind": "ws:announce",
-                 "payload": {"ws": ALPHA, "label": "rogue",
-                             "owner": dev_c, "sync_hosts": [dev_c]}}])
-            time.sleep(max(2.0, float(TICK)))
-            members_after = set(
-                (ws_meta(node_h, ALPHA).get("sync_hosts") or []))
-            self.check("forged ws:announce cannot join the member set",
-                       dev_c not in members_after
-                       and members_after == members_before,
-                       f"members={sorted(members_after)}")
-
-            # forged terminal approval-res from a host device is dropped
-            st, res = frame_send(node_h, dev_c, tok_c, [
-                {"v": 1, "kind": "approval-res",
-                 "payload": {"id": f"ap_{SUFFIX}", "ws": ALPHA,
-                             "device": dev_c, "status": "approved"}}])
-            self.check("forged approval-res malformed at the hub",
-                       st == 200
-                       and int(res.get("malformed") or 0) >= 1,
-                       f"resp={res}")
-        # cleanup: dev_c's credential must not outlive the scenario
-        api(node_h, "DELETE", f"/v1/hub/devices/{dev_c}")
-
         # v_current equality across all three (msg/session/frame domain)
         want = None
         va = vh = vb = []
@@ -1235,28 +1102,6 @@ class Gate:
                    want is not None,
                    f"rows A/hub/B="
                    f"{len(va)}/{len(vh)}/{len(vb)}")
-
-    def _pair_dev_c(self, node_h: dict) -> tuple[str, str]:
-        """Pair a third device as a ws_member for an unrelated probe ws.
-
-        OWN-2 made ``mode=remote`` host pairings owner-fleet devices: such a
-        probe is lawfully inside the owner's EffectiveDeviceSet and can no
-        longer represent a non-member attacker. The adversarial credential
-        for this gate is therefore a live ws_member scoped to another room —
-        authenticated, paired, but never allowlisted for ALPHA.
-        """
-        probe_ws = f"probe{SUFFIX}"
-        create_ws(node_h, probe_ws, "gate probe")
-        st, res = api(node_h, "POST", "/v1/ws/invite",
-                      {"ws": probe_ws, "ttl_sec": 120})
-        code = str(res.get("code") or "")
-        if st != 200 or not code:
-            return "", ""
-        st, res = req("POST", node_h["base"] + "/v1/pair/redeem",
-                      {"token": code, "code": code, "label": "gate-C"})
-        if st != 200 or not res.get("device_id"):
-            return "", ""
-        return str(res.get("device_id")), str(res.get("token") or "")
 
     def s_divergence_scrub(self) -> None:
         self.section("scenario 4 — offline divergence + scrub replay")
@@ -1508,20 +1353,20 @@ class Gate:
                 "import time; time.sleep(15)"]}},
             timeout_sec=120)
 
-        # --- unbound turn keeps session:host empty ------------------------
+        # --- a chat belongs to the computer where it began ----------------
         sid_ub = f"ses_ub{SUFFIX}"
         st, res = api(node_a, "POST", "/v1/turn", {
             "message": f"unbound chat {SUFFIX}", "session": sid_ub,
             "workspace": ALPHA, "provider": "echo",
             "user": "gate", "channel": "gate"}, timeout=180)
         view = session_view(node_a, ALPHA, sid_ub)
-        self.check("unbound chat keeps session:host empty",
-                   st == 200 and not view.get("host"),
+        self.check("a new chat belongs to the computer where it began",
+                   st == 200 and view.get("host") == self.dev_a,
                    f"view={view}")
         lease_free(node_h, ALPHA, sid_ub, timeout=30)
 
         # --- first mutating tool call binds host + worktree ---------------
-        sid = f"ses_b{SUFFIX}"
+        sid = f"ses_bind{SUFFIX}"
         branch = f"klanker/s-{sid}"
         st, res = api(node_a, "POST", "/v1/turn", {
             "message": f"write wip {SUFFIX}", "session": sid,
@@ -1530,7 +1375,7 @@ class Gate:
             "user": "gate", "channel": "gate"}, timeout=240)
         self.check("mutating-tool turn ran on A",
                    st == 200 and bool(res.get("reply")),
-                   f"rc={st} reply={str(res.get('reply'))[:80]!r}")
+                   f"rc={st} {str(res)[:400]}")
         view = poll(lambda: (lambda v: v
                              if v.get("host") == self.dev_a else None)(
             session_view(node_a, ALPHA, sid)), timeout=60)
@@ -1898,7 +1743,7 @@ class Gate:
     SCENARIOS = {
         "pair-isolation": s_pair_isolation,
         "takeover": s_takeover,
-        "share-sync": s_share_sync,
+        "fleet-sync": s_fleet_sync,
         "divergence-scrub": s_divergence_scrub,
         "bind-switch": s_bind_switch,
         "revocation": s_revocation,

@@ -270,7 +270,17 @@ def apply_orchestrator_mode(ws: object, args: list[str]) -> str:
     jobs and background execution always receive full execution tools. The
     explicit inline escape hatch is for emergency/CLI debugging only.
     """
-    if os.environ.get("AGENTS_JOB_TASK_ID", "").strip():
+    from .orchestrator_home import is_home_session
+
+    if is_home_session(session_from_argv(args)):
+        mode = "home"
+        from .staff import introduce
+
+        try:
+            introduce(ws)
+        except OSError as exc:
+            log.warning("built-in roles not written: %s", exc)
+    elif os.environ.get("AGENTS_JOB_TASK_ID", "").strip():
         mode = "worker"
     elif (
         is_dispatched_specialist_turn(ws, args)
@@ -287,49 +297,11 @@ def apply_orchestrator_mode(ws: object, args: list[str]) -> str:
         except OSError as exc:
             log.warning("built-in roles not written: %s", exc)
     os.environ["AGENTS_ORCHESTRATOR_MODE"] = mode
+    if mode == "home":
+        os.environ["AGENTS_SEARCH_WORKSPACES"] = "all"
+    else:
+        os.environ.pop("AGENTS_SEARCH_WORKSPACES", None)
     return mode
-
-
-def route_completed_turn(ws: object, args: list[str], returncode: int) -> dict:
-    """Best-effort mission routing hook for one completed ordinary chat turn.
-
-    Throwaway Q&A remains filtered inside ``mission_router.route_event``;
-    this hook only supplies the immediate session/text event. Specialist,
-    routine, delegation, and background job turns are already routed by
-    their owning execution surface and are skipped here.
-    """
-    if int(returncode or 0) != 0 or is_dispatched_specialist_turn(ws, args) or turn_is_temporary():
-        return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
-    from .job_results import MARK
-    from .orchestrator_home import is_home_session
-
-    channel = channel_from_argv(args).strip().lower()
-    session = session_from_argv(args).strip()
-    message = message_from_argv(args).strip()
-    if is_home_session(session) or message.startswith(MARK):
-        return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
-    if not session or not message or session.startswith("routine:") or channel in {"bg", "routine", "delegation"}:
-        return {"mission_id": None, "created": False, "attached": False, "reason": "not-ordinary-turn"}
-    conn = None
-    try:
-        from agents_store.db import connect
-
-        from . import mission_router
-        from .store_domains import ensure_domains
-
-        conn = connect(ws.store_db, check_same_thread=False)
-        ensure_domains(conn)
-        return mission_router.route_event(
-            conn, ws, text=message, session_id=session, actor="turn-completion")
-    except Exception as exc:  # noqa: BLE001 - mission curation never changes the turn result
-        log.debug("turn completion mission routing skipped: %s", exc, exc_info=True)
-        return {"mission_id": None, "created": False, "attached": False, "reason": "unavailable"}
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:  # noqa: BLE001
-                pass
 
 
 def apply_unbounded_env(args: list[str]) -> list[str]:
@@ -340,6 +312,38 @@ def apply_unbounded_env(args: list[str]) -> list[str]:
     if enabled and "--unbounded" not in args:
         args.append("--unbounded")
     return args
+
+
+def apply_team_env(ws: object, args: list[str]) -> None:
+    """Mark a turn in a team chat and keep its speaker visible to tracing."""
+    session = session_from_argv(args)
+    persona = persona_from_argv(args)
+    if not session or not persona:
+        return
+    try:
+        from . import teams
+
+        if not teams.team_id_for(ws, session):
+            return
+        os.environ["AGENTS_TEAM_CHAT"] = "1"
+        os.environ["AGENTS_PERSONA"] = persona
+        os.environ["AGENTS_TEAM_BRIEF"] = teams.brief(ws, session, persona)
+    except Exception:  # noqa: BLE001 - an ordinary turn must never fail on team metadata
+        log.debug("team turn setup failed", exc_info=True)
+
+
+def apply_shared_env(ws: object) -> None:
+    """Tell the agents of this turn with whom memory and tasks are shared."""
+    os.environ.pop("AGENTS_SHARED_WITH", None)
+    try:
+        from .peers import shared_with
+
+        people = shared_with(ws)
+    except Exception:  # noqa: BLE001 - an ordinary turn must never fail on this
+        log.debug("shared people unknown", exc_info=True)
+        return
+    if people:
+        os.environ["AGENTS_SHARED_WITH"] = ", ".join(people)
 
 
 def arm_job_tools(args: list[str]) -> None:
@@ -358,6 +362,7 @@ def arm_job_tools(args: list[str]) -> None:
         "AGENTS_SPECIALIST_DISPATCH_CMD",
         f'"{sys.executable}" -m klanker.delegate_tool')
     os.environ.setdefault("AGENTS_JOB_CMD", f'"{sys.executable}" -m klanker.job_cmd')
+    os.environ["AGENTS_WORKSPACE_CMD"] = f'"{sys.executable}" -m klanker.workspace_tool'
     _sess = session_from_argv(args)
     if _sess:
         os.environ.setdefault("AGENTS_PARENT_SESSION", _sess)
@@ -375,6 +380,8 @@ def prepare(args: list[str]) -> None:
     os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
     refresh_plugin_tools(ws)
     apply_orchestrator_mode(ws, args)
+    apply_team_env(ws, args)
+    apply_shared_env(ws)
     arm_job_tools(args)
 
 
@@ -407,6 +414,8 @@ def main(argv: list[str] | None = None) -> int:
     apply_unbounded_env(args)
     apply_actor_plane_env(ws, args)
     apply_orchestrator_mode(ws, args)
+    apply_team_env(ws, args)
+    apply_shared_env(ws)
     if not turn_is_temporary():
         os.environ["AGENTS_STORE_DB"] = str(ws.store_db)
     if not os.environ.get("AGENTS_ACTOR_DID", "").strip():
@@ -453,9 +462,7 @@ def main(argv: list[str] | None = None) -> int:
         install_persona_sync_shim()
     except Exception:
         pass
-    rc = loop_main(args)
-    route_completed_turn(ws, args, int(rc or 0))
-    return rc
+    return loop_main(args)
 
 
 if __name__ == "__main__":

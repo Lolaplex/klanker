@@ -532,7 +532,7 @@ def _host_serves_inbound_hub(host=None) -> bool:
                 continue
             if str(meta.get("host_id") or "") == own:
                 continue
-            if str(meta.get("role") or "") in ("host", "ws_member", "client"):
+            if str(meta.get("role") or "") in ("host", "client"):
                 return True
     except Exception:  # noqa: BLE001 - absent registry is not hub proof
         pass
@@ -2526,6 +2526,8 @@ def enroll_local_workspaces(host=None, *, node: str = "local") -> dict:
     uid = owner_uid(host, create=False)
     if not uid:
         return {"uid": "", "enrolled": [], "changed": False}
+    known_roles = {str(row.get("workspace_id") or ""): str(row.get("role") or "")
+                   for row in read_user_workspaces(host, uid)}
     enrolled = []
     changed = False
     for ws in host.list_workspaces():
@@ -2533,8 +2535,11 @@ def enroll_local_workspaces(host=None, *, node: str = "local") -> dict:
             member_row = next((row for row in read_workspace_members(ws)
                                if row.get("uid") == uid), None)
             role = str((member_row or {}).get("role") or "")
+            if not role and _workspace_owned_by_local_user(host, ws, uid):
+                role = "owner"
             if not role:
-                role = "owner" if _workspace_owned_by_local_user(host, ws, uid) else "member"
+                # Not known here yet: a guess never replaces what is written.
+                role = known_roles.get(str(ws.id)) or "member"
             origin_host_id = str(getattr(ws, "origin_host_id", "") or _own_host_id(host))
             ws_label = str(getattr(ws, "label", "") or "").strip()
             if upsert_user_workspace(host, uid, str(ws.id), node=node, role=role,
@@ -2593,6 +2598,17 @@ def catalog_workspace_ids(host, uid: str) -> frozenset[str]:
 
 
 def _workspace_owned_by_local_user(host, ws, uid: str) -> bool:
+    owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+    if owner and owner != "local":
+        # Computers of one person are not all paired with each other. The
+        # replicated device list proves the owner device, and it counts more
+        # than a catalog role that a computer wrote before it had the list.
+        try:
+            if any(row.get("device_id") == owner and row.get("status") == "active"
+                   for row in read_user_devices_with_machines(host, uid)):
+                return True
+        except Exception:  # noqa: BLE001 - no proof here, the checks below decide
+            pass
     try:
         catalog = next((row for row in read_user_workspaces(host, uid)
                         if row.get("workspace_id") == str(ws.id)), None)
@@ -2600,7 +2616,6 @@ def _workspace_owned_by_local_user(host, ws, uid: str) -> bool:
             return False
     except Exception:  # noqa: BLE001 - catalog uncertainty falls through to workspace proof
         pass
-    owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
     if not owner or owner == "local":
         return True
     try:
@@ -2622,34 +2637,12 @@ def mark_uid_v2_complete(host) -> None:
 
 
 def _has_upstream_hub_links(host) -> bool:
-    """True when this host is a spoke and another hub owns ws guest truth."""
+    """True when this host is a spoke and another hub owns the member set."""
     try:
         rows = json.loads((Path(host.clients) / "hubs.json").read_text(encoding="utf-8"))
         return bool((rows or {}).get("hubs") or {})
     except (OSError, ValueError, TypeError):
         return False
-
-
-def _registry_ws_member_devices(ws_id: str) -> frozenset[str]:
-    """Guest devices proven by THIS hub's paired-device registry.
-
-    ``members.json`` alone is not sufficient for this compatibility lane:
-    revocation deletes the registry row but does not rewrite historical audit
-    rows.  Only a live ``ws_member`` registration whose allowlist contains the
-    workspace proves guest access on the authoritative hub.
-    """
-    try:
-        from agents_relay.devices import load_devices
-
-        out = set()
-        for device_id, meta in (load_devices() or {}).items():
-            if not isinstance(meta, dict) or str(meta.get("role") or "") != "ws_member":
-                continue
-            if ws_id in {str(ws) for ws in (meta.get("allowlist") or []) if str(ws)}:
-                out.add(str(device_id))
-        return frozenset(out)
-    except Exception:  # noqa: BLE001 - no registry proof means no guest compatibility row
-        return frozenset()
 
 
 def compile_workspace_devices(host, ws, *, strict: bool = True) -> frozenset[str]:
@@ -2660,14 +2653,11 @@ def compile_workspace_devices(host, ws, *, strict: bool = True) -> frozenset[str
     exist, compilation is strict: membership and device ownership must both
     prove access.
 
-    Transition compatibility for invite guests is deliberately narrow.  A
-    hub-authoritative compile unions only live registry-proven ``ws_member``
-    devices already present in the closed projection.  A spoke is not the
-    guest registry authority: for an already ``shared`` workspace it preserves
-    pre-existing non-user-controlled projection rows instead of clobbering the
-    hub's newer desired state with local ignorance.  This never adds a row —
-    it only avoids erasing one — and uid-owned devices are always compiled by
-    the strict control plane, so revocation still closes atomically.
+    A person can have more than one user id until a new device has taken over
+    the one of the hub, so every active member row counts. Rows of other
+    people are revoked when an old share ends (:mod:`klanker.share_end`).
+    For a workspace with several members a spoke keeps projection rows it
+    does not know: its ignorance never makes the announce smaller.
     """
     from agents_workspace.membership import resolve_effective_devices
 
@@ -2718,8 +2708,7 @@ def compile_workspace_devices(host, ws, *, strict: bool = True) -> frozenset[str
     if _has_upstream_hub_links(host):
         # Spokes never turn local registry ignorance into a smaller announce.
         return frozenset(effective | projection_only)
-    authoritative_guests = projection_only & _registry_ws_member_devices(str(ws.id))
-    return frozenset(effective | authoritative_guests)
+    return effective
 
 
 def project_workspace_devices(host, ws, devices, *, cataloged: bool = False) -> bool:

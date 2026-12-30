@@ -1,14 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, QrCode, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import type { KlankerInstance, WorkspaceRow } from "../../types/klanker";
 import { api } from "../../services/api";
 import { swrKey, useSWR, writeSWR } from "../../services/swrCache";
 import { buildPolicyPatch, deviceRoleBadge, isHubRow, mergeDeviceRows, normalizeSyncPolicy, shortId, type RepoEditRow } from "../../wsShare";
 import { friendlyHostName } from "../../hostPicker";
 import { Select } from "../ui/Select";
-import { SandboxBadge } from "../SandboxBadge";
 import { FoldersPicker } from "../FoldersPicker";
-import { WsInviteCard } from "../WsInviteCard";
 import { WsSkillsRoutinesTab, WsMemoryTab, WsJobsTracesTab } from "../WsManageTabs";
 import { WsInboxTab } from "../WsInboxTab";
 import { inputClass } from "../ui/inputClass";
@@ -16,6 +14,7 @@ import { useI18n } from "../../i18n";
 import { Switch } from "../ui/Switch";
 
 const WorkspaceHealthCard = React.lazy(() => import("../WorkspaceHealthCard").then((m) => ({ default: m.WorkspaceHealthCard })));
+const SharePeople = React.lazy(() => import("./SharePeople").then((m) => ({ default: m.SharePeople })));
 const WsAllowlistPanel = React.lazy(() => import("../WsDataPanels").then((m) => ({ default: m.WsAllowlistPanel })));
 const labelClass = "text-[12px] text-ink-primary";
 
@@ -41,14 +40,12 @@ const blankRepo = (): RepoEditRow => ({ slug: "", url: "", checkout_mode: "workt
 
 type SavedSettings = {
   label: string;
-  workdirLock: boolean;
   folders: string[];
   syncPolicy: string;
   checkedHosts: ReadonlySet<string>;
   defaultHost: string;
   failover: string;
   repos: RepoEditRow[];
-  guestMode: string;
 };
 
 const repoRowsFromWorkspace = (workspace: WorkspaceRow): RepoEditRow[] =>
@@ -59,24 +56,14 @@ const repoRowsFromWorkspace = (workspace: WorkspaceRow): RepoEditRow[] =>
     path: "",
   }));
 
-const guestModeFromWorkspace = (workspace: WorkspaceRow): string => {
-  const gm = String(workspace.execution?.guest_mode || "");
-  if (gm) return gm;
-  if (workspace.execution?.allow_guest_local === true) return "local_strict";
-  if ((workspace.effective_isolation || workspace.isolation) === "container") return "container";
-  return "sync_only";
-};
-
 const savedSettingsFromWorkspace = (workspace: WorkspaceRow): SavedSettings => ({
   label: workspace.label || "",
-  workdirLock: !!workspace.workdir_lock,
   folders: [...(workspace.folders || [])],
   syncPolicy: normalizeSyncPolicy(workspace.sync_policy),
   checkedHosts: new Set(workspace.sync_hosts || []),
   defaultHost: workspace.default_host || "",
   failover: String(workspace.execution?.failover || "none"),
   repos: repoRowsFromWorkspace(workspace),
-  guestMode: guestModeFromWorkspace(workspace),
 });
 
 const cloneRepos = (rows: RepoEditRow[]): RepoEditRow[] => rows.map((r) => ({ ...r }));
@@ -105,16 +92,14 @@ const sameRepos = (a: readonly RepoEditRow[], b: readonly RepoEditRow[]): boolea
     );
   });
 
-const sameSavedSettings = (a: SavedSettings, b: SavedSettings, includeWorkdirLock: boolean): boolean =>
+const sameSavedSettings = (a: SavedSettings, b: SavedSettings): boolean =>
   a.label === b.label &&
-  (!includeWorkdirLock || a.workdirLock === b.workdirLock) &&
   sameStrings(a.folders, b.folders) &&
   a.syncPolicy === b.syncPolicy &&
   sameSet(a.checkedHosts, b.checkedHosts) &&
   a.defaultHost === b.defaultHost &&
   a.failover === b.failover &&
-  sameRepos(a.repos, b.repos) &&
-  a.guestMode === b.guestMode;
+  sameRepos(a.repos, b.repos);
 
 const mergeRepoPaths = (rows: readonly RepoEditRow[], paths: Record<string, string>, onlyEmpty: boolean): RepoEditRow[] =>
   rows.map((row) => {
@@ -145,7 +130,6 @@ export const WorkspaceSettings: React.FC<Props> = ({
   // this modal (automatic or owned elsewhere) — the stored values still ride
   // the PATCH unchanged so a save never silently drops them.
   const workdir = workspace.workdir || "";
-  const [workdirLock, setWorkdirLock] = useState(savedSettings.workdirLock);
   const browserProfile = workspace.browser_profile || "";
   const approvalMode = workspace.approval_mode || "";
   const [busy, setBusy] = useState(false);
@@ -167,12 +151,9 @@ export const WorkspaceSettings: React.FC<Props> = ({
   const [defaultHost, setDefaultHost] = useState(savedSettings.defaultHost);
   const [failover, setFailover] = useState(savedSettings.failover);
   const [repos, setRepos] = useState<RepoEditRow[]>(() => cloneRepos(savedSettings.repos));
-  const [inviteOpen, setInviteOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  // klanker#175: host-local attached folders (operator-only — guests never
-  // receive this list) + klanker#176 guest execution mode.
+  // Attached folders are host-local server-side and never land in synced state.
   const [folders, setFolders] = useState<string[]>(() => [...savedSettings.folders]);
-  const [guestMode, setGuestMode] = useState<string>(savedSettings.guestMode);
   const hostsKey = swrKey(instance.id, workspace.id, "workspace-modal:hosts");
   const hostsSwr = useSWR(
     hostsKey,
@@ -309,32 +290,16 @@ export const WorkspaceSettings: React.FC<Props> = ({
     setRepos((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   };
 
-  // Hard-lock workdir boundary only when other users/guests are actually
-  // members of the workspace — user-internal multi-device sync (including
-  // legacy sync_policy="shared" rows with no other users) stays toggleable.
-  // The server knows who takes part. The device list only fills in for an
-  // older server: it names old pairings of the owner's own devices "member".
-  const hasOtherUsers =
-    workspace.shared_externally === true ||
-    Number(workspace.shared_member_count || (workspace as WorkspaceRow & { member_count?: number }).member_count || 0) > 1 ||
-    (workspace.shared_externally === undefined && hostsSwr.data?.shared_externally === undefined
-      && (hostsSwr.data?.hosts || []).some(
-      (h) => !h.self && ["ws_member", "member", "guest"].includes(String(h.role || "").toLowerCase()),
-    )) || hostsSwr.data?.shared_externally === true;
-  const forcedLock = hasOtherUsers;
-
   const currentSettings = (): SavedSettings => ({
     label,
-    workdirLock,
     folders: [...folders],
     syncPolicy,
     checkedHosts: new Set(checkedHosts),
     defaultHost,
     failover,
     repos: cloneRepos(repos),
-    guestMode,
   });
-  const settingsDirty = !sameSavedSettings(currentSettings(), savedSettings, !forcedLock);
+  const settingsDirty = !sameSavedSettings(currentSettings(), savedSettings);
   const dirtySection = section === "general" || section === "sharing";
   const showSaveBar = dirtySection && settingsDirty;
 
@@ -350,14 +315,12 @@ export const WorkspaceSettings: React.FC<Props> = ({
   const discard = () => {
     const saved = cloneSavedSettings(savedSettings);
     setLabel(saved.label);
-    setWorkdirLock(saved.workdirLock);
     setFolders(saved.folders);
     setSyncPolicy(saved.syncPolicy);
     setCheckedHosts(new Set(saved.checkedHosts));
     setDefaultHost(saved.defaultHost);
     setFailover(saved.failover);
     setRepos(cloneRepos(saved.repos));
-    setGuestMode(saved.guestMode);
     policyDirty.current = false;
     defaultHostDirty.current = false;
     checkedHostsDirty.current = false;
@@ -428,7 +391,6 @@ export const WorkspaceSettings: React.FC<Props> = ({
       let patch: Parameters<typeof api.updateWorkspace>[2] = {
         label: label.trim() || undefined,
         workdir: workdir.trim() || null,
-        workdir_lock: forcedLock ? true : workdirLock,
         browser_profile: browserProfile.trim() || null,
         approval_mode: (approvalMode || null) as "off" | "ask" | "strict" | null,
         // klanker#175: attached folders are host-local server-side — they
@@ -451,15 +413,6 @@ export const WorkspaceSettings: React.FC<Props> = ({
           return;
         }
         patch = { ...patch, ...built.patch };
-        // klanker#176: explicit guest execution contract.
-        const execution = { ...(patch.execution || {}) };
-        execution.guest_mode = guestMode;
-        execution.allow_guest_local = guestMode === "local_strict";
-        patch.execution = execution;
-        if (guestMode === "container") patch.isolation = "container";
-        // local_strict is only honest behind strict approvals — pin them
-        // in the same atomic write instead of relying on a second save.
-        if (guestMode === "local_strict") patch.approval_mode = "strict";
       }
       const row = await api.updateWorkspace(instance, workspace.id, patch);
       if (showSharing) {
@@ -472,7 +425,6 @@ export const WorkspaceSettings: React.FC<Props> = ({
           ...workspace,
           label: label.trim() || workspace.id,
           workdir: workdir.trim() || undefined,
-          workdir_lock: workdirLock,
           browser_profile: browserProfile.trim() || undefined,
           approval_mode: approvalMode || undefined,
         }
@@ -531,20 +483,6 @@ export const WorkspaceSettings: React.FC<Props> = ({
               <section className="border border-strong rounded-lg p-3 flex flex-col gap-2" aria-label="Folders and boundary">
                 <div className="text-[13px] font-semibold text-ink-primary">{t("Folders & boundary")}</div>
                 <FoldersPicker folders={folders} onChange={setFolders} />
-                <label className="flex items-center gap-2 pt-1">
-                  <Switch
-                    checked={forcedLock ? true : workdirLock}
-                    disabled={forcedLock}
-                    onCheckedChange={setWorkdirLock}
-                    ariaLabel="workdir lock"
-                  />
-                  <span className={labelClass}>{t("Workdir lock — turns stay pinned to workspace + attached folders")}</span>
-                </label>
-                {forcedLock && (
-                  <p className="text-[11px] text-ink-secondary">
-                    {t("Always locked on shared workspaces — container sandbox mounts only /ws and the folders above.")}
-                  </p>
-                )}
               </section>
 
               <React.Suspense fallback={null}>
@@ -837,46 +775,9 @@ export const WorkspaceSettings: React.FC<Props> = ({
               )}
               </section>
 
-              {syncPolicy !== "local" && (
-              <section className="flex flex-col gap-3 border border-strong rounded-lg p-3" aria-label="Share with guests">
-                    <div>
-                      <div className="text-[13px] font-semibold text-ink-primary">{t("Share with guests — Guest invite (this workspace only)")}</div>
-                    </div>
-                    <SandboxBadge dockerReady={hostInfo?.docker_ready} />
-                    <label className="flex flex-col gap-1">
-                      <span className={labelClass}>{t("guest execution — what may run on this machine")}</span>
-                      <Select
-                        value={guestMode}
-                        onChange={setGuestMode}
-                        ariaLabel="guest execution"
-                        options={[
-                          { value: "sync_only", label: t("Sync only (default) — nothing executes here") },
-                          { value: "container", label: t("Container sandbox (Docker) — guests run boxed") },
-                          { value: "local_strict", label: t("Local with strict approvals (opt-in)") },
-                        ]}
-                      />
-                    </label>
-                    {guestMode === "container" && hostInfo?.docker_ready === false && (
-                      <p className="text-[11px] text-amber-500">
-                        {t("Docker is not reachable on this host — install Docker or enable the docker-socket sidecar before guests can execute.")}
-                      </p>
-                    )}
-                    {guestMode === "local_strict" && (
-                      <p className="text-[11px] text-amber-500">
-                        {t("Guests execute directly on this machine — approval mode is forced to strict on save, so every sensitive action needs your explicit approval.")}
-                      </p>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setInviteOpen((v) => !v)}
-                      className="inline-flex items-center gap-1.5 self-start px-3 py-1.5 border border-subtle rounded-md bg-elevated text-ink-primary hover:border-strong hover:bg-hover"
-                    >
-                      <QrCode className="w-3.5 h-3.5" />
-                      {inviteOpen ? t("hide guest invite") : t("+ Invite guest to this workspace only (QR / code)")}
-                    </button>
-                    {inviteOpen && <WsInviteCard ws={workspace.id} />}
-              </section>
-              )}
+              <React.Suspense fallback={null}>
+                <SharePeople workspace={workspace} />
+              </React.Suspense>
             </>
           )}
 

@@ -26,7 +26,7 @@ Owner authentication produces one relay session mechanism: a signed expiry value
 ## Writers & Readers
 
 - WebAuthn registration is operator-only. Login is public but challenge-bound, single-use, exact-origin/rpIdHash validated, and anti-clone checked with monotonic nonzero sign counts.
-- DID login verifies a 120-second single-use nonce over the relay login domain against owner, host, or registered operator-device DIDs — never `ws_member` guest keys.
+- DID login verifies a 120-second single-use nonce over the relay login domain against owner, host, or registered operator-device DIDs.
 - Pair-code redemption mints scoped device credentials. It is enrolment, not an owner web session, except for explicitly web-scoped redemption paths.
 - `write_auth_session` issues the standard cookie and also returns the same value as a bearer session token for desktop/API clients.
 

@@ -146,9 +146,9 @@ and tests pin the boundary before the shim is deleted.
     409 conflict resolution remain the authority — gossip never by
     itself licenses execution.
   - The remaining execution knobs are host-local hardening/capability
-    overrides and never enter the wire blob: `allow_guest_local`,
-    `allow_host_git`, `guest_mode`, `container_net`,
-    `container_pids_limit`, `container_memory`, and `container_cpus`.
+    overrides and never enter the wire blob: `allow_host_git`,
+    `container_net`, `container_pids_limit`, `container_memory`,
+    and `container_cpus`.
     Likewise `workdir`, attached-folder paths, browser profile, and
     approval mode stay host-local.
 - `secrets.py` owns the host vault: `<host>/secrets/host.json` and
@@ -261,7 +261,7 @@ one channel = one seq space. Downstream is a per-device SSE stream
 (`POST /v1/hub/send`). Kinds: `hello`, `presence`, `op`, `rpc-req`,
 `rpc-res`, `ack`, `resync`, `ws:announce`, `ws:revoke`,
 `approval-req`, `approval-res`, `user:op`, `user:ack`; a replay ring
-feeds `?since=` resume. `ws:*` frames are ws-share control traffic
+feeds `?since=` resume. `ws:*` frames are workspace control traffic
 routed to the hub's `set_ws_handler` and the spoke's
 `ChannelClient.on_ws` (never through `op`); `approval-*` frames mirror
 host approvals across devices. `user:*` frames carry the private user
@@ -274,8 +274,7 @@ user's `sync_hosts` ACL for every frame and recipient.
 Hub surface (`http_adapter.py`):
 
 - `POST /v1/pair/create` + `POST /v1/pair/redeem` (`pairing.py`) —
-  pair-once device enrolment; redemption yields a device credential and
-  optional `ws_member` workspace grants.
+  pair-once device enrolment; redemption yields a device credential.
 - `GET/DELETE /v1/hub/devices[/<id>]` (`devices.py`) — paired-device
   list and per-device revocation.
 - `POST /v1/hub/lease`, `GET /v1/hub/leases` (`leases.py`) — session
@@ -364,14 +363,6 @@ web bundle). `klanker serve` is where the layers join:
   executable/trust-bearing configuration. Source files over 1 MiB are skipped
   loudly rather than partially replicated (`KLANKER_UFILE_MAX_BYTES` is the explicit escape
   hatch for oversized document bundles).
-- `wshare.py` — `klanker workspace share|unshare|members`: edits only
-  local `workspace.json`; a running serve reconciles member-set diffs
-  on its sync tick into `ws:announce`/`ws:revoke` frames.
-  `workspace invite` mints a ws-scoped pair code/QR on the hub;
-  `workspace join` redeems it (pairs the device + grants the ws).
-  `workspace privacy heal` is the operator-confirmed mixed-host repair
-  path for pre-fix guest-carrying `synced` workspaces; it is never run
-  by the automatic reconcile.
 - `session.py` — `session:host` is a card-one datom: sessions stay
   unbound (`""`) until a host-local tool needs a host; hosts switch
   between prompts. Writes go through `ingest` with actor
@@ -392,7 +383,7 @@ web bundle). `klanker serve` is where the layers join:
   `<ws>/run/` — never to running twice.
 - `mgmt.py` — hooks wired into `agents_relay.http_adapter`:
   `hub_links` (hubs.json rows + live state, never tokens),
-  `hub_connect` (redeem invite → hubs.json row + vault token; a running
+  `hub_connect` (redeem pair code → hubs.json row + vault token; a running
   `SyncRuntime` attaches a `ChannelClient` immediately via
   `_attach_new_hubs` — no serve restart, no next-tick wait),
   `hub_disconnect`,

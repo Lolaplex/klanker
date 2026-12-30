@@ -5,7 +5,6 @@ import { describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { PrimaryRail } from "./components/PrimaryRail.tsx";
-import { SpecialistsTab } from "./components/SpecialistsTab.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { api, MAIN_CLIENT_ENDPOINT_UNAVAILABLE } from "./services/api.ts";
 import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
@@ -52,7 +51,7 @@ const WS: WorkspaceRow[] = [
 
 function railProps(overrides: Record<string, unknown> = {}) {
   return {
-    active: "herder" as const,
+    active: "overview" as const,
     onSelect: () => {},
     mainClientName: "Klanker",
     onCustomizeMainClient: () => {},
@@ -100,7 +99,6 @@ describe("OWN-0 workspace selector context-menu regression", () => {
   it("right-clicking a workspace section opens the context menu; selecting an action closes it", async () => {
     const settings: string[] = [];
     const r = await renderRail(railProps({
-      shellMode: "chat",
       onWorkspaceSettings: (ws: string) => settings.push(ws),
       onWorkspaceShare: () => {},
       onWorkspaceDelete: () => {},
@@ -169,54 +167,6 @@ describe("OWN-0 specialists canonical endpoint", () => {
     }
   });
 
-  it("SpecialistsTab uses the scoped specialists endpoint instead of the legacy workspace persona list", async () => {
-    const inst = remoteInst();
-    const specialistCalls: string[] = [];
-    let personaCalls = 0;
-    const originalListSpecialists = api.listSpecialistsScoped;
-    const originalListPersonas = api.listPersonas;
-    (api as unknown as { listSpecialistsScoped: typeof originalListSpecialists }).listSpecialistsScoped = async (_instance, workspace) => {
-      specialistCalls.push(workspace);
-      const row = { id: "qa", name: "QA", role: "specialist", accepts_messages: true, workspace, scope: "workspace" as const };
-      return { workspace: [row], personal: [], all: [row] };
-    };
-    (api as unknown as { listPersonas: typeof originalListPersonas }).listPersonas = async () => {
-      personaCalls += 1;
-      return [];
-    };
-    const r = await renderInDom(React.createElement(SpecialistsTab, { instance: inst, workspace: "web-engine" }));
-    try {
-      await act(async () => new Promise((res) => setTimeout(res, 25)));
-      assert.deepEqual(specialistCalls, ["web-engine"]);
-      assert.equal(personaCalls, 0, "SpecialistsTab called legacy listPersonas directly");
-      assert.ok(document.querySelector('[data-specialist-row="qa"]'), "specialist row missing");
-    } finally {
-      r.unmount();
-      (api as unknown as { listSpecialistsScoped: typeof originalListSpecialists }).listSpecialistsScoped = originalListSpecialists;
-      (api as unknown as { listPersonas: typeof originalListPersonas }).listPersonas = originalListPersonas;
-    }
-  });
-
-  it("renders uniform icons and a clean state separator in the specialist row menu", async () => {
-    const r = await renderInDom(React.createElement(ContextMenuProvider, null,
-      React.createElement(SpecialistsTab, {
-        workspace: "web-engine",
-        specialists: [{ id: "qa", name: "QA", role: "specialist", accepts_messages: true, scope: "workspace" }],
-        onEditSpecialist: () => {},
-      } as never)
-    ));
-    try {
-      const row = document.querySelector('[data-specialist-row="qa"]') as HTMLElement;
-      assert.ok(row, "specialist row missing");
-      await rightClick(row);
-      const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
-      assert.ok(menu, "specialist context menu missing");
-      assert.ok(menu.querySelector('[data-menu-item="edit-specialist"]'), "edit action missing");
-      assert.ok(menu.querySelector('[data-menu-item="toggle-specialist"]'), "toggle action missing");
-    } finally {
-      r.unmount();
-    }
-  });
 });
 
 describe("OWN-0 main-client stale-host error", () => {

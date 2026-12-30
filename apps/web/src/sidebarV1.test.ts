@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { KlankerList, type SessionRow } from "./components/KlankerList.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
-import { clearSessionReadState, isSessionUnread, markSessionRead, sessionReadKey, LS_SESSION_READ } from "./readState.ts";
+import { clearSessionReadState, isSessionUnread, markSessionRead, sessionReadKey } from "./readState.ts";
 
 // Sidebar V1 oracle: one active workspace, bottom switcher, Grokbot-style
 // persona contacts, focused thread expansion, and a collapsed avatar rail.
@@ -131,8 +131,16 @@ describe("Sidebar V1 client read state", () => {
     clearSessionReadState();
     const ancient = new Date(Date.now() - 60_000).toISOString();
     assert.equal(isSessionUnread("alpha", "ses_old", ancient, ""), false);
-    const rows = JSON.parse(localStorage.getItem(LS_SESSION_READ) || "{}");
-    assert.equal(typeof rows[sessionReadKey("alpha", "ses_old")], "number", "ancient session was not lazily seeded");
+  });
+
+  it("keeps a chat unread that finished while the app was closed", () => {
+    clearSessionReadState();
+    localStorage.setItem("klanker.session.firstUse", String(Date.now() - 3_600_000));
+    const closed = new Date(Date.now() - 60_000).toISOString();
+    assert.equal(isSessionUnread("alpha", "ses_closed", closed, ""), true);
+    markSessionRead("alpha", "ses_closed");
+    assert.equal(isSessionUnread("alpha", "ses_closed", closed, ""), false);
+    localStorage.removeItem("klanker.session.firstUse");
   });
 
   it("marks live activity unread until opened or read", () => {

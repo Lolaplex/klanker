@@ -46,6 +46,7 @@ import type {
   StorePaneResult,
   SyncStatus,
   TracePage,
+  TeamManifest,
   UserMemoryFile,
   UserPlaneProfile,
   UserSyncPatch,
@@ -57,7 +58,6 @@ import type {
   WorkspaceRow,
   WsInbox,
   WsInboxPersona,
-  WsInvite,
 } from "../types/klanker";
 import { parseStoreListResponse } from "../relayEvents.ts";
 import { humanSize, normalizeArtifactList, normalizeArtifactRef, safeArtifactPath } from "../artifacts.ts";
@@ -831,14 +831,29 @@ type PersonaListRow = {
   accepts_messages?: boolean;
   enabled?: boolean;
   allow_peers?: string[] | null | boolean;
+  builtin?: boolean;
   appearance?: BlockLook;
   avatar?: PersonaPicture;
+  team?: TeamManifest;
 };
 
 type SpecialistListRow = PersonaListRow & {
   workspace?: string;
   status?: string;
 };
+
+function mapTeamManifest(raw: unknown): TeamManifest | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const o = raw as WireRow;
+  const members = wstrlist(o.members) || [];
+  if (!members.length) return undefined;
+  const lead = wstr(o.lead);
+  return {
+    members,
+    lead: lead && members.includes(lead) ? lead : members[0],
+    limit: wnum(o.limit) || undefined,
+  };
+}
 
 function mapPersonaRow(workspace: string, p: WireRow | string): PersonaListRow {
   const o: WireRow = typeof p === "object" && p !== null ? p : {};
@@ -862,8 +877,10 @@ function mapPersonaRow(workspace: string, p: WireRow | string): PersonaListRow {
       : wbool(o.accepts_messages),
     enabled: o.enabled === undefined ? undefined : wbool(o.enabled),
     allow_peers: wallowPeers(o.allow_peers),
+    builtin: wbool(o.builtin),
     appearance,
     avatar,
+    team: mapTeamManifest(o.team),
   };
 }
 
@@ -875,6 +892,11 @@ function mapSpecialistRow(workspace: string, p: WireRow | string): SpecialistLis
     workspace: wstr(o.workspace) || workspace,
     status: wstr(o.status),
   };
+}
+
+/** Klanker's own chat is the overview, and helpers show inside their chat. */
+function isListedChat(row: SessionListRow): boolean {
+  return !/^(ses_home_|ses_dlg_|delegation:|a2a-)/.test(row.id);
 }
 
 function mapSessionListRow(s: WireRow): SessionListRow {
@@ -892,6 +914,7 @@ function mapSessionListRow(s: WireRow): SessionListRow {
     last_role: s.last_role === "user" || s.last_role === "assistant" ? s.last_role : undefined,
     origin_channel: wstr(s.origin_channel) || undefined,
     channel: wstr(s.channel) || undefined,
+    team: wstr(s.team) || undefined,
   };
 }
 
@@ -1018,16 +1041,6 @@ function specialistWireFields(scope: SpecialistScope, fields: SpecialistWriteFie
 
 export type { OwnerDeviceFleet, OwnerDeviceRow } from "../types/klanker";
 
-export interface OrchestratorRouteResult {
-  action: "inline" | "attach" | "create" | "ask";
-  mission_id: string | null;
-  mission_title: string;
-  session_id: string;
-  reason: string;
-  via: "heuristic" | "llm" | "fallback";
-  workspace?: string;
-  candidates?: { id: string; label: string; shared: boolean }[];
-}
 
 export const api = {
   // --- settings (localStorage) -------------------------------------------
@@ -1470,6 +1483,7 @@ export const api = {
         ? rows
             .filter((row): row is WireRow => Boolean(row) && typeof row === "object" && !Array.isArray(row))
             .map(mapSessionListRow)
+            .filter(isListedChat)
             .filter((row) => row.id)
         : [];
     }
@@ -1953,6 +1967,58 @@ export const api = {
     return { id: row.id, name: row.name, role: row.role, system_append: row.system_append };
   },
 
+  /** Upsert one workspace team manifest in the ordinary persona lane. */
+  async saveTeam(
+    inst: KlankerInstance,
+    workspace: string,
+    id: string,
+    fields: {
+      name?: string;
+      members: string[];
+      lead: string;
+      limit?: number;
+      system_append?: string;
+    }
+  ): Promise<{ id: string; name?: string; team?: TeamManifest }> {
+    const team: TeamManifest = {
+      members: fields.members.map((row) => row.trim()).filter(Boolean),
+      lead: fields.lead.trim(),
+      limit: fields.limit ?? 12,
+    };
+    await jsonReq(inst, `/v1/workspaces/${encodeURIComponent(workspace)}/personas`, {
+      id,
+      ...(fields.name !== undefined ? { name: fields.name } : {}),
+      system_append: fields.system_append || "",
+      accepts_messages: true,
+      team,
+    });
+    const rows = await this.listPersonas(inst, workspace);
+    const row = rows.find((r) => r.id === id);
+    const sameMembers = !!row?.team && row.team.members.join("\u0000") === team.members.join("\u0000");
+    const appendOk = !!row && (row.system_append || "") === (fields.system_append || "");
+    if (!row || !sameMembers || row.team?.lead !== team.lead || row.team?.limit !== team.limit || !appendOk) {
+      throw new Error("relay did not persist the team update — it needs a newer agents-relay");
+    }
+    return { id: row.id, name: row.name, team: row.team };
+  },
+
+  /** POST /v1/teams/<team>/start — a new ordinary chat led by the team lead. */
+  async startTeam(
+    inst: KlankerInstance,
+    team: string,
+    fields: { workspace: string; text: string; provider?: string; model?: string }
+  ): Promise<{ ok: boolean; session: string }> {
+    const r = await jsonReq<{ ok?: boolean; session?: string }>(inst, `/v1/teams/${encodeURIComponent(team)}/start`, {
+      workspace: fields.workspace,
+      text: fields.text,
+      ...(fields.provider ? { provider: fields.provider } : {}),
+      ...(fields.model ? { model: fields.model } : {}),
+    });
+    const session = wstr(r.session) || "";
+    if (!session) throw new Error("relay returned no team session");
+    return { ok: r.ok !== false, session };
+  },
+
   /** Store the look and the picture on the instance. The relay manifest
    *  is not given these fields. A read-back must show the look. */
   async saveFace(
@@ -2055,23 +2121,6 @@ export const api = {
     );
   },
 
-  /** Pre-turn orchestrator topic routing. The relay owns the mission write;
-   *  callers fail open to inline chat when this endpoint is absent. */
-  async routeOrchestrator(
-    inst: KlankerInstance,
-    body: {
-      workspace?: string;
-      current?: string;
-      text: string;
-      has_attachments?: boolean;
-      from_home?: boolean;
-      provider?: string;
-      model?: string;
-    }
-  ): Promise<OrchestratorRouteResult> {
-    return jsonReq<OrchestratorRouteResult>(inst, "/v1/missions/route", body);
-  },
-
   /** Server-side sessions for (workspace, persona). */
   async listSessions(
     inst: KlankerInstance,
@@ -2084,10 +2133,12 @@ export const api = {
         `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sessions`,
         { headers: headers(inst) }
       );
-      // The home chat has its own place: the Orchestrator entry.
-      return (r.sessions || []).map(mapSessionListRow).filter((row) => !row.id.startsWith("ses_home_"));
-    } catch {
-      return [];
+      return (r.sessions || []).map(mapSessionListRow).filter(isListedChat);
+    } catch (e) {
+      // Only "not there" means no chats. A server that is starting or away
+      // must not leave an empty list behind.
+      if (e instanceof Error && /^404\b/.test(e.message)) return [];
+      throw e;
     }
   },
 
@@ -3767,15 +3818,6 @@ export const api = {
     return r.leases || [];
   },
 
-  /** POST /v1/ws/invite — single-use code redeeming as device pair +
-   *  workspace member grant. Owner device or admin token only. */
-  async createWsInvite(ws: string, ttlSec = 86400): Promise<WsInvite> {
-    return localRelayJson<WsInvite>("/v1/ws/invite", "POST", {
-      ws,
-      ttl_sec: ttlSec,
-    });
-  },
-
   /** PATCH /v1/workspaces/<ws> — ownership/share policy keys only.
    *  ws_member tokens are denied these fields server-side. */
   async patchWorkspacePolicy(
@@ -4015,7 +4057,8 @@ function mapWorkspaceRow(w: WireRow | string, fallbackId = ""): WorkspaceRow {
   const id = wstr(o.id) || fallback || fallbackId;
   const row: WorkspaceRow = {
     id,
-    label: wstr(o.label) || wstr(o.name) || wstr(o.id) || id,
+    // The first workspace is called "Default" until somebody names it.
+    label: wstr(o.label) === "Default" ? t("General") : wstr(o.label) || wstr(o.name) || wstr(o.id) || id,
     origin_host_id: wstr(o.origin_host_id),
     workdir: wstr(o.workdir),
     workdir_lock: wbool(o.workdir_lock),
@@ -4247,7 +4290,7 @@ async function localRelayFetch(
  *  bearer) or, on PWA, the same-origin relay (cookie/session). Throws on
  *  HTTP errors with the relay's `error` field attached as `payload` —
  *  structured conflicts (409 holder) are readable off the Error. */
-async function localRelayJson<T>(
+export async function localRelayJson<T>(
   path: string,
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET",
   body?: Record<string, unknown>

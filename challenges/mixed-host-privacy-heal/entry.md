@@ -4,12 +4,16 @@ area: serve
 needs: []
 accept: python -m pytest -q tests/test_mixed_host_heal.py
 surface: cli
-status: landed
+status: waived
 evidence: D
 provenance: klanker@208bea9 user-plane QA follow-up 6
 ---
 
 # mixed-host-privacy-heal
+
+Waived 2026-12-30: guests in a workspace and links to join it are gone. A workspace
+is shared from person to person (`src/klanker/peers.py`), and the code and tests
+of this entry were removed with the guests.
 
 `reconcile_workspace_privacy` heals legacy guest-carrying workspaces
 (pre-fix invites that stayed `synced`) only where the local device

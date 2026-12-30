@@ -204,13 +204,6 @@ def _find(name: str, workspace: str, scope: str) -> tuple[_Plane, dict[str, Any]
     return hits[0]
 
 
-def _may_change(plane: _Plane) -> None:
-    from .routine import execution_owner_allows
-
-    if plane.scope != "user" and plane.owner.is_shared() and not execution_owner_allows(plane.owner):
-        raise PermissionError("this workspace is shared; only its owner changes what is planned there")
-
-
 def change(name: str, fields: dict[str, Any], *, workspace: str = "", scope: str = "") -> dict[str, Any]:
     """Change some fields of an entry and keep all others."""
     from runner.schedule import parse_due_time
@@ -221,7 +214,6 @@ def change(name: str, fields: dict[str, Any], *, workspace: str = "", scope: str
     if unknown:
         raise ValueError(f"cannot change {', '.join(sorted(unknown))}")
     plane, job, rel = _find(name, workspace, scope)
-    _may_change(plane)
     routine = job.get("kind") == "routine"
     new = {key: value.strip() if isinstance(value, str) else value for key, value in fields.items() if value is not None}
     if "text" in new and routine:
@@ -331,7 +323,6 @@ def _with_body(verb: str, text: str) -> str:
 def remove(name: str, *, workspace: str = "", scope: str = "") -> dict[str, Any]:
     """Delete an entry on every computer. Returns what was deleted."""
     plane, job, rel = _find(name, workspace, scope)
-    _may_change(plane)
     path = plane.root / rel
     _delete_everywhere(plane, rel)
     for leftover in (path, path.with_suffix(".lock"), path.with_suffix(path.suffix + ".last")):

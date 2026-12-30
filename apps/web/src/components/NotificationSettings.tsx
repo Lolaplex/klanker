@@ -430,7 +430,7 @@ export function NotificationSettings({
       {prefsLoading && <p className="text-[10px] text-ink-dim">{tr("loading notification preferences…")}</p>}
       {prefsUnsupported && (
         <p className="rounded-md border border-subtle px-2.5 py-2 text-[11px] text-ink-dim" data-testid="notification-prefs-unsupported">
-          {tr("Notification preferences are unavailable on this relay — older relay or workspace guest access.")}
+          {tr("Notification preferences are unavailable on this relay — older relay or restricted access.")}
         </p>
       )}
 

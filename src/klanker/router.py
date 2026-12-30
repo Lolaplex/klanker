@@ -163,52 +163,9 @@ def _ws_repos(ws: Any) -> list[tuple[str, str]]:
     return sorted(out)
 
 
-def _ws_staged_topics(ws: Any) -> list[Any]:
-    """Active staged topic workflows under the workspace root (fail-open)."""
-    try:
-        from .staged_topics import inspect_staged_topics
-
-        snaps = inspect_staged_topics(Path(ws.dir))
-    except Exception:  # noqa: BLE001 - unreadable/missing topics mean no badges
-        return []
-    out: list[Any] = []
-    for snap in snaps or []:
-        if str(getattr(snap, "status", "") or "") != "done":
-            out.append(snap)
-    return out
-
-
 def _ws_topics(ws: Any) -> list[tuple[str, str]]:
-    """Merged active topics: staged workflow topics plus read-only store missions.
-
-    Deduplicated by ``topic_id == mission_id`` — a staged topic shadows the
-    store mission of the same id. Sorted deterministically by
-    ``(title.lower(), badge)``.
-    """
-    staged = _ws_staged_topics(ws)
-    missions = _ws_missions_with_ids(ws)
-    entries: list[tuple[str, str]] = []
-    staged_by_id: set[str] = set()
-    for snap in staged:
-        topic_id = str(getattr(snap, "topic_id", "") or "")
-        if topic_id:
-            staged_by_id.add(topic_id)
-        status = str(getattr(snap, "status", "") or "")
-        stage = str(getattr(snap, "current_stage", "") or "")
-        reason = str(getattr(snap, "needs_you_reason", "") or "")
-        if status == "needs_you" and reason:
-            badge = f"stage {stage} · needs_you: {reason[:60]}"
-        elif stage:
-            badge = f"stage {stage} · {status}"
-        else:
-            badge = status
-        title = str(getattr(snap, "title", "") or "") or topic_id
-        display = f"{title} (topics/{topic_id})" if (topic_id and title != topic_id) else title
-        entries.append((display, badge))
-    for mission_id, title, status in missions:
-        if mission_id and mission_id in staged_by_id:
-            continue
-        entries.append((title, status))
+    """Active user-curated missions shown as workspace topics."""
+    entries = [(title, status) for _mid, title, status in _ws_missions_with_ids(ws)]
     entries.sort(key=lambda row: (row[0].lower(), row[1]))
     return entries
 

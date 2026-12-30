@@ -532,6 +532,20 @@ def _drive_kernel_chat_run(
             sub.close()
         finally:
             interrupted_turns.settle(run, entry, status=status)
+            try:
+                from agents_workspace import Host
+
+                from . import teams
+
+                meta = entry.get("meta") or {}
+                workspace = str(meta.get("workspace") or "")
+                session = str(meta.get("session") or "")
+                if workspace and session and Host.from_env().workspace_exists(workspace):
+                    teams.after_turn(
+                        Host.from_env(), Host.from_env().workspace(workspace), session, status,
+                        request=entry.get("turn_request") if isinstance(entry.get("turn_request"), dict) else None)
+            except Exception:  # noqa: BLE001 - a team follow-up never changes the finished turn
+                log.debug("team follow-up failed", exc_info=True)
             if status == "canceled":
                 # Without an end frame the browser takes a stop for a lost
                 # connection and re-attaches for half a minute.
@@ -547,6 +561,26 @@ def chat_driver_factory(run: str, entry: dict[str, Any], params, config, handler
     import agents_relay.web as web
 
     params = mediate_params_actor(handler, params)
+    try:
+        from agents_workspace import Host
+
+        from . import teams
+
+        workspace = str(getattr(params, "workspace", "") or "")
+        text = str(getattr(params, "message", "") or "")
+        if workspace and not text.startswith("[team] ") and Host.from_env().workspace_exists(workspace):
+            speaker = teams.prepare_turn(
+                Host.from_env().workspace(workspace),
+                str(getattr(params, "session", "") or ""),
+                text,
+            )
+            if speaker:
+                params.persona = speaker
+                meta = entry.get("meta")
+                if isinstance(meta, dict):
+                    meta["persona"] = speaker
+    except Exception:  # noqa: BLE001 - a chat without team metadata costs only this lookup
+        log.debug("team speaker lookup failed", exc_info=True)
     if not abi_turns_enabled():
         return web._start_run_driver(run, entry, params, config)
 

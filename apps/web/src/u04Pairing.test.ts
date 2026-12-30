@@ -143,9 +143,9 @@ describe("ConnectDeviceModal loopback metadata", () => {
 
 describe("AuthGate invite copy payload", () => {
   it("fullInviteUrl builds a parsePairInput-redeemable url from origin + original hash", () => {
-    const hash = "#kind=ws&ws=alpha&pair=tok123";
+    const hash = "#kind=remote&pair=tok123";
     const url = fullInviteUrl("https://hub.example", hash);
-    assert.equal(url, "https://hub.example/#kind=ws&ws=alpha&pair=tok123");
+    assert.equal(url, "https://hub.example/#kind=remote&pair=tok123");
     const parsed = parsePairInput(url);
     assert.ok(parsed, "copied invite must parse back");
     assert.equal(parsed.credential, "tok123");
@@ -153,15 +153,15 @@ describe("AuthGate invite copy payload", () => {
   });
 
   it("adds the hash fragment marker when missing and strips trailing slashes", () => {
-    assert.equal(fullInviteUrl("https://hub.example/", "kind=ws&pair=t"), "https://hub.example/#kind=ws&pair=t");
+    assert.equal(fullInviteUrl("https://hub.example/", "kind=remote&pair=t"), "https://hub.example/#kind=remote&pair=t");
     assert.equal(fullInviteUrl("", "#pair=t"), "", "empty origin yields no invite");
   });
 });
 
 describe("redeem-side link helpers", () => {
-  it("relayMountError rejects ws and web modes, passes remote", () => {
-    assert.ok(relayMountError("ws")?.includes("joins a workspace"), "ws must be rejected");
+  it("relayMountError rejects only web mode and passes remote mounts", () => {
     assert.ok(relayMountError("web")?.includes("pairs a browser"), "web must be rejected");
+    assert.equal(relayMountError("ws"), null, "ws is not a relay-mount rejection");
     assert.equal(relayMountError("remote"), null, "remote mounts fine");
     assert.equal(relayMountError(""), null);
   });
@@ -219,7 +219,6 @@ describe("WorkspaceSettings sharing tab layer-2 gating", () => {
       const html = r.html();
       assert.ok(!html.includes("Shared devices"), "member checklist must be hidden on local");
       assert.ok(!html.includes("default host"), "default host must be hidden on local");
-      assert.ok(!html.includes("Invite guest"), "guest invite must be hidden on local");
     } finally {
       r.unmount();
     }
@@ -231,7 +230,6 @@ describe("WorkspaceSettings sharing tab layer-2 gating", () => {
       const html = r.html();
       assert.ok(html.includes("Shared devices"), "member checklist missing on synced");
       assert.ok(html.includes("default host"), "default host missing on synced");
-      assert.ok(html.includes("+ Invite guest to this workspace only"), "guest invite collapsible missing on synced");
     } finally {
       r.unmount();
     }
@@ -240,7 +238,7 @@ describe("WorkspaceSettings sharing tab layer-2 gating", () => {
 });
 
 // klanker#187 (W15-05): honest 2-tier sync policy, hub-row clarity and
-// external-only guest invite copy. The backend enforces `shared`
+// external sharing copy. The backend enforces `shared`
 // identically to `synced` — the UI must not invent a third tier.
 describe("WorkspaceSettings honest sync tiers (klanker#187)", () => {
   const ws = (policy: string): WorkspaceRow =>

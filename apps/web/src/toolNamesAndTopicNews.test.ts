@@ -4,13 +4,14 @@ import { describe, it } from "node:test";
 import { humanToolDisplay, personaToolInfo } from "./components/ToolTimelineRows.tsx";
 import { isSessionUnread, markSessionRead } from "./readState.ts";
 import { deTimelineTranslations } from "./i18n-de-timeline.ts";
+import { deTopicsTranslations } from "./i18n-de-topics.ts";
 
-const de = (key: string) => deTimelineTranslations[key] ?? key;
+const de = (key: string) => deTopicsTranslations[key] ?? deTimelineTranslations[key] ?? key;
 
 describe("tool names", () => {
   it("names suite tools and keeps the target visible", () => {
-    assert.deepEqual(humanToolDisplay("specialist.spawn", { slug: "qa" }, de), { label: "Spezialist anlegen", detail: "qa" });
-    assert.equal(humanToolDisplay("persona.send", { to: "qa", body: "hi" }, de).label, "Spezialist anschreiben");
+    assert.deepEqual(humanToolDisplay("specialist.spawn", { slug: "qa" }, de), { label: "Agent erstellen", detail: "qa" });
+    assert.equal(humanToolDisplay("persona.send", { to: "qa", body: "hi" }, de).label, "Agent schreiben");
   });
   it("names the asked specialist from a wrapped call", () => {
     const args = { name: "persona.ask", arguments: { to: "qa", prompt: "ok?" } };

@@ -925,7 +925,7 @@ def _memory_files(root: Path):
     of the store, never import sources."""
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root)
-        if rel.parts and rel.parts[0] == PROJECTION_DIR:
+        if rel.parts and rel.parts[0] in (PROJECTION_DIR, ".versions"):
             continue
         if any(part.startswith(".") for part in rel.parts):
             continue

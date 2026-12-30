@@ -571,48 +571,6 @@ def build_parser() -> argparse.ArgumentParser:
         "set-persona", help="Set the default persona for an existing workspace")
     ws_set_persona.add_argument("id", help="Workspace id")
     ws_set_persona.add_argument("persona", help="Persona id")
-    ws_share = ws_sub.add_parser(
-        "share", help="Share a workspace with a paired owner-fleet host device (klanker#145)")
-    ws_share.add_argument("id", help="Workspace id")
-    ws_share.add_argument(
-        "--to", required=True,
-        help="Target host-role channel device id (hub /v1/hub/devices); guests use workspace invite")
-    ws_share.add_argument(
-        "--hub", default="",
-        help="Scope to one paired hub's own device id (hubs.json)")
-    ws_unshare = ws_sub.add_parser(
-        "unshare", help="Revoke a device's access to a workspace")
-    ws_unshare.add_argument("id", help="Workspace id")
-    ws_unshare.add_argument("--to", default="", help="Device id to revoke")
-    ws_unshare.add_argument(
-        "--hub", default="",
-        help="Scope to one paired hub's own device id (hubs.json)")
-    ws_members = ws_sub.add_parser(
-        "members", help="Show ws sync policy, owner and member devices")
-    ws_members.add_argument("id", help="Workspace id")
-    ws_invite = ws_sub.add_parser(
-        "invite", help="Mint a ws-scoped pair code/QR on the hub")
-    ws_invite.add_argument("id", help="Workspace id")
-    ws_invite.add_argument("--hub", default="", help="Hub id (hubs.json)")
-    ws_invite.add_argument(
-        "--json", action="store_true",
-        help="Machine output — required on non-TTY stdout")
-    ws_join = ws_sub.add_parser(
-        "join", help="Redeem a ws invite (pairs device + grants ws)")
-    ws_join.add_argument("invite", help="Invite code or pair URL")
-    ws_join.add_argument("--label", default="", help="Device label")
-    ws_privacy = ws_sub.add_parser(
-        "privacy", help="Audit or manually repair legacy workspace privacy state")
-    ws_privacy_sub = ws_privacy.add_subparsers(dest="privacy_cmd")
-    ws_privacy_heal = ws_privacy_sub.add_parser(
-        "heal",
-        help="Repair pre-fix guest-carrying synced workspaces after explicit confirmation")
-    ws_privacy_heal.add_argument(
-        "--audit", action="store_true",
-        help="List confirmed and unresolved legacy candidates without touching policy")
-    ws_privacy_heal.add_argument(
-        "--yes", action="store_true",
-        help="Confirm healing every scan-confirmed workspace (never automatic)")
     ws_router = ws_sub.add_parser("router", help="Print the computed workspace router block")
     ws_router.add_argument(
         "--workspace", default="",
@@ -683,7 +641,6 @@ def build_parser() -> argparse.ArgumentParser:
     routine_add.add_argument("--timeout", type=int, default=None, dest="timeout_sec", help="Job timeout in seconds (default: approval wait + 330s)")
     routine_add.add_argument("--workspace", default="", help="Workspace id")
     routine_add.add_argument("--scope", choices=("workspace", "user"), default="workspace", help="Routine plane (default: workspace)")
-    routine_add.add_argument("--mission-id", default="", help="Explicit mission id to attach fired jobs to")
     routine_add.add_argument("--specialist-id", default="", help="Specialist persona executing/owning fired jobs")
     routine_say = routine_sub.add_parser("say", help="Create a routine from one sentence plus --at or --cron")
     routine_say.add_argument("prompt", help="Prompt sentence")
@@ -697,7 +654,6 @@ def build_parser() -> argparse.ArgumentParser:
     routine_say.add_argument("--timeout", type=int, default=None, dest="timeout_sec")
     routine_say.add_argument("--workspace", default="", help="Workspace id")
     routine_say.add_argument("--scope", choices=("workspace", "user"), default="workspace", help="Routine plane (default: workspace)")
-    routine_say.add_argument("--mission-id", default="", help="Explicit mission id to attach fired jobs to")
     routine_say.add_argument("--specialist-id", default="", help="Specialist persona executing/owning fired jobs")
     routine_list = routine_sub.add_parser("list", help="List routines")
     routine_list.add_argument("--scope", choices=("all", "workspace", "user"), default="all", help="Routine plane filter")
@@ -788,10 +744,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     pair_p = sub.add_parser("pair", help="Create a single-use 60s pairing code/QR for Web or remote CLI")
     pair_p.add_argument("--remote", action="store_true", help="Mint a remote CLI pairing code")
-    pair_p.add_argument(
-        "--ws", default="",
-        help="Shortcut: mint a workspace invite on the hub (klanker workspace invite)")
-    pair_p.add_argument("--hub", default="", help="Hub id for --ws (hubs.json)")
     pair_p.add_argument("--ttl", type=int, default=60, help="Validity window in seconds (15-120)")
 
     return parser
@@ -1225,16 +1177,6 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             print(f"workspace {ws.id} default_persona={ws.default_persona}")
             return 0
-        if cmd in ("share", "unshare", "members", "invite", "join"):
-            from . import wshare
-
-            return {
-                "share": wshare.cmd_ws_share,
-                "unshare": wshare.cmd_ws_unshare,
-                "members": wshare.cmd_ws_members,
-                "invite": wshare.cmd_ws_invite,
-                "join": wshare.cmd_ws_join,
-            }[cmd](args)
         if cmd == "router":
             from .router import router_payload
 
@@ -1249,14 +1191,6 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(payload["block"] or "(empty workspace router)")
             return 0
-        if cmd == "privacy":
-            from . import wshare
-
-            if getattr(args, "privacy_cmd", "") == "heal":
-                return wshare.cmd_ws_privacy_heal(args)
-            print("Error: workspace privacy requires the heal subcommand",
-                  file=sys.stderr)
-            return 2
         home_id = ""
         try:
             home_id = str(host.home_workspace_id() or "")

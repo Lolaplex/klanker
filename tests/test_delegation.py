@@ -107,15 +107,13 @@ def test_delegate_happy_path_supervised(ws, conn):
     receipt = delegation.delegate_task(
         ws, conn, specialist="coder", task_brief="reconcile the ledger",
         run_turn=fake_run_turn)
-    assert receipt["mission_id"]
+    assert receipt["mission_id"] == ""
     assert receipt["task_id"]
     assert receipt["message_id"]
 
-    # a2a brief is scoped and signed onto the canonical lane
-    mission = mission_store.get_mission(conn, receipt["mission_id"])
-    assert mission is not None
-    assert "coder" in mission["participants"]
-    assert any(l["ref"] == receipt["task_id"] for l in mission["links"])
+    # delegation never creates a mission; the a2a brief is scoped and signed
+    # onto the canonical lane without one.
+    assert mission_store.list_missions(conn) == []
 
     from klanker.a2a_ops import _msg_envelope
 
@@ -142,17 +140,26 @@ def test_delegate_happy_path_supervised(ws, conn):
     started = [r for r in relay_events.replay_after(0, workspace="w1")
                if r["kind"] == "delegation.started"]
     assert started
-    # distiller folded the terminal transition into the mission
-    deadline = time.time() + 5
-    while time.time() < deadline:
-        mission = mission_store.get_mission(conn, receipt["mission_id"])
-        if any(str(m.get("evidence_ref") or "") == receipt["task_id"]
-               for m in mission["milestones"]):
-            break
-        time.sleep(0.05)
-    assert any(str(m.get("evidence_ref") or "") == receipt["task_id"]
-               for m in mission_store.get_mission(conn, receipt["mission_id"])["milestones"])
+    assert mission_store.list_missions(conn) == []
     relay_events.reset_bus()
+
+
+def test_delegate_explicit_mission_is_linked_not_created(ws, conn):
+    _mk_specialist(ws, "coder")
+    created = mission_store.create_mission(
+        conn, title="manual mission", workspace_id="w1", auto_managed=False)
+    mission_id = created["mission_id"]
+    before = len(mission_store.list_missions(conn))
+
+    receipt = delegation.delegate_task(
+        ws, conn, specialist="coder", task_brief="tagged work",
+        mission_id=mission_id, supervise=False)
+
+    assert receipt["mission_id"] == mission_id
+    assert len(mission_store.list_missions(conn)) == before
+    mission = mission_store.get_mission(conn, mission_id)
+    assert "coder" in mission["participants"]
+    assert any(l["kind"] == "task" and l["ref"] == receipt["task_id"] for l in mission["links"])
 
 
 def test_delegate_failed_run_emits_failed(ws, conn):
@@ -231,7 +238,7 @@ def test_delegate_http_route_auth_and_dispatch(ws, conn, monkeypatch):
     status, payload = h.json_body
     assert status == 201
     assert payload["specialist"] == "coder"
-    assert payload["mission_id"]
+    assert payload["mission_id"] == ""
 
     deadline = time.time() + 5
     done = []

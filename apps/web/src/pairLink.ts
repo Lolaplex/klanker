@@ -53,14 +53,18 @@ export function parsePairInput(raw: string): PairTarget | null {
   const input = (raw || "").trim();
   if (!input) return null;
 
-  // Pair link: `scheme://…#pair=<cred>` (fragment may carry more keys;
-  // `#ws=a&pair=t` and the double-hash `#ws=a#pair=t` both parse).
+  // Pair link: `scheme://…#pair=<cred>` (the fragment may carry more keys;
+  // the double-hash form parses too).
   const hashIdx = input.indexOf("#");
   if (hashIdx > 0) {
     try {
       const url = new URL(input.slice(0, hashIdx));
       if (url.protocol === "http:" || url.protocol === "https:") {
-        const cred = parseHashParams(input.slice(hashIdx)).get("pair");
+        const params = parseHashParams(input.slice(hashIdx));
+        // Retired workspace-device invitations are not valid input for the
+        // own-device pairing sheet; person sharing uses klanker-share codes.
+        if (params.has("ws") || /(?:^|[&#?])kind=ws(?:[&#?]|$)/.test(input.slice(hashIdx + 1))) return null;
+        const cred = params.get("pair");
         if (cred) return { origin: url.origin, credential: cred };
       }
     } catch {
@@ -98,22 +102,21 @@ export function parseBareCode(raw: string): string | null {
 
 // --- hash classification (AuthGate redeem gate, klanker#151) ---------------
 //
-// Pair/invite links all resolve to `#pair=<token>` fragments, but the
-// stored mode is server-side: a ws-share or remote invite redeemed in a
-// browser mints a device credential and burns the single-use token
-// without ever issuing a cookie. Markers (`ws=`, `kind=`, `mode=`) are
-// the only client-visible hint, so the gate is: bare fragment -> redeem,
-// marked fragment -> ask first. Both separators are accepted —
-// `#ws=a&pair=t` and the double-hash `#ws=a#pair=t` forms.
+// Pair links all resolve to `#pair=<token>` fragments, but the stored mode
+// is server-side: a remote/device invite redeemed in a browser mints a device
+// credential and burns the single-use token without ever issuing a cookie.
+// Markers (`kind=`, `mode=`) are the only client-visible hint, so the gate is:
+// bare fragment -> redeem, marked fragment -> ask first. Both separators are
+// accepted — `#kind=remote&pair=t` and the double-hash form.
 
 export type PairHashAction =
   | { kind: "none" }
   /** Bare web-session link — safe to auto-redeem for the cookie. */
   | { kind: "auto"; token: string }
-  /** Device/workspace invite — confirmation prompt before any redeem. */
-  | { kind: "confirm"; token: string; ws: string; mode: string };
+  /** Device invite — confirmation prompt before any redeem. */
+  | { kind: "confirm"; token: string; mode: string };
 
-const DEVICE_MARKERS = new Set(["ws", "remote", "device", "hub"]);
+const DEVICE_MARKERS = new Set(["remote", "device", "hub"]);
 
 /** Parse a location hash into key/value pairs; `&` and `#` both split. */
 export function parseHashParams(hash: string): Map<string, string> {
@@ -138,24 +141,11 @@ export function classifyPairHash(hash: string): PairHashAction {
   const params = parseHashParams(hash);
   const token = params.get("pair") || "";
   if (!token) return { kind: "none" };
-  const ws = params.get("ws") || "";
   const marker = (params.get("kind") || params.get("mode") || "").toLowerCase();
-  if (ws || DEVICE_MARKERS.has(marker)) {
-    return { kind: "confirm", token, ws, mode: marker || (ws ? "ws" : "") };
+  if (DEVICE_MARKERS.has(marker)) {
+    return { kind: "confirm", token, mode: marker };
   }
   return { kind: "auto", token };
-}
-
-// --- invite link resolution -------------------------------------------------
-
-/** Resolve a minted invite `pair_url` (absolute or root-relative) into a
- *  full link plus a loopback flag. `baseUrl` is the relay the invite was
- *  minted on — localRelayBaseUrl() on desktop, location.origin on PWA. */
-export function resolveInviteUrl(pairUrl: string, baseUrl: string): { url: string; loopback: boolean } {
-  const raw = (pairUrl || "").trim();
-  const base = (baseUrl || "").trim().replace(/\/+$/, "");
-  const url = raw.startsWith("/") && base ? `${base}${raw}` : raw;
-  return { url, loopback: isLoopbackOrigin(url) };
 }
 
 /** Minted-pair link view: the copyable link row / QR payload only exists
@@ -177,12 +167,10 @@ export function fullInviteUrl(origin: string, hash: string): string {
   return `${o}/${h.startsWith("#") ? h : `#${h}`}`;
 }
 
-/** via="relay" ops-remote mounts cannot carry browser pairing or
- *  workspace-member channel sync — refuse those modes with a reason the
- *  operator can act on (klanker#159 U04). */
+/** via="relay" ops-remote mounts cannot carry browser pairing — refuse that
+ *  mode with a reason the operator can act on (klanker#159 U04). */
 export function relayMountError(mode: string): string | null {
   if (mode === "web") return "that link pairs a browser — open it on the device itself";
-  if (mode === "ws") return "that link joins a workspace — use the Connect form above, not an ops remote";
   return null;
 }
 

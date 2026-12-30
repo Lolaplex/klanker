@@ -116,14 +116,6 @@ def test_first_turn_claims_and_later_turns_keep_the_owner(ws, monkeypatch):
     assert _host(ws) == "dev-new"
 
 
-def test_shared_workspace_keeps_actor_routing(ws, monkeypatch):
-    monkeypatch.setattr(type(ws), "is_shared", lambda _self: True)
-    _message(ws, PEER)
-    assert rd._resolve_target(SID, "w1") == ""
-    rd._claim_session(ws, SID)
-    assert _host(ws) == ""
-
-
 def test_replaced_pairing_of_this_computer_is_still_this_computer(ws):
     conn = _store(ws)
     try:

@@ -23,6 +23,8 @@ export type SidebarSession = {
    *  "web" | "telegram" | "discord" | "acp" | "cron" | "cli" | any string).
    *  Wins over `channel` when both are present. */
   origin_channel?: string;
+  /** Team persona id for a team chat. */
+  team?: string;
 };
 
 /** Canonical per-persona session-list cache key. The persona is part of the

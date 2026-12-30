@@ -1,29 +1,109 @@
-"""Serve-local mission projection watcher.
+"""Mission change announcements and serve-local projection watcher.
 
-Detached delegation supervisors write mission milestones into the workspace
-store but cannot publish into the relay's in-memory SSE bus. This poller is
-the serve-process bridge from durable mission projections to canonical
-``mission.updated`` events. Direct in-process writes are deduped through the
-projection signature memory in :mod:`klanker.mission_distiller`.
+Manual mission writes emit ``mission.updated`` best-effort through this small
+module. Detached processes can still change the workspace store without access
+to the relay's in-memory SSE bus, so the watcher bridges durable projection
+changes into the serve process. Direct in-process writes are deduped through
+projection signatures.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import threading
+from collections import OrderedDict
 from pathlib import Path
+from typing import Any
 
 from agents_store import mission_store
 from agents_store.db import connect
 
 from .delegation_watch import _workspace_entries
-from .mission_distiller import (
-    emit_mission_changed,
-    emitted_mission_projection,
-    mission_projection_signature,
-    remember_emitted_mission_projection,
-)
 
 log = logging.getLogger(__name__)
+
+_EMITTED_PROJECTION_LIMIT = 4096
+_emitted_projection_lock = threading.Lock()
+_emitted_projections: OrderedDict[tuple[str, str, str], None] = OrderedDict()
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def mission_projection_signature(mission: dict) -> str:
+    """Stable content signature for one mission projection.
+
+    Milestone/link lanes are cardinality-many rows without a meaningful
+    projection order, so the signature canonicalizes their order; otherwise
+    SQLite row order could look like a mission change when nothing changed.
+    """
+    milestones = sorted((mission.get("milestones") or []), key=_canonical_json)
+    links = sorted((mission.get("links") or []), key=_canonical_json)
+    shape = {
+        "mission_id": str(mission.get("mission_id") or ""),
+        "meta": mission.get("meta") or {},
+        "summary": mission.get("summary") or {},
+        "participants": sorted(str(p) for p in (mission.get("participants") or [])),
+        "milestones": milestones,
+        "links": links,
+    }
+    return hashlib.sha256(_canonical_json(shape).encode("utf-8")).hexdigest()
+
+
+def remember_emitted_mission_projection(ws_id: str, mission: dict) -> str:
+    """Remember that this serve process already emitted this exact projection."""
+    signature = mission_projection_signature(mission)
+    key = (str(ws_id or ""), str(mission.get("mission_id") or ""), signature)
+    with _emitted_projection_lock:
+        _emitted_projections[key] = None
+        _emitted_projections.move_to_end(key)
+        while len(_emitted_projections) > _EMITTED_PROJECTION_LIMIT:
+            _emitted_projections.popitem(last=False)
+    return signature
+
+
+def emitted_mission_projection(ws_id: str, mission: dict) -> bool:
+    """True when this process already emitted exactly this projection."""
+    key = (str(ws_id or ""), str(mission.get("mission_id") or ""), mission_projection_signature(mission))
+    with _emitted_projection_lock:
+        return key in _emitted_projections
+
+
+def reset_emitted_mission_projections() -> None:
+    """Test hook: drop process-local direct-emission dedupe memory."""
+    with _emitted_projection_lock:
+        _emitted_projections.clear()
+
+
+def emit_mission_changed(ws_id: str, mission_id: str, **extra: Any) -> None:
+    """Best-effort mission.updated SSE; absence of the bus is inert."""
+    try:
+        from agents_relay import events as relay_events
+
+        relay_events.emit_mission_updated(
+            {"mission_id": str(mission_id), **extra},
+            workspace=str(ws_id or ""),
+        )
+    except Exception:  # noqa: BLE001 - SSE is fan-out, never write-gating
+        pass
+
+
+def emit_current_mission_changed(conn, ws_id: str, mission_id: str, **extra: Any) -> None:
+    """Emit after a durable write and remember the exact emitted projection.
+
+    The serve-local watcher uses the same process-local memory. Direct HTTP
+    writes therefore stay single-emission, while writes made by a detached
+    process are still bridged by the watcher.
+    """
+    try:
+        mission = mission_store.get_mission(conn, mission_id)
+        if mission is not None:
+            remember_emitted_mission_projection(ws_id, mission)
+    except Exception:  # noqa: BLE001 - projection memory must never gate SSE
+        pass
+    emit_mission_changed(ws_id, mission_id, **extra)
 
 
 class MissionWatchState:

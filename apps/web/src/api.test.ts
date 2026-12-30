@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api, ensureLocalServePort, setAuthExpiredHandler } from "./services/api.ts";
+import { createShareInvite, joinShare } from "./services/shareApi.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
 // Node host: no __TAURI__ → caps.keyring=false → every hub method takes
@@ -154,19 +155,35 @@ test("disconnectHub and revokeHubDevice issue the right DELETEs", async () => {
   }
 });
 
-test("createWsInvite POSTs ws + ttl_sec and returns the pair payload", async () => {
-  const { restore } = stubFetch(async (url, init) => {
-    assert.equal(url, "/v1/ws/invite");
-    const body = JSON.parse(String(init?.body));
-    assert.equal(body.ws, "work");
-    assert.equal(body.ttl_sec, 120);
-    return jsonRes({ ok: true, mode: "ws", code: "ABCD-EFGH", token: "tok", pair_url: "http://h/#pair=tok", expires_in: 120, expires_at: 999, host_id: "host_h", ws: "work" });
+test("createShareInvite POSTs the person id to the workspace people route", async () => {
+  const { calls, restore } = stubFetch(async (url, init) => {
+    assert.equal(url, "/v1/workspaces/work/people");
+    assert.equal(init?.method, "POST");
+    assert.deepEqual(JSON.parse(String(init?.body)), { user_id: "user_1" });
+    return jsonRes({ ok: true, code: "klanker-share:abc123" });
   });
   try {
-    const inv = await api.createWsInvite("work", 120);
-    assert.equal(inv.code, "ABCD-EFGH");
-    assert.equal(inv.pair_url, "http://h/#pair=tok");
-    assert.equal(inv.ws, "work");
+    const inv = await createShareInvite("work", "user_1");
+    assert.equal(inv.ok, true);
+    assert.equal(inv.code, "klanker-share:abc123");
+    assert.equal(calls.length, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("joinShare POSTs the share code to /v1/share/join", async () => {
+  const { calls, restore } = stubFetch(async (url, init) => {
+    assert.equal(url, "/v1/share/join");
+    assert.equal(init?.method, "POST");
+    assert.deepEqual(JSON.parse(String(init?.body)), { code: "klanker-share:abc123" });
+    return jsonRes({ ok: true, workspace: "work" });
+  });
+  try {
+    const joined = await joinShare("klanker-share:abc123");
+    assert.equal(joined.ok, true);
+    assert.equal(joined.workspace, "work");
+    assert.equal(calls.length, 1);
   } finally {
     restore();
   }

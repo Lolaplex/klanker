@@ -13,8 +13,9 @@ credential kind — the user-plane sender ACL is the first, it will not
 be the last — has no truthful post-hoc source.
 
 The redeem response is the one moment the kind is exactly known:
-a ws-invite redeem carries a ws grant and mints `ws_member`; a host
-pairing never carries one and mints the owner-fleet device. That fact
+a host pairing mints the owner-fleet device and never carries a
+workspace grant (the retired ws-invite flow was the counterexample;
+its rows are the legacy ones `share_end` retires at boot). That fact
 must be persisted onto the link row at connect time (`owner_link`),
 or it is gone forever.
 

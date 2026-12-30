@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Archive, Search, Settings2, Share2, UserPlus, X } from "lucide-react";
-import { WorkspaceHosts, WorkspaceRow } from "../types/klanker";
+import { WorkspaceHosts, WorkspaceRow, type TeamManifest } from "../types/klanker";
 import { KlankerMark } from "./KlankerMark";
 import { wsSyncBadge } from "../wsTree";
 import { personaVisibleLabel } from "../firstPersona";
@@ -32,6 +32,10 @@ export interface SessionRow {
   /** Relay-stamped unified-history origin channel (agents-relay). Wins over
    *  the legacy `channel` field when both are present. */
   origin_channel?: string;
+  /** Team persona id for a team chat. */
+  team?: string;
+  /** Agent the chat belongs to. */
+  persona?: string;
 }
 
 export interface PersonaRow {
@@ -41,6 +45,7 @@ export interface PersonaRow {
   unread?: number;
   appearance?: BlockLook;
   avatar?: PersonaPicture | null;
+  team?: TeamManifest;
 }
 
 export interface SessionFocusTarget {
@@ -204,7 +209,7 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
   const iconMode = collapsed && desktopViewport;
 
   const workspaceMenuItems = (w: WorkspaceRow): ContextMenuItem[] => [
-    { id: "new-persona", label: "New Specialist", icon: <UserPlus className="h-3.5 w-3.5" />, onSelect: () => onNewPersona(w.id) },
+    { id: "new-persona", label: "New Agent", icon: <UserPlus className="h-3.5 w-3.5" />, onSelect: () => onNewPersona(w.id) },
     { id: "workspace-settings", label: "Workspace settings", icon: <Settings2 className="h-3.5 w-3.5" />, onSelect: () => onWorkspaceSettings(w.id) },
     { id: "share-invite", label: "Share / Invite", icon: <Share2 className="h-3.5 w-3.5" />, disabled: !onWorkspaceShare, onSelect: () => onWorkspaceShare?.(w.id) },
     { id: "workspace-separator", separator: true },

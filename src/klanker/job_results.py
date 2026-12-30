@@ -18,7 +18,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .jobs import TERMINAL_JOB_STATUSES, finish_job, supervisor_for
+from .jobs import TERMINAL_JOB_STATUSES, finish_job, origin_session_for, supervisor_for
 
 log = logging.getLogger("klanker.job_results")
 
@@ -86,6 +86,45 @@ def forget_origin(ws, task_id: str) -> None:
     (_runs_dir(ws) / str(task_id) / _ORIGIN_FILE).unlink(missing_ok=True)
 
 
+def origin_session_for_job(ws, job: dict[str, Any]) -> str:
+    """Ordering chat of one job, preferring its durable origin card."""
+    task_id = str(job.get("run_id") or "")
+    if task_id:
+        origin = _read(_runs_dir(ws) / task_id / _ORIGIN_FILE)
+        session = str(origin.get("session") or "").strip()
+        if session:
+            return session
+    return str(origin_session_for(job) or "").strip()
+
+
+def open_jobs_for_origin_session(ws, session: str) -> list[dict[str, Any]]:
+    """Open helper jobs ordered by one chat across this host's workspaces."""
+    session = str(session or "").strip()
+    if not session:
+        return []
+    host = getattr(ws, "host", None)
+    try:
+        workspaces = list(host.list_workspaces()) if host is not None else [ws]
+    except Exception:  # noqa: BLE001 - enumeration failure falls back to the target room
+        workspaces = [ws]
+    if not any(str(getattr(row, "id", "") or "") == str(getattr(ws, "id", "") or "") for row in workspaces):
+        workspaces.append(ws)
+    rows: list[dict[str, Any]] = []
+    for room in workspaces:
+        try:
+            jobs = supervisor_for(room).list_runs()
+        except Exception:  # noqa: BLE001 - one unreadable room never hides the rest
+            continue
+        for job in jobs:
+            if not str(job.get("specialist_id") or "").strip():
+                continue
+            if str(job.get("status") or "") in TERMINAL_JOB_STATUSES:
+                continue
+            if origin_session_for_job(room, job) == session:
+                rows.append(job)
+    return rows
+
+
 def result_text(job: dict[str, Any]) -> str:
     for turn in reversed(job.get("turns") or []):
         if isinstance(turn, dict) and turn.get("kind") == "result":
@@ -111,7 +150,7 @@ def _settle_dead(ws, job: dict[str, Any], origin: dict[str, Any]) -> dict[str, A
     ) or job
 
 
-def message_for(jobs: list[dict[str, Any]], wave: int) -> str:
+def message_for(jobs: list[dict[str, Any]], wave: int, wrote: dict[str, str] | None = None) -> str:
     lines = [
         f"{MARK} round {wave}",
         "All jobs of this chat are finished. Check them against the request. If something is "
@@ -120,6 +159,9 @@ def message_for(jobs: list[dict[str, Any]], wave: int) -> str:
     if wave >= max_waves():
         lines.append("This was the last automatic round. Hand out no more work now: tell the "
                      "user where things stand and what you need.")
+    if wrote:
+        lines.append("person_wrote is what the user told that helper directly. It replaces what you had "
+                     "ordered there, so do not correct it back.")
     for job in jobs:
         head = {
             "task_id": str(job.get("run_id") or ""),
@@ -127,6 +169,9 @@ def message_for(jobs: list[dict[str, Any]], wave: int) -> str:
             "status": str(job.get("status") or ""),
             "title": str(job.get("title") or ""),
         }
+        said = (wrote or {}).get(head["task_id"])
+        if said:
+            head["person_wrote"] = said[:1000]
         text = result_text(job).strip()
         if len(text) > _RESULT_CAP:
             text = text[:_RESULT_CAP] + f"\n(cut; job.status {head['task_id']} has the rest)"
@@ -169,6 +214,11 @@ def deliver_ready(host, send) -> int:
                 continue
             job = supervisor.get_run(path.parent.name) or {"run_id": path.parent.name, "status": "failed"}
             job = _settle_dead(ws, job, origin)
+            if str(job.get("status") or "") in TERMINAL_JOB_STATUSES:
+                from .jobs import continue_queued
+
+                if continue_queued(host, ws, job, origin):
+                    continue
             key = (str(origin.get("workspace") or ""), str(origin["session"]))
             chats.setdefault(key, []).append((ws, origin, job))
     woken = 0
@@ -180,7 +230,8 @@ def deliver_ready(host, send) -> int:
         # The user stopped them all: nothing to report back.
         if any(job.get("status") != "canceled" for _w, _o, job in rows):
             wave = max(int(row[1].get("wave") or 1) for row in rows)
-            status = send(origin, message_for([job for _w, _o, job in rows], wave))
+            wrote = {str(row["task_id"]): str(row["person_wrote"]) for _w, row, _j in rows if row.get("person_wrote")}
+            status = send(origin, message_for([job for _w, _o, job in rows], wave, wrote))
             if status != 200:
                 if status not in (0, 409, 503):
                     log.error("job results for %s refused: HTTP %s", session, status)
@@ -263,3 +314,15 @@ class ResultDelivery:
                 continue_due(self._host, self._paced_send)
             except Exception:  # noqa: BLE001
                 log.exception("continuing after a limit failed")
+            try:
+                from .chat_orders import deliver_due
+
+                deliver_due(self._host, self._paced_send)
+            except Exception:  # noqa: BLE001
+                log.exception("chat order delivery failed")
+            try:
+                from .msgsync import project_uncovered
+
+                project_uncovered(self._host)
+            except Exception:  # noqa: BLE001
+                log.exception("messages could not be projected")

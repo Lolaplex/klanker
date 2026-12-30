@@ -201,7 +201,7 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
     }
   });
 
-  it("opens the workspace context menu with specialist and lifecycle actions", async () => {
+  it("opens the workspace context menu with agent and lifecycle actions", async () => {
     const r = await renderList();
     try {
       const expanded = document.querySelector("aside") as HTMLElement;
@@ -211,10 +211,10 @@ describe("W9A sidebar rail, row menus, rename and focus", () => {
       });
       const menu = document.querySelector('[data-testid="context-menu"]') as HTMLElement;
       assert.ok(menu, "workspace context menu missing");
-      for (const label of ["New Specialist", "Workspace settings", "Share / Invite", "Archive workspace"]) {
-        assert.ok((menu.textContent || "").includes(label), `workspace menu missing ${label}`);
+      for (const id of ["new-persona", "workspace-settings", "share-invite", "archive-workspace"]) {
+        assert.ok(menu.querySelector(`[data-menu-item="${id}"]`), `workspace menu missing ${id}`);
       }
-      assert.ok(!(menu.textContent || "").includes("New chat"), "workspace menu still offers legacy new-chat");
+      assert.equal(menu.querySelector('[data-menu-item="new-chat"]'), null, "workspace menu still offers legacy new-chat");
       await act(async () => key("Escape"));
     } finally {
       r.unmount();

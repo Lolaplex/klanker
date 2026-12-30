@@ -132,11 +132,22 @@ describe("W26 FirstPersonaCard create mode derives the id in the background", ()
 });
 
 describe("W26 workspace dialog, join tab", () => {
-  it("redeems a pasted ws invite link through hub connect", async () => {
+  const submitJoin = async () => {
+    const button = document.querySelector('form button[type="submit"]') as HTMLButtonElement;
+    assert.ok(button, "join submit missing");
+    await act(async () => {
+      button.click();
+      await new Promise((res) => setTimeout(res, 20));
+    });
+  };
+
+  it("redeems a klanker-share code through the share join route, reports the workspace, and closes", async () => {
+    const code = "klanker-share:abc123";
     let joined: string | null = null;
-    const stub = stubFetch((url) => {
-      if (url.includes("/v1/hub/connect")) {
-        return jsonRes({ ok: true, hub_id: "hub-1", device_id: "dev-1", ws: "shared-ws", connected: true });
+    let closeCalls = 0;
+    const stub = stubFetch((url, init) => {
+      if (url === "/v1/share/join" && (init?.method || "").toUpperCase() === "POST") {
+        return jsonRes({ ok: true, workspace: "shared-ws" });
       }
       return jsonRes({ ok: true });
     });
@@ -145,7 +156,9 @@ describe("W26 workspace dialog, join tab", () => {
         instance: inst,
         initialTab: "join",
         open: true,
-        onClose: () => {},
+        onClose: () => {
+          closeCalls += 1;
+        },
         onJoined: (ws) => {
           joined = ws;
         },
@@ -153,71 +166,65 @@ describe("W26 workspace dialog, join tab", () => {
     );
     try {
       await act(async () => {
-        setInput('input[aria-label="Invite link"]', "https://klanker.example.com/#ws=shared-ws&pair=abcd1234efgh");
+        setInput('input[aria-label="Invitation code"]', code);
       });
-      const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Join workspace");
-      assert.ok(button, "join button missing");
-      await act(async () => {
-        button.click();
-        await new Promise((res) => setTimeout(res, 20));
-      });
-      const post = stub.calls.find((call) => call.url.includes("/v1/hub/connect"));
-      assert.ok(post, "no hub connect call");
-      const body = JSON.parse(String(post.init?.body || "{}"));
-      assert.equal(body.url, "https://klanker.example.com");
-      assert.equal(body.code, "abcd1234efgh");
-      assert.equal(body.hub_label, undefined, "invite redeem must not overwrite the remote machine name with its URL");
-      assert.equal(joined, "shared-ws");
-      assert.ok(r.html().includes("guest member"), "success copy missing");
+      await submitJoin();
+      const post = await until(
+        () => stub.calls.find((call) => call.url === "/v1/share/join"),
+        "the share join POST"
+      );
+      assert.equal((post.init?.method || "").toUpperCase(), "POST");
+      assert.deepEqual(JSON.parse(String(post.init?.body || "{}")), { code });
+      await until(() => joined === "shared-ws" && closeCalls === 1, "the join callback and close");
     } finally {
       stub.restore();
       r.unmount();
     }
   });
 
-  it("refuses input that is neither a link nor code@host", async () => {
-    const stub = stubFetch(() => jsonRes({ ok: true }));
-    const r = await renderInDom(React.createElement(AddWorkspaceModal, { instance: inst, initialTab: "join", open: true, onClose: () => {} }));
-    try {
-      await act(async () => {
-        setInput('input[aria-label="Invite link"]', "not a link");
-      });
-      const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Join workspace");
-      await act(async () => {
-        button?.click();
-        await new Promise((res) => setTimeout(res, 20));
-      });
-      assert.equal(stub.calls.filter((c) => c.url.includes("/v1/hub/connect")).length, 0, "redeem fired for garbage input");
-      assert.ok(r.html().includes("paste the full invite link"), "guidance copy missing");
-    } finally {
-      stub.restore();
-      r.unmount();
+  it("refuses garbage and legacy workspace pair links before any join request", async () => {
+    for (const pasted of ["not a link", "https://klanker.example.com/#ws=shared-ws&pair=abcd1234efgh"]) {
+      const stub = stubFetch(() => jsonRes({ ok: true }));
+      const r = await renderInDom(
+        React.createElement(AddWorkspaceModal, { instance: inst, initialTab: "join", open: true, onClose: () => {} })
+      );
+      try {
+        await act(async () => {
+          setInput('input[aria-label="Invitation code"]', pasted);
+        });
+        await submitJoin();
+        await until(() => document.querySelector('[role="alert"]'), "the invalid-code alert");
+        assert.equal(stub.calls.filter((call) => call.url === "/v1/share/join").length, 0, "share join fired for invalid input");
+        assert.equal(stub.calls.length, 0, "invalid input caused a network call");
+      } finally {
+        stub.restore();
+        r.unmount();
+      }
     }
   });
 
-  it("parses the typed code@host form too", async () => {
-    const stub = stubFetch((url) => {
-      if (url.includes("/v1/hub/connect")) return jsonRes({ ok: true, ws: "shared-ws" });
-      return jsonRes({ ok: true });
-    });
-    const r = await renderInDom(React.createElement(AddWorkspaceModal, { instance: inst, initialTab: "join", open: true, onClose: () => {} }));
-    try {
-      await act(async () => {
-        setInput('input[aria-label="Invite link"]', "ABCD-1234@klanker.example.com");
+  it("surfaces server refusals as alerts without the numeric status prefix", async () => {
+    for (const status of [403, 400]) {
+      const stub = stubFetch((url) => {
+        if (url === "/v1/share/join") return new Response("invite refused", { status });
+        return jsonRes({ ok: true });
       });
-      const button = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Join workspace");
-      await act(async () => {
-        button?.click();
-        await new Promise((res) => setTimeout(res, 20));
-      });
-      const post = stub.calls.find((call) => call.url.includes("/v1/hub/connect"));
-      assert.ok(post, "no hub connect call for code@host");
-      const body = JSON.parse(String(post.init?.body || "{}"));
-      assert.equal(body.url, "https://klanker.example.com");
-      assert.equal(body.code, "ABCD-1234");
-    } finally {
-      stub.restore();
-      r.unmount();
+      const r = await renderInDom(
+        React.createElement(AddWorkspaceModal, { instance: inst, initialTab: "join", open: true, onClose: () => {} })
+      );
+      try {
+        await act(async () => {
+          setInput('input[aria-label="Invitation code"]', "klanker-share:refused");
+        });
+        await submitJoin();
+        const alert = await until(() => document.querySelector('[role="alert"]'), "the refusal alert");
+        assert.ok((alert.textContent || "").trim(), "empty refusal alert");
+        assert.doesNotMatch(alert.textContent || "", /^\s*\d{3}\b/, "numeric status prefix leaked into the alert");
+        assert.ok(stub.calls.some((call) => call.url === "/v1/share/join"), "share join did not fire");
+      } finally {
+        stub.restore();
+        r.unmount();
+      }
     }
   });
 });

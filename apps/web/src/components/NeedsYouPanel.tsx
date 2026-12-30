@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { t as tr } from "../i18n";
+import { optionLabel, serverText } from "../serverText";
 import { Inbox, Check, X, Clock, MessageSquare } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
-import { actOnNeedsYou, listNeedsYou, type NeedsYouItem } from "../services/needsYouApi";
+import { api } from "../services/api";
+import { actOnNeedsYou, listNeedsYou, type NeedsYouAction, type NeedsYouItem, type NeedsYouWorkingRow } from "../services/needsYouApi";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 
 const bellBtn =
@@ -27,24 +29,33 @@ export interface NeedsYouQueueController {
   items: NeedsYouItem[];
   openItems: NeedsYouItem[];
   visible: NeedsYouItem[];
+  working: NeedsYouWorkingRow[];
   error: string | null;
   busy: string;
   refresh: () => Promise<void>;
-  act: (item: NeedsYouItem, action: "approve" | "reject" | "snooze" | "reply", body?: Record<string, unknown>) => Promise<void>;
+  act: (item: NeedsYouItem, action: NeedsYouAction, body?: Record<string, unknown>) => Promise<void>;
 }
 
 /** Self-refreshing human-in-the-loop queue controller. Kept separate from
  *  the popover chrome so both the legacy direct panel and the unified
  *  Attention Center render the exact same action surface. */
-export function useNeedsYouQueue(instance: KlankerInstance): NeedsYouQueueController {
+export function useNeedsYouQueue(instance: KlankerInstance | null): NeedsYouQueueController {
   const [items, setItems] = useState<NeedsYouItem[]>([]);
+  const [working, setWorking] = useState<NeedsYouWorkingRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
 
   const refresh = useCallback(async () => {
+    if (!instance) {
+      setItems([]);
+      setWorking([]);
+      setError(null);
+      return;
+    }
     try {
       const rows = await listNeedsYou(instance);
-      setItems(rows);
+      setItems(rows.items);
+      setWorking(rows.working);
       setError(null);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
@@ -53,14 +64,23 @@ export function useNeedsYouQueue(instance: KlankerInstance): NeedsYouQueueContro
 
   useEffect(() => {
     void refresh();
+    if (!instance) return;
     const t = window.setInterval(() => void refresh(), 30_000);
     return () => window.clearInterval(t);
-  }, [refresh]);
+  }, [instance, refresh]);
 
-  const act = useCallback(async (item: NeedsYouItem, action: "approve" | "reject" | "snooze" | "reply", body: Record<string, unknown> = {}) => {
+  const act = useCallback(async (item: NeedsYouItem, action: NeedsYouAction, body: Record<string, unknown> = {}) => {
+    if (!instance) {
+      setError("no instance selected.");
+      return;
+    }
     setBusy(`${item.id}:${action}`);
     try {
-      await actOnNeedsYou(instance, item.id, action, body);
+      if (item.approval_id && (action === "approve" || action === "reject")) {
+        await api.resolveApproval(instance, item.approval_id, action === "approve");
+      } else {
+        await actOnNeedsYou(instance, item.id, action, body);
+      }
       await refresh();
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
@@ -75,16 +95,117 @@ export function useNeedsYouQueue(instance: KlankerInstance): NeedsYouQueueContro
     [items]
   );
 
-  return { items, openItems, visible, error, busy, refresh, act };
+  return { items, openItems, visible, working, error, busy, refresh, act };
+}
+
+function QueueButton({ testid, disabled, onClick, children }: {
+  testid: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button" className={actionBtn} disabled={disabled} onClick={onClick} data-testid={testid}>
+      {children}
+    </button>
+  );
 }
 
 /** Action-required queue content without trigger/popover chrome. Test ids
  *  intentionally match the original NeedsYouPanel rows so existing operator
  *  flows keep one contract regardless of which attention shell mounts them. */
-export function NeedsYouQueue({ queue }: { queue: NeedsYouQueueController }) {
+export function NeedsYouQueue({ queue, onOpenChat }: {
+  queue: NeedsYouQueueController;
+  onOpenChat?: (workspace: string, session: string) => void;
+}) {
   const [replyFor, setReplyFor] = useState("");
   const [replyText, setReplyText] = useState("");
   const { visible, error, busy, act } = queue;
+
+  const sendReply = (item: NeedsYouItem, note: string) => {
+    void act(item, "reply", { note });
+    setReplyFor("");
+    setReplyText("");
+  };
+
+  const actionRow = (item: NeedsYouItem) => {
+    const disabled = busy !== "";
+    if (item.type === "question") {
+      const options = Array.isArray(item.options) ? item.options.filter((option) => option.trim()) : [];
+      return (
+        <>
+          {options.map((option, index) => (
+            <QueueButton
+              key={`${option}-${index}`}
+              testid={`needsyou-reply-${item.id}`}
+              disabled={disabled}
+              onClick={() => sendReply(item, option)}
+            >
+              {optionLabel(option, item.text)}
+            </QueueButton>
+          ))}
+          <QueueButton testid={`needsyou-answer-${item.id}`} disabled={disabled} onClick={() => setReplyFor(item.id)}>
+            <MessageSquare className="h-3 w-3" /> {tr("Answer")}
+          </QueueButton>
+          <QueueButton testid={`needsyou-dismiss-${item.id}`} disabled={disabled} onClick={() => void act(item, "dismiss")}>
+            <X className="h-3 w-3" /> {tr("Dismiss")}
+          </QueueButton>
+        </>
+      );
+    }
+    if (item.type === "failed" || item.type === "limit") {
+      return (
+        <>
+          <QueueButton testid={`needsyou-retry-${item.id}`} disabled={disabled} onClick={() => void act(item, "retry")}>
+            <Check className="h-3 w-3" /> {item.type === "failed" ? tr("Try again") : tr("Continue")}
+          </QueueButton>
+          <QueueButton testid={`needsyou-dismiss-${item.id}`} disabled={disabled} onClick={() => void act(item, "dismiss")}>
+            <X className="h-3 w-3" /> {tr("Dismiss")}
+          </QueueButton>
+        </>
+      );
+    }
+    if (item.approval_id) {
+      return (
+        <>
+          <QueueButton testid={`needsyou-approve-${item.id}`} disabled={disabled} onClick={() => void act(item, "approve")}>
+            <Check className="h-3 w-3" /> {tr("Allow")}
+          </QueueButton>
+          <QueueButton testid={`needsyou-reject-${item.id}`} disabled={disabled} onClick={() => void act(item, "reject")}>
+            <X className="h-3 w-3" /> {tr("Deny")}
+          </QueueButton>
+        </>
+      );
+    }
+    if (item.type === "budget") {
+      return (
+        <>
+          <QueueButton testid={`needsyou-approve-${item.id}`} disabled={disabled} onClick={() => void act(item, "approve")}>
+            <Check className="h-3 w-3" /> {tr("Allow more")}
+          </QueueButton>
+          <QueueButton testid={`needsyou-reject-${item.id}`} disabled={disabled} onClick={() => void act(item, "reject")}>
+            <X className="h-3 w-3" /> {tr("Stop")}
+          </QueueButton>
+        </>
+      );
+    }
+    return (
+      <>
+        <QueueButton testid={`needsyou-approve-${item.id}`} disabled={disabled} onClick={() => void act(item, "approve")}>
+          <Check className="h-3 w-3" /> {tr("approve")}
+        </QueueButton>
+        <QueueButton testid={`needsyou-reject-${item.id}`} disabled={disabled} onClick={() => void act(item, "reject")}>
+          <X className="h-3 w-3" /> {tr("reject")}
+        </QueueButton>
+        <QueueButton testid={`needsyou-snooze-${item.id}`} disabled={disabled} onClick={() => void act(item, "snooze")}>
+          <Clock className="h-3 w-3" /> {tr("snooze")}
+        </QueueButton>
+        <QueueButton testid={`needsyou-reply-${item.id}`} disabled={disabled} onClick={() => setReplyFor(item.id)}>
+          <MessageSquare className="h-3 w-3" /> {tr("reply")}
+        </QueueButton>
+      </>
+    );
+  };
 
   return (
     <div className="flex min-h-0 flex-col font-mono text-[11px]" data-testid="needsyou-panel">
@@ -103,11 +224,25 @@ export function NeedsYouQueue({ queue }: { queue: NeedsYouQueueController }) {
           <div key={`${item.workspace}:${item.id}`} className="border-b border-subtle px-3 py-2" data-testid={`needsyou-item-${item.id}`}>
             <div className="flex items-center gap-2">
               <span className="rounded border border-subtle bg-elevated px-1 text-[9px] uppercase tracking-wider text-ink-muted">
-                {item.type}
+                {tr(`needsYouType.${item.type}`, item.type)}
               </span>
-              <span className="flex-1 truncate text-ink-primary">{item.title}</span>
+              {item.session && onOpenChat ? (
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-ink-primary"
+                  onClick={() => onOpenChat(item.workspace || "", item.session || "")}
+                  data-testid={`needsyou-open-chat-${item.id}`}
+                >
+                  {item.title}
+                </button>
+              ) : (
+                <span className="flex-1 truncate text-ink-primary">{item.title}</span>
+              )}
               <span className="text-[9px] text-ink-dim">{relTime(item.created_at)}</span>
             </div>
+            {item.text && (
+              <div className="mt-1 line-clamp-3 text-[10px] text-ink-secondary" data-testid={`needsyou-text-${item.id}`}>{serverText(item.text)}</div>
+            )}
             {item.recommended_action && (
               <div className="mt-1 text-[10px] text-ink-secondary">{item.recommended_action}</div>
             )}
@@ -127,55 +262,14 @@ export function NeedsYouQueue({ queue }: { queue: NeedsYouQueueController }) {
                   type="button"
                   className={actionBtn}
                   disabled={!replyText.trim() || busy !== ""}
-                  onClick={() => {
-                    void act(item, "reply", { note: replyText.trim() });
-                    setReplyFor("");
-                    setReplyText("");
-                  }}
+                  onClick={() => sendReply(item, replyText.trim())}
                   data-testid={`needsyou-reply-send-${item.id}`}
                 >
-                  send
+                  {tr("send")}
                 </button>
               </div>
             ) : (
-              <div className="mt-2 flex items-center gap-1">
-                <button
-                  type="button"
-                  className={actionBtn}
-                  disabled={busy !== ""}
-                  onClick={() => void act(item, "approve")}
-                  data-testid={`needsyou-approve-${item.id}`}
-                >
-                  <Check className="h-3 w-3" /> approve
-                </button>
-                <button
-                  type="button"
-                  className={actionBtn}
-                  disabled={busy !== ""}
-                  onClick={() => void act(item, "reject")}
-                  data-testid={`needsyou-reject-${item.id}`}
-                >
-                  <X className="h-3 w-3" /> reject
-                </button>
-                <button
-                  type="button"
-                  className={actionBtn}
-                  disabled={busy !== ""}
-                  onClick={() => void act(item, "snooze")}
-                  data-testid={`needsyou-snooze-${item.id}`}
-                >
-                  <Clock className="h-3 w-3" /> snooze
-                </button>
-                <button
-                  type="button"
-                  className={actionBtn}
-                  disabled={busy !== ""}
-                  onClick={() => setReplyFor(item.id)}
-                  data-testid={`needsyou-reply-${item.id}`}
-                >
-                  <MessageSquare className="h-3 w-3" /> reply
-                </button>
-              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-1">{actionRow(item)}</div>
             )}
           </div>
         ))}

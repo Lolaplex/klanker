@@ -448,7 +448,6 @@ def spoke_hosts(ws_id: str) -> dict | None:
         pass
     if sync_policy != "local" and not sync_rejected and sync_state == "offline"             and _channel_connected(hub_id):
         sync_state = "bootstrapping"
-    share_meta = _workspace_share_meta(host, ws) if ws_id else {"shared_externally": False, "shared_member_count": 0}
     out = {"ok": True, "workspace": ws_id, "sync_policy": sync_policy,
            "owner": owner, "default_host": default_host,
            "hub_offline": False, "self_device_id": own_device_id,
@@ -456,8 +455,7 @@ def spoke_hosts(ws_id: str) -> dict | None:
            "peers_synthesized": synthesized,
            "peers_degraded": peers_degraded,
            "pending_collisions": pending_collisions,
-           "sync_state": sync_state,
-           **share_meta}
+           "sync_state": sync_state}
     if sync_rejected:
         out["sync_rejected"] = True
         out["sync_error"] = sync_error
@@ -516,8 +514,8 @@ def hub_mark_owner(hub_id: str) -> dict:
 
     This is deliberately narrow: the command exists because pre-marker rows
     are unknowable post hoc, not because credential kind is negotiable. A row
-    already marked ``owner_link: false`` is redeem-time proof of a ws_member
-    guest credential and is never rewritten; only missing/malformed markers
+    already marked ``owner_link: false`` is redeem-time proof of a non-owner
+    credential and is never rewritten; only missing/malformed markers
     may be asserted by the operator.
     """
     from .usersync import owner_link_state
@@ -533,7 +531,7 @@ def hub_mark_owner(hub_id: str) -> dict:
         return {
             "ok": False,
             "error": (
-                f"hub {hub_id} is marked as a ws_member credential; "
+                f"hub {hub_id} is marked as a non-owner credential; "
                 "refusing to assert owner_link"
             ),
             "status": 409,
@@ -565,10 +563,8 @@ def hub_mark_owner(hub_id: str) -> dict:
 def _parse_connect(body: dict) -> tuple[str, str]:
     """(hub_url, code) from a pair URL or bare url+code fields.
 
-    Fragment shapes minted by pairing.py: ``#pair=<code>``,
-    ``#kind=remote&pair=<code>`` and ``#kind=ws&ws=<id>&pair=<code>``
-    (ws invite — the ws id rides inside the token, the code is what we
-    redeem)."""
+    Fragment shapes minted by pairing.py: ``#pair=<code>`` and
+    ``#kind=remote&pair=<code>``."""
     url = str(body.get("url") or "").strip().rstrip("/")
     code = str(body.get("code") or body.get("token") or "").strip()
     frag = urllib.parse.urlparse(url).fragment
@@ -649,37 +645,21 @@ def hub_connect(body: dict) -> dict:
         if rollback_error:
             out["rollback_error"] = rollback_error
         return out
-    ws_grant = str(row.get("ws") or "")
     hub_id = str(row.get("hub_id") or "")
     warnings: list[str] = []
     if hub_id:
-        # Persist the credential kind on the link row: a ws-invite redeem
-        # mints a ws_member device, a host pairing mints an owner-fleet
-        # device. User-plane sync must only ever flow over owner links —
-        # the marker is the spoke-side evidence (the spoke's own registry
-        # does not know its own role). Legacy rows without the marker are
-        # ambiguous and stay excluded until an explicit operator assertion
-        # or a fresh redeem supplies credential-kind evidence.
+        # Pairing only mints owner-fleet host credentials. Persist that
+        # credential kind on the link row so user-plane sync can trust it;
+        # legacy rows without the marker remain ambiguous until repaired.
         try:
             rows = _hub_rows()
             if hub_id in rows:
-                rows[hub_id]["owner_link"] = not ws_grant
+                rows[hub_id]["owner_link"] = True
                 _write_hub_rows(rows)
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"owner_link marker write failed: {exc}")
             log.warning("hub %s owner_link marker write failed: %s",
                         hub_id, exc)
-    if ws_grant and hub_id:
-        # The redeem itself is the user's explicit adoption consent. Record
-        # it before the live channel can race the first ws:announce.
-        try:
-            from .wssync import record_pending_adopt
-
-            record_pending_adopt(hub_id, ws_grant)
-        except Exception as exc:  # noqa: BLE001
-            warnings.append(f"pending adopt record failed: {exc}")
-            log.warning("ws %s pending adopt record failed: %s",
-                        ws_grant, exc)
     rt = _runtime()
     attach_error = ""
     if rt is not None:
@@ -696,10 +676,9 @@ def hub_connect(body: dict) -> dict:
         warnings.append(f"connected-state probe failed: {exc}")
     out = {"ok": True, "hub_id": row.get("hub_id"),
            "device_id": row.get("device_id"),
-           "ws": row.get("ws") or "",
            "reused": bool(row.get("reused")),
            "connected": connected}
-    if not ws_grant and hub_id and not bool(body.get("no_auto_flip")):
+    if hub_id and not bool(body.get("no_auto_flip")):
         local_adv = str(body.get("local_advertised_url") or "").strip().rstrip("/")
         if local_adv:
             try:
@@ -1202,15 +1181,6 @@ def ws_policy_changed(ws_id: str) -> None:
             policy = str(getattr(ws, "sync_policy", "local")
                          or "local").strip().lower()
             if policy != "local":
-                # A pending collision is the desired share state the user
-                # just opted into. Apply it BEFORE ownership normalization:
-                # otherwise normalization would claim the foreign-owned
-                # share for this device and the hub would correctly refuse
-                # the resulting non-owner announce.
-                rt0 = _runtime()
-                if rt0 is not None:
-                    rt0.adopt_pending_collision(ws_id)
-                ws = host.workspace(ws_id)
                 _hid, hub_row = _connected_hub_row()
                 own = str((hub_row or {}).get("device_id") or "")
                 ex = dict(getattr(ws, "execution", None) or {})
@@ -1254,112 +1224,6 @@ def workspace_adopt(ws_id: str, body: dict | None = None) -> dict:
                 "status": 409}
     return {"ok": False, "workspace": ws_id,
             "error": "no pending collision", "status": 404}
-
-
-def ws_invite_proxy(ws_id: str, ttl_sec: int = 86400) -> dict | None:
-    """Mint a workspace guest invite through the paired hub.
-
-    ``None`` means this process is itself a hub (the local relay route can
-    mint directly). On a spoke the local relay must never invent a loopback
-    invite URL: ownership is announced upstream first, then the hub mints a
-    reachable pair URL under the spoke's device credential.
-    """
-    rows = _hub_rows()
-    if not rows:
-        return None
-    hub_id, row = _connected_hub_row()
-    if not hub_id or not row:
-        return None
-    own = str(row.get("device_id") or "")
-    if not own:
-        return {"ok": False, "error": "hub link has no device_id",
-                "status": 502}
-    try:
-        from agents_workspace import Host
-
-        host = Host.from_env()
-        if not host.workspace_exists(ws_id):
-            return {"ok": False, "error": "unknown workspace", "status": 404}
-        ws = host.workspace(ws_id)
-    except Exception:  # noqa: BLE001
-        return {"ok": False, "error": "unknown workspace", "status": 404}
-    ex = dict(getattr(ws, "execution", None) or {})
-    prev_exec = dict(ex)
-    owner = str(ex.get("owner") or "")
-    prev_owner = owner
-    local_host = str(host.host_id() or "")
-    if owner not in ("", local_host, own, hub_id):
-        return {"ok": False, "error": "not the workspace owner",
-                "status": 403}
-    members = set(getattr(ws, "sync_hosts", None) or ()) | {own}
-    # The server keeps a workspace it runs the schedules for.
-    ex["owner"] = owner = hub_id if owner == hub_id else own
-    try:
-        policy = str(getattr(ws, "sync_policy", "local")
-                     or "local").strip().lower()
-        host.update_workspace(
-            ws_id,
-            sync_policy=policy if policy in ("synced", "shared") else "synced",
-            sync_hosts=sorted(members), execution=ex)
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False,
-                "error": f"workspace policy update failed: {exc}",
-                "status": 500}
-    from agents_relay.channel_client import hub_token
-
-    token = hub_token(hub_id)
-    if not token:
-        return {"ok": False, "error": "no device token for hub",
-                "status": 502}
-    try:
-        from .wshare import _post_ws_announce
-        from .wssync import (_effective_policy, _metadata_payload_fields,
-                             _workspace_metadata)
-
-        ws = host.workspace(ws_id)  # refresh post policy/owner writes
-        payload = {
-            "ws": ws_id,
-            "label": str(getattr(ws, "label", "") or ""),
-            "owner": owner,
-            "sync_hosts": sorted(members),
-            "sync_policy": _effective_policy(ws),
-            **_metadata_payload_fields(_workspace_metadata(ws)),
-            "seq": int(time.time() * 1000),
-        }
-        origin = str(getattr(ws, "origin_host_id", "") or "")
-        if origin:
-            payload["origin_host_id"] = origin
-        _post_ws_announce(row, own, token, payload)
-    except Exception as exc:  # noqa: BLE001
-        try:
-            from .wshare import _restore_preinvite_owner
-            _restore_preinvite_owner(host, ws_id, prev_exec, prev_owner)
-        except Exception:  # noqa: BLE001
-            pass
-        return {"ok": False,
-                "error": f"ownership announce failed: {exc}",
-                "status": 502}
-    status, payload = _http_json(
-        str(row["hub_url"]).rstrip("/") + "/v1/ws/invite",
-        token=token, device_id=own, method="POST",
-        body={"ws": ws_id, "ttl_sec": ttl_sec}, timeout=15.0)
-    if status == 0:
-        try:
-            from .wshare import _restore_preinvite_owner
-            _restore_preinvite_owner(host, ws_id, prev_exec, prev_owner)
-        except Exception:  # noqa: BLE001
-            pass
-        return {"ok": False, "error": "hub unreachable", "status": 502}
-    if 200 <= status < 300:
-        return payload
-    try:
-        from .wshare import _restore_preinvite_owner
-        _restore_preinvite_owner(host, ws_id, prev_exec, prev_owner)
-    except Exception:  # noqa: BLE001
-        pass
-    return {"ok": False,
-            "error": str(payload.get("error") or f"hub invite http {status}"),
-            "status": status}
 
 
 # --- ``/v1/klanker/*`` dashboard surface -------------------------------------
@@ -2027,9 +1891,9 @@ def _validate_user_sync_hosts(value) -> list[str]:
     The paired-device registry role is the primary proof that a device is a
     compute host. A spoke's own device id in an explicitly owner-marked hub
     link is equally strong evidence: the marker was written only when redeem
-    proved the pairing was not a ws invite, and reconcile already relies on
-    that id for user-plane upload. Unknown, legacy-unmarked, ws_member, and
-    client devices all fail closed — a user-plane ACL must never be widened
+    proved the pairing was owner-fleet, and reconcile already relies on that
+    id for user-plane upload. Unknown, legacy-unmarked, non-owner, and client
+    devices all fail closed — a user-plane ACL must never be widened
     on a guess.
     """
     if value is None:
@@ -2736,7 +2600,6 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
                 if str(body.get("workspace") or "").strip()
                 else None,
                 scope=str(body.get("scope") or "workspace"),
-                mission_id=str(body.get("mission_id") or ""),
                 specialist_id=str(body.get("specialist_id") or ""),
             )
         except ValueError as exc:
@@ -3097,12 +2960,10 @@ def _member_profile_route(h: Any, method: str, path: str,
                           query: dict[str, str]) -> None:
     """``GET|PUT /v1/workspaces/<ws>/members/<id|self>/profile``.
 
-    Bounded member speaker cards are collaboration metadata.  A ws guest may
-    read/write only its own card; host devices and operator credentials may
-    manage any card.  Client devices have neither operator nor guest-member
-    authority on this surface.
+    Bounded member speaker cards are collaboration metadata. Host devices
+    and operator credentials may manage cards; other device roles are denied.
     """
-    from agents_relay.http_adapter import _check_secret, _ws_member_gate
+    from agents_relay.http_adapter import _check_secret
 
     if not _check_secret(h, h.relay_secret, query):
         h.send_error(401, "unauthorized")
@@ -3126,12 +2987,7 @@ def _member_profile_route(h: Any, method: str, path: str,
     kind = str(ctx.get("kind") or "")
     if kind == "device":
         role = str(ctx.get("role") or "")
-        if role == "ws_member":
-            reason = _ws_member_gate(ctx, method, path, parts, query)
-            if reason:
-                h.send_error(403, reason)
-                return
-        elif role != "host":
+        if role != "host":
             h.send_error(403, "device role cannot manage member profiles")
             return
     rows = read_members(ws)
@@ -3141,10 +2997,6 @@ def _member_profile_route(h: Any, method: str, path: str,
         if not member_id:
             h.send_error(404, "authenticated caller has no member binding")
             return
-    if kind == "device" and str(ctx.get("role") or "") == "ws_member" \
-            and member_id != str(ctx.get("device_id") or ""):
-        h.send_error(403, "workspace guests can only manage their own member profile")
-        return
     row = next((m for m in rows if str(m.get("id") or "") == member_id), None)
     if row is None:
         h.send_error(404, "unknown workspace member")
@@ -3188,50 +3040,6 @@ def _member_profile_route(h: Any, method: str, path: str,
          "profile": dict(updated.get("profile") or {})},
         200,
     )
-
-
-def _ws_invite_proxy_route(h: Any) -> bool:
-    """Spoke compatibility route for relays predating ws_invite_proxy_fn.
-
-    Klanker's mgmt graft runs inside the spoke relay, so it can intercept the
-    local mint request before the legacy in-process pairing implementation
-    would mint an unreachable loopback code. Authorization mirrors the relay
-    route: operator/admin or the owner device itself; foreign device tokens
-    never ride the spoke's stored owner credential.
-    """
-    ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
-    kind = str(ctx.get("kind") or "")
-    caller = str(ctx.get("device_id") or "")
-    if kind in ("admin", "cookie"):
-        caller = "__admin__"
-    elif kind != "device":
-        h.send_error(401, "unauthorized")
-        return True
-    rows = _hub_rows()
-    own = ""
-    if rows:
-        _hid, row = _connected_hub_row()
-        own = str((row or {}).get("device_id") or "")
-    if kind == "device" and caller != own:
-        h.send_error(403, "not the workspace owner")
-        return True
-    body = h._read_json()
-    if body is None:
-        return True
-    ws_id = str(body.get("ws") or "").strip()
-    if not ws_id:
-        h.send_error(400, "missing workspace id")
-        return True
-    try:
-        ttl = int(body.get("ttl_sec") or 86400)
-    except (TypeError, ValueError):
-        ttl = 86400
-    out = ws_invite_proxy(ws_id, ttl_sec=ttl)
-    if out is None:
-        return False
-    status = int(out.get("status") or (200 if out.get("ok") else 502))
-    h._write_json(out, status)
-    return True
 
 
 # --- plugin dist statics: ``/plugins/<id>/dist/*`` -------------------------
@@ -3411,7 +3219,7 @@ def _notification_create_route(h: Any, path: str, query: dict[str, str]) -> None
     before relay's legacy ``workspace implies workspace-scope`` default, so a
     solo-workspace owner alert remains user-plane.
     """
-    from agents_relay.http_adapter import _check_secret, _ws_allowed
+    from agents_relay.http_adapter import _check_secret
     from agents_relay.turn import valid_id
 
     if not _check_secret(h, h.relay_secret, query):
@@ -3432,9 +3240,6 @@ def _notification_create_route(h: Any, path: str, query: dict[str, str]) -> None
     if ws_ref and not valid_id(ws_ref):
         h.send_error(400, f"invalid workspace id: {ws_ref!r}")
         return
-    if not _ws_allowed(h._auth_ctx(), ws_ref):
-        h.send_error(403, "workspace not in allowlist")
-        return
     title = str(body.get("title") or "").strip()
     if not title:
         h.send_error(400, "title is required")
@@ -3446,9 +3251,6 @@ def _notification_create_route(h: Any, path: str, query: dict[str, str]) -> None
     from .notifsync import infer_notification_scope
 
     effective_scope = scope or infer_notification_scope({"workspace": ws_ref})
-    if effective_scope == "user" and h._auth_ctx().get("role") == "ws_member":
-        h.send_error(403, "user-plane notifications are owner-only")
-        return
     raw_skip = body.get("skip_channels") or ()
     skip_channels = {str(item) for item in raw_skip} if isinstance(raw_skip, (list, tuple, set)) else ()
     from .notifsync import emit_klanker_notification
@@ -3730,9 +3532,21 @@ def _omnisearch_route(h: Any, path: str, query: dict[str, str]) -> None:
         h._write_json({"ok": True, "workspace": ws.id, "query": "", "results": []}, 200)
         return
     try:
+        import inspect
+
         from agents_memory.omnisearch import omnisearch
 
-        payload = omnisearch(q, limit=limit, workspace=ws)
+        kwargs = {}
+        if str(query.get("everywhere") or "") == "1":
+            try:
+                params = inspect.signature(omnisearch).parameters
+                supports_everywhere = "everywhere" in params or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            except (TypeError, ValueError):
+                supports_everywhere = False
+            if supports_everywhere:
+                kwargs["everywhere"] = True
+        payload = omnisearch(q, limit=limit, workspace=ws, **kwargs)
     except Exception as exc:  # noqa: BLE001 - optional search planes fail soft
         h._write_json(
             {"ok": False, "workspace": ws.id, "query": q, "results": [],
@@ -3747,13 +3561,16 @@ def _omnisearch_route(h: Any, path: str, query: dict[str, str]) -> None:
             continue
         plane = str(row.get("plane") or row.get("source") or "")
         ref = str(row.get("ref") or row.get("path") or row.get("id") or "")
-        results.append({
+        out = {
             "source": plane,
             "title": str(row.get("title") or ref or "untitled"),
             "path": ref,
             "snippet": str(row.get("snippet") or ""),
             "score": row.get("score") if isinstance(row.get("score"), (int, float)) else 0,
-        })
+        }
+        if kwargs.get("everywhere"):
+            out["workspace"] = str(row.get("workspace") or "")
+        results.append(out)
     h._write_json({"ok": True, "workspace": ws.id, "query": q, "results": results[:limit]}, 200)
 
 
@@ -3926,6 +3743,29 @@ def _workspace_jobs_route(h: Any, method: str, path: str, query: dict[str, str])
             rows = [row for row in rows if str(row.get("specialist_id") or row.get("persona") or "") == specialist_filter]
         rows.sort(key=lambda row: str(row.get("created_at") or row.get("updated_at") or ""), reverse=True)
         h._write_json({"ok": True, "workspace": ws.id, "jobs": rows}, 200)
+        return
+    if method == "POST" and len(parts) == 7 and parts[6] == "message":
+        job_id = urllib.parse.unquote(parts[5])
+        body = h._read_json() or {}
+        try:
+            from . import jobs
+
+            out = jobs.message_job(ws, job_id, str(body.get("text") or ""))
+        except KeyError as exc:
+            h.send_error(404, str(exc).strip("'"))
+            return
+        except ValueError as exc:
+            h.send_error(400, str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001
+            from .delegation import DelegationError
+
+            if isinstance(exc, DelegationError):
+                h.send_error(exc.status, exc.message)
+            else:
+                h.send_error(500, f"job message failed: {exc}")
+            return
+        h._write_json(out, 200)
         return
     if method == "POST" and len(parts) == 7 and parts[6] == "cancel":
         job_id = urllib.parse.unquote(parts[5])
@@ -4190,70 +4030,6 @@ def _canonical_device_row(host, uid: str, target: str) -> dict | None:
     return None
 
 
-def _workspace_share_meta(host, ws, *, strict: bool = False) -> dict:
-    """External-share truth for one workspace row.
-
-    Owner-fleet replication is not external sharing. A workspace becomes
-    externally shared only when an active ws_member row belongs to a uid
-    other than the owner, or when live ws_member transport credentials are
-    part of the effective member set. ``strict`` re-raises unreadable evidence
-    for callers that must fail closed instead of assuming a private workspace.
-    """
-    ws_id = str(getattr(ws, "id", "") or "")
-    if not ws_id:
-        return {"shared_externally": False, "shared_member_count": 0}
-    try:
-        from .ownership import (
-            owner_uid,
-            read_user_devices_with_machines,
-            read_workspace_members,
-        )
-
-        members = [dict(row) for row in read_workspace_members(ws)
-                   if str(row.get("status") or "active") == "active"]
-        owner_rows = [row for row in members if str(row.get("role") or "") == "owner"]
-        workspace_owner = str((owner_rows[0] if owner_rows else {}).get("uid") or "")
-        if not workspace_owner:
-            workspace_owner = owner_uid(host, create=False)
-        active_uids = {str(row.get("uid") or "") for row in members if str(row.get("uid") or "")}
-        if workspace_owner:
-            active_uids.add(workspace_owner)
-        external_uids = {uid for uid in active_uids
-                         if uid and uid != workspace_owner}
-        guest_transport = False
-        try:
-            from agents_relay.devices import load_devices
-
-            effective = {str(d) for d in (getattr(ws, "sync_hosts", None) or ()) if str(d)}
-            owner_credentials = {
-                str(row.get("device_id") or "")
-                for row in read_user_devices_with_machines(host, workspace_owner)
-                if str(row.get("device_id") or "")
-            } if workspace_owner else set()
-            registry = load_devices() or {}
-            for did in effective - owner_credentials:
-                meta = registry.get(did)
-                if isinstance(meta, dict) and str(meta.get("role") or "") == "ws_member":
-                    guest_transport = True
-                    break
-        except Exception:  # noqa: BLE001 - uid rows above are sufficient positive evidence
-            if strict:
-                raise
-        shared = bool(external_uids or guest_transport)
-        if shared:
-            count = len(active_uids)
-            if guest_transport and workspace_owner and workspace_owner not in active_uids:
-                count += 1
-            count = max(1, count)
-        else:
-            count = len(active_uids) if active_uids else (1 if workspace_owner else 0)
-        return {"shared_externally": shared, "shared_member_count": count}
-    except Exception:  # noqa: BLE001 - unknown share shape stays private, not red
-        if strict:
-            raise
-        return {"shared_externally": False, "shared_member_count": 0}
-
-
 def _workspace_live_sync_state(ws_id: str, policy: str = "") -> str:
     state = "local" if str(policy or "local") in ("", "local") else "offline"
     try:
@@ -4376,6 +4152,14 @@ def _mark_stale_hosts(payload: dict, liveness: dict[str, bool] | None) -> dict:
     return {**payload, "hosts": hosts}
 
 
+def _shared_meta(ws) -> dict:
+    """Is it shared with other people, and how many take part, the owner included."""
+    from .peers import shared_with
+
+    others = len(shared_with(ws))
+    return {"shared_externally": others > 0, "shared_member_count": others + 1 if others else 0}
+
+
 def _annotate_workspace_row(host, row: dict) -> dict:
     out = dict(row or {})
     ws_id = str(out.get("id") or out.get("workspace") or "")
@@ -4383,12 +4167,10 @@ def _annotate_workspace_row(host, row: dict) -> dict:
         return out
     try:
         ws = host.workspace(ws_id)
-        out.update(_workspace_share_meta(host, ws))
+        out.update(_shared_meta(ws))
         out["sync_state"] = _workspace_live_sync_state(
             ws_id, str(out.get("sync_policy") or getattr(ws, "sync_policy", "local") or "local"))
     except Exception:  # noqa: BLE001 - replicated catalog rows may not exist locally
-        out.setdefault("shared_externally", False)
-        out.setdefault("shared_member_count", 0)
         out["sync_state"] = _workspace_live_sync_state(
             ws_id, str(out.get("sync_policy") or "local"))
     uid = ""
@@ -4421,19 +4203,6 @@ def _annotate_workspace_row(host, row: dict) -> dict:
         if origin_host_label:
             out["origin_host_label"] = origin_host_label
     return out
-
-
-def _shares_with_others(ws_ids) -> bool:
-    """True when another person takes part in one of these workspaces."""
-    try:
-        from agents_workspace import Host
-
-        host = Host.from_env()
-        rows = {str(ws.id): ws for ws in host.list_workspaces()}
-        return any(_workspace_share_meta(host, rows[ws_id]).get("shared_externally")
-                   for ws_id in ws_ids if ws_id in rows)
-    except Exception:  # noqa: BLE001
-        return True
 
 
 def _sync_status_payload() -> dict:
@@ -4564,8 +4333,7 @@ def _sync_status_payload() -> dict:
             has_other_devices = False
     # A workspace set to "synced" is a wish, not a peer: alone it stays quiet.
     # Neither is a hub this device offers itself, as long as nobody uses it.
-    has_sync_configured = (elsewhere or has_hubs or has_other_devices
-                           or (hub_connected and _shares_with_others(countable)))
+    has_sync_configured = elsewhere or has_hubs or has_other_devices
     if not has_sync_configured:
         live_states = {"synced", "syncing", "bootstrapping"}
         ws_quiet = all(
@@ -4748,7 +4516,7 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
             disconnected = []
             for hid, row in list(rows.items()):
                 if owner_link_state(row) == "ws_member":
-                    continue  # a workspace someone else shares with us
+                    continue  # an old link to the hub of another person
                 res = hub_disconnect(hid)
                 if res.get("ok"):
                     disconnected.append(hid)
@@ -4999,12 +4767,19 @@ def _dispatch(h: Any, method: str) -> bool:
     ``_check_secret`` admits ANY paired device token (revocable channel
     credential) — this surface mints routines, deletes skills/memory and
     flips recall, i.e. operator surface. Device callers of every role
-    are denied (klanker#155 C3): a ws_member token must never reach the
-    admin graft, and other device roles stay channel-only."""
-    from agents_relay.http_adapter import (
-        _check_secret, _parse_query, _ws_member_gate)
+    are denied (klanker#155 C3): device tokens stay channel-only."""
+    from agents_relay.http_adapter import _check_secret, _parse_query
 
     path, query = _parse_query(h.path)
+    try:
+        from . import peers
+
+        if peers.peer_route(path.rstrip("/")):
+            return peers.dispatch_peer(h, method, path.rstrip("/"))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("peer exchange surface import failed: %s", exc)
+        _write_controlled_error(h, 503, "peer exchange unavailable", str(exc))
+        return True
     if path.startswith("/v1/abi"):
         from . import abi_http
 
@@ -5039,8 +4814,6 @@ def _dispatch(h: Any, method: str) -> bool:
         out = workspace_adopt(ws_id, body)
         h._write_json(out, int(out.get("status") or 200))
         return True
-    if method == "POST" and path == "/v1/ws/invite" and _hub_rows():
-        return _ws_invite_proxy_route(h)
     clean_path = path.rstrip("/")
     ws_del_parts = clean_path.split("/")
     if method == "DELETE" and len(ws_del_parts) == 4 \
@@ -5113,7 +4886,6 @@ def _dispatch(h: Any, method: str) -> bool:
 
                 def _load_workspaces():
                     rows = [workspace_row(ws) for ws in list_workspaces()]
-                    rows = adapter._workspace_rows_for_caller(rows, ctx)
                     return [_annotate_workspace_row(host_obj, row) for row in rows]
 
                 rows = adapter.relay_read_cache.get_or_load(
@@ -5171,9 +4943,6 @@ def _dispatch(h: Any, method: str) -> bool:
                 h.send_error(400, f"invalid workspace id: {ws_ref!r}")
                 return True
             ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
-            if ctx.get("role") == "ws_member" and not adapter._ws_allowed(ctx, ws_ref):
-                h.send_error(403, "workspace not in allowlist")
-                return True
             try:
                 ws = get_workspace(ws_ref)
             except KeyError:
@@ -5193,7 +4962,6 @@ def _dispatch(h: Any, method: str) -> bool:
             if isinstance(payload, dict):
                 payload = dict(payload)
                 host_obj = Host.from_env()
-                payload.update(_workspace_share_meta(host_obj, ws))
                 payload["sync_state"] = _workspace_live_sync_state(
                     ws_ref, str(getattr(ws, "sync_policy", "local") or "local"))
                 payload = _mark_stale_hosts(payload, _owner_device_liveness(host_obj))
@@ -5217,12 +4985,7 @@ def _dispatch(h: Any, method: str) -> bool:
                 h.send_error(400, f"invalid workspace id: {ws_id!r}")
                 return True
             row = workspace_row(get_workspace(ws_id))
-            ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
-            rows = adapter._workspace_rows_for_caller([row], ctx)
-            if not rows:
-                h.send_error(403, "workspace not in allowlist")
-                return True
-            h._write_json({"ok": True, "workspace": _annotate_workspace_row(Host.from_env(), rows[0])}, 200)
+            h._write_json({"ok": True, "workspace": _annotate_workspace_row(Host.from_env(), row)}, 200)
         except KeyError:
             h.send_error(404, "unknown workspace")
         except Exception as exc:
@@ -5278,6 +5041,53 @@ def _dispatch(h: Any, method: str) -> bool:
         return True
     if _devices_route(h, method, path.rstrip("/"), query):
         return True
+    try:
+        from . import teams
+
+        if teams.route(h, method, path.rstrip("/"), query) or teams.persona_route(h, method, path.rstrip("/"), query):
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.exception("teams surface failed: %s", exc)
+        _write_controlled_error(h, 503, "teams surface unavailable", str(exc))
+        return True
+    overview_parts = path.rstrip("/").split("/")
+    overview_route = (
+        (len(overview_parts) == 3 and overview_parts[1] == "v1" and overview_parts[2] == "overview")
+        or (len(overview_parts) == 5 and overview_parts[1] == "v1" and overview_parts[2] == "workspaces" and overview_parts[4] == "goal")
+        or (len(overview_parts) == 4 and overview_parts[1] == "v1" and overview_parts[2] == "chats" and overview_parts[3] == "move")
+    )
+    if overview_route:
+        if not _operator_edge_allowed(h, query, "overview"):
+            return True
+        try:
+            from . import overview
+        except Exception as exc:  # noqa: BLE001
+            log.exception("overview surface import failed: %s", exc)
+            _write_controlled_error(h, 503, "overview surface unavailable", str(exc))
+            return True
+        return overview.dispatch(h, method, path.rstrip("/"), query)
+    try:
+        from . import peers
+
+        if peers.local_route(path.rstrip("/")):
+            if not _operator_edge_allowed(h, query, "workspace people"):
+                return True
+            return peers.dispatch_local(h, method, path.rstrip("/"))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("people surface import failed: %s", exc)
+        _write_controlled_error(h, 503, "people surface unavailable", str(exc))
+        return True
+    later_parts = path.rstrip("/").split("/")
+    if len(later_parts) >= 3 and later_parts[1] == "v1" and later_parts[2] == "later":
+        if not _operator_edge_allowed(h, query, "later"):
+            return True
+        try:
+            from . import later
+        except Exception as exc:  # noqa: BLE001
+            log.exception("later surface import failed: %s", exc)
+            _write_controlled_error(h, 503, "later surface unavailable", str(exc))
+            return True
+        return later.dispatch(h, method, path.rstrip("/"), query)
     mission_parts = path.rstrip("/").split("/")
     if len(mission_parts) >= 3 and mission_parts[1] == "v1" and mission_parts[2] in (
             "missions", "main-client", "specialists"):
@@ -5344,15 +5154,8 @@ def _dispatch(h: Any, method: str) -> bool:
         return True
     ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
     if ctx.get("kind") == "device":
-        if ctx.get("role") == "ws_member":
-            reason = _ws_member_gate(
-                ctx, method, path, path.split("/"), query)
-            if reason:
-                h.send_error(403, reason)
-                return True
-        else:
-            h.send_error(403, "device tokens cannot use the admin surface")
-            return True
+        h.send_error(403, "device tokens cannot use the admin surface")
+        return True
     try:
         if method == "GET":
             _get(h, path, query)
@@ -5449,7 +5252,8 @@ def handler_class(base: type) -> type:
             Direct client claims are still discarded unless a dispatch hop is
             present (see actorplane.resolve_request_actor).
             """
-            body = super()._read_json()
+            # A route that only looked at the body hands it on, once.
+            body = self.__dict__.pop("_klanker_unread_body", None) or super()._read_json()
             if isinstance(body, dict):
                 self._klanker_last_body = body
             return body

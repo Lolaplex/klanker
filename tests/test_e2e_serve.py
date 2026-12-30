@@ -1,5 +1,5 @@
-"""serve↔serve E2E: two real `klanker serve` processes, real pairing +
-ws share, datoms flowing over the hub channel (klanker#145 proof).
+"""serve↔serve E2E: two real `klanker serve` processes, real owner-device
+pairing, datoms flowing over the hub channel (klanker#145 proof).
 
 Skipped when agents-relay/agents-store are unavailable or the ports are
 taken. Runtime ~20-40s (sync tick shortened via KLANKER_SYNC_TICK_SEC).
@@ -82,13 +82,6 @@ def _serve(host_dir, port: int, token: str, env_extra: dict | None = None):
             text=True)
 
 
-def _klanker(args: list[str], host_dir, timeout: float = 30.0):
-    env = _test_env({"AGENTS_HOST_DIR": str(host_dir)})
-    return subprocess.run(
-        [sys.executable, "-m", "klanker", *args], env=env,
-        capture_output=True, text=True, timeout=timeout)
-
-
 @pytest.fixture
 def e2e(tmp_path):
     hosts = {"A": tmp_path / "hostA", "B": tmp_path / "hostB"}
@@ -103,7 +96,7 @@ def e2e(tmp_path):
             p.kill()
 
 
-def test_ws_share_two_serves_end_to_end(e2e):
+def test_ws_own_device_two_serves_end_to_end(e2e):
     pytest.importorskip("agents_relay.channel_client")
     pytest.importorskip("agents_store.db")
     hosts, procs = e2e
@@ -129,15 +122,25 @@ def test_ws_share_two_serves_end_to_end(e2e):
     dev_b = join.stdout.strip()
     assert dev_b
 
-    # --- ws on A + share to B ------------------------------------------------
+    # --- ws on A: owner-fleet reconcile projects it to B ---------------------
     # Creation is setup, not the surface under test: the low-level Host API
     # still accepts explicit ids (the operator CLI always mints; #263).
     from agents_workspace import Host
 
     Host.open(hosts["A"]).create("e2ews", label="E2E")
-    sh = _klanker(["workspace", "share", "e2ews", "--to", dev_b],
-                  hosts["A"])
-    assert sh.returncode == 0, sh.stderr[-300:]
+    projected = False
+    for _ in range(30):
+        time.sleep(2)
+        try:
+            meta = json.loads(
+                (hosts["A"] / "workspaces" / "e2ews" / "workspace.json")
+                .read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if meta.get("sync_policy") == "synced" and dev_b in (meta.get("sync_hosts") or []):
+            projected = True
+            break
+    assert projected, "owner-fleet reconcile never projected e2ews to the paired B device"
 
     # --- write a datom into A's ws store ------------------------------------
     env_a = _test_env({"AGENTS_HOST_DIR": str(hosts["A"])})
@@ -187,7 +190,7 @@ def test_ws_share_two_serves_end_to_end(e2e):
     assert got == "sync-ok", \
         f"datom never arrived on B (ws provisioned={bool(got or '')})"
 
-    # B's workspace.json carries the share policy
+    # B's workspace.json carries the owner-fleet sync policy
     meta = json.loads(
         (hosts["B"] / "workspaces" / "e2ews" / "workspace.json")
         .read_text())

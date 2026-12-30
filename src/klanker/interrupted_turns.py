@@ -79,6 +79,7 @@ def remember(run: str, entry: dict[str, Any], params: Any, body: Any) -> None:
         "started_at": time.time(),
     })
     row["limit_tries"] = _stop_waiting(run_dir.parent.parent, row["session"], text=row["text"])
+    entry["turn_request"] = dict(row)
     try:
         run_dir.mkdir(parents=True, exist_ok=True)
         tmp = run_dir / (_REQUEST_FILE + ".tmp")

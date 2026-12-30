@@ -27,6 +27,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -368,7 +369,8 @@ def _refresh_session(conn, session_id: str, node: str) -> None:
     e = f"session:{session_id}"
     title = next(
         (str(r.get("text") or "")[:160] for r in live
-         if r.get("role") == "user" and str(r.get("text") or "").strip()),
+         if r.get("role") == "user" and str(r.get("text") or "").strip()
+         and not str(r.get("text") or "").startswith("[team] ")),
         "")
     last_active = live[-1].get("ts") if live else ""
     want = {"session:title": title or None,
@@ -491,6 +493,21 @@ def project_memory_context(conn, node: str, ev) -> str:
     return "projected" if res.applied else "skipped"
 
 
+def _turn_end(meta: dict) -> dict:
+    """Best-effort read of the relay turn-end contract; never raises."""
+    try:
+        from agents_relay.turn_end import turn_end
+
+        out = turn_end(meta if isinstance(meta, dict) else {})
+        return out if isinstance(out, dict) else {}
+    except Exception:  # noqa: BLE001 - older relay or malformed metadata
+        return {}
+
+
+def _compact_json(row: dict) -> str:
+    return json.dumps(row, sort_keys=True, separators=(",", ":"))
+
+
 def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> str:
     """Project one trace event. Returns "projected" | "skipped"."""
     etype = getattr(ev, "type", "")
@@ -512,6 +529,8 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
         body, Path(traces_dir).parent if traces_dir else None)
     ts = str(getattr(ev, "ts", "") or "")
     event_id = str(getattr(ev, "event_id", "") or meta.get("event_id") or "")
+    end = _turn_end(meta) if role == "assistant" else {}
+    end_json = _compact_json(end) if end else ""
     e = message_entity(session_id, ts, role, body)
     # Session-level attrs ride along on every projected message — and are
     # still written when the msg entity already exists, so a rescan
@@ -546,6 +565,12 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
                 (e,)).fetchone()
             if not cur or not str(cur[0] or ""):
                 maintenance.append((e, "msg:event_id", event_id, True))
+        if end_json:
+            cur = conn.execute(
+                "SELECT v FROM v_current WHERE e = ? AND a = 'msg:end'",
+                (e,)).fetchone()
+            if not cur or not str(cur[0] or ""):
+                maintenance.append((e, "msg:end", end_json, True))
         if not maintenance:
             return "skipped"
         origin = actor("proj", node, session_id)
@@ -560,6 +585,8 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
     datoms.extend(sess_datoms)
     if event_id:
         datoms.append((e, "msg:event_id", event_id, True))
+    if end_json:
+        datoms.append((e, "msg:end", end_json, True))
     persona = str(meta.get("persona") or "")
     if persona:
         datoms.append((e, "msg:persona", persona, True))
@@ -589,8 +616,55 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
     return "projected" if res.applied else "skipped"
 
 
+# A sync worker that starts now and the round for single devices never number
+# the same messages at once.
+_PROJECT_LOCK = threading.Lock()
+
+
+def project_uncovered(host) -> int:
+    """Project the workspaces no sync worker looks after, on a single device all.
+
+    Lists, search and the overview read the store, so it must be filled
+    without a second device too. Returns how many workspaces had news.
+    """
+    from agents_store.db import connect
+
+    from .wssync import _runtime
+
+    runtime = _runtime()
+    projected = 0
+    for ws in host.list_workspaces():
+        if (runtime is not None and runtime.covers(str(ws.id))) or not _has_news(ws):
+            continue
+        conn = connect(ws.dir / "store.db", check_same_thread=False)
+        try:
+            project_traces(conn, ws.dir, traces_dir=ws.traces, ws_id=str(ws.id))
+            projected += 1
+        finally:
+            conn.close()
+    return projected
+
+
+def _has_news(ws) -> bool:
+    offsets = _load_cursors(ws.dir).get("files")
+    offsets = offsets if isinstance(offsets, dict) else {}
+    for path in Path(ws.traces).glob("*.jsonl"):
+        try:
+            if path.stat().st_size != int(offsets.get(path.name) or 0):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def project_traces(conn, ws_dir, traces_dir=None, *,
                    node: str | None = None, ws_id: str = "") -> dict:
+    with _PROJECT_LOCK:
+        return _project_traces(conn, ws_dir, traces_dir, node=node, ws_id=ws_id)
+
+
+def _project_traces(conn, ws_dir, traces_dir=None, *,
+                    node: str | None = None, ws_id: str = "") -> dict:
     """Incrementally project every new message line of ``<ws>/traces``.
 
     Keeps ``{"files": {"<day>.jsonl": byte_offset}}`` in
@@ -617,8 +691,7 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
         offsets = {}
     changed = False
     touched: set[str] = set()
-    user_turns: list[tuple[str, str]] = []
-    compactions: list[tuple[str, str]] = []
+    end_rows: list[tuple[str, str, str, dict]] = []
     for path in sorted(tdir.glob("*.jsonl")):
         try:
             size = path.stat().st_size
@@ -650,12 +723,10 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
                 touched.add(sid)
             if ws_id and projected == "projected" and getattr(ev, "type", "") == "message":
                 meta = getattr(ev, "metadata", None) or {}
-                if str(meta.get("role") or "").lower() == "user":
-                    user_turns.append((sid, str(meta.get("content") or "")))
-            if ws_id and projected == "projected" and getattr(ev, "type", "") == "frame":
-                meta = getattr(ev, "metadata", None) or {}
-                if str(meta.get("kind") or "") == "compaction":
-                    compactions.append((sid, str(_body(ev, tdir) or "")))
+                role = str(meta.get("role") or "").lower()
+                if role in ("user", "assistant"):
+                    end_rows.append((sid, str(getattr(ev, "ts", "") or ""), role,
+                                     _turn_end(meta) if role == "assistant" else {}))
         offsets[path.name] = off + end + 1
         changed = True
     for sid in touched:
@@ -663,54 +734,18 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
     if changed:
         cursors["files"] = offsets
         _save_cursors(ws_dir, cursors)
-    if ws_id and user_turns:
-        _mission_wire_user_turns(conn, ws_id, user_turns)
-    if ws_id and compactions:
-        _mission_wire_compactions(conn, ws_id, compactions)
+    if ws_id:
+        _waiting_announce(ws_id, end_rows)
     return stats
 
 
-def _mission_wire_user_turns(conn, ws_id: str, user_turns: list[tuple[str, str]]) -> None:
-    """Best-effort mission grouping for user turns; never raises."""
+def _waiting_announce(ws_id: str, rows: list[tuple[str, str, str, dict]]) -> None:
+    """Best-effort waiting notification hook; never raises."""
     try:
-        from types import SimpleNamespace
+        from . import waiting
 
-        from . import mission_router
-
-        ws = SimpleNamespace(id=str(ws_id))
-        for session_id, text in user_turns:
-            if not text.strip():
-                continue
-            try:
-                mission_router.route_event(conn, ws, text=text, session_id=session_id)
-            except Exception:  # noqa: BLE001 - one turn never blocks the rest
-                pass
-    except Exception:  # noqa: BLE001 - mission layer absent means unwired
-        pass
-
-
-def _mission_wire_compactions(conn, ws_id: str, compactions: list[tuple[str, str]]) -> None:
-    """Best-effort mission grouping + distillation for compactions."""
-    try:
-        from types import SimpleNamespace
-
-        from . import mission_distiller, mission_router
-
-        ws = SimpleNamespace(id=str(ws_id))
-        for session_id, text in compactions:
-            if not text.strip():
-                continue
-            try:
-                routed = mission_router.route_event(
-                    conn, ws, text=text, session_id=session_id, compaction=True)
-                mission_id = str(routed.get("mission_id") or "")
-                if mission_id:
-                    mission_distiller.distill_compaction(
-                        conn, ws, mission_id=mission_id,
-                        session_id=session_id, summary=text)
-            except Exception:  # noqa: BLE001 - one compaction never blocks the rest
-                pass
-    except Exception:  # noqa: BLE001 - mission layer absent means unwired
+        waiting.announce(ws_id, rows)
+    except Exception:  # noqa: BLE001 - waiting layer absent means unwired
         pass
 
 

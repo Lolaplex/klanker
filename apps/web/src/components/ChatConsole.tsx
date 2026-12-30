@@ -1,3 +1,4 @@
+import { optionLabel, serverText } from "../serverText";
 import { Bot, Copy, GitFork, Info, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { focusWithoutScroll, shouldSubmitOnEnter } from "../chatUi";
@@ -10,16 +11,22 @@ import { fetchSWR, peekSWR, subscribeSWR } from "../services/swrCache";
 import { TELEMETRY_PREF_EVENT, readAlwaysShowTelemetry } from "../telemetryPref";
 import { splitThinking } from "../thinkingParse";
 import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
+import type { BlockLook, PersonaPicture } from "../activity/appearance";
 import { ChatMessage, ExecutionOptions, KlankerInstance, ModelPick, PendingApproval, ProviderRow, SessionEvent } from "../types/klanker";
 const LazyApprovalReview = React.lazy(() => import("./ApprovalReview").then((m) => ({ default: m.ApprovalReview })));
 const LazyArtifactStrip = React.lazy(() => import("./ArtifactStrip").then((m) => ({ default: m.ArtifactStrip })));
 import type { CheckpointAction } from "./CheckpointCard";
 const LazyChatCard = React.lazy(() => import("./ChatCards").then((m) => ({ default: m.ChatCard })));
-const LazyJobRows = React.lazy(() => import("./ChatCards").then((m) => ({ default: m.JobRows })));
 const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
 import { CopyButton } from "./CopyButton";
 import { copyText } from "../lib/clipboard";
 const LazyDelegationChips = React.lazy(() => import("./DelegationChips").then((m) => ({ default: m.DelegationChips })));
+const LazyHelpersInChat = React.lazy(() => import("./HelpersInChat").then((m) => ({ default: m.HelpersInChat })));
+const LazyTeamChatBits = React.lazy(() => import("./TeamChatBits").then((m) => ({ default: m.TeamChatBits })));
+type TeamBitProps = React.ComponentProps<typeof LazyTeamChatBits>;
+const TeamBit = (props: TeamBitProps) => (
+  <React.Suspense fallback={null}><LazyTeamChatBits {...props} /></React.Suspense>
+);
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
 import type { ModelPickerHostSelector } from "./ProviderModelPicker";
@@ -39,6 +46,26 @@ export interface ChatPick extends ModelPick {
 }
 
 export type ChatProviderRow = ProviderRow;
+
+export interface TeamChatSpeaker {
+  id: string;
+  name?: string;
+  appearance?: BlockLook;
+  avatar?: PersonaPicture | null;
+}
+
+export interface TeamChatInfo {
+  id: string;
+  members: string[];
+  lead: string;
+  limit?: number;
+  speakers: TeamChatSpeaker[];
+}
+
+interface OpenQuestion {
+  text: string;
+  options: string[];
+}
 
 interface ChatConsoleProps {
   instance: KlankerInstance;
@@ -95,10 +122,12 @@ interface ChatConsoleProps {
   onDecide: (allow: boolean, remember?: boolean) => void;
   /** Rich workspace-aware empty state rendered instead of the fallback. */
   emptyState?: React.ReactNode;
-  /** Topic-session context strip; absent inside the orchestrator command stream. */
   /** Switch and note of a temporary chat. */
   temporaryNote?: React.ReactNode;
-  topicBanner?: { title: string; back?: string; onBackToOrchestrator: () => void } | null;
+  /** Small context strip above the transcript, with one return action. */
+  /** The question of this chat that still waits for an answer. */
+  openQuestion?: OpenQuestion;
+  topBanner?: { title: string; action: string; onAction: () => void } | null;
   /** Open the topic session referenced by an orchestrator routing card. */
   onOpenRoutedSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string, specialist?: string) => void;
   /** Inline delegation lifecycle rows for the Main-Client stream. */
@@ -109,7 +138,7 @@ interface ChatConsoleProps {
   onReplyDelegation?: (row: DelegationChip) => void;
   /** FIFO approval queue position (`1/N`) for the visible row. */
   approvalQueue?: { index: number; total: number };
-  /** Visible pending approvals (own session + ordered jobs) — JobRows marks
+  /** Visible pending approvals (own session + ordered jobs) — the helper rows mark
    *  jobs waiting for the user's decision. */
   approvalRows?: PendingApproval[];
   /** Small persona mark for the thinking line. The shell owns the state. */
@@ -123,14 +152,13 @@ interface ChatConsoleProps {
   /** Execution host picker forwarded into the power composer strip. */
   /** Optional host selector plumbed through to the composer model picker. */
   hostSelector?: ModelPickerHostSelector | null;
-  /** When provided, renders the centered multimodal Orchestrator Command Organ
-   *  instead of the linear chat transcript wall, keeping PowerComposer wired. */
+  /** Page shown instead of the transcript, above the usual composer. */
   orchestratorSurface?: React.ReactNode;
-  orchestratorHeader?: {
-    title: string;
-    subtitle?: string;
-    avatar?: React.ReactNode;
-  } | null;
+  /** What the last message started, right above the composer. */
+  orchestratorNotes?: React.ReactNode;
+  composerPlaceholder?: string;
+  /** Team manifest and member display rows when this session is a team chat. */
+  team?: TeamChatInfo;
 }
 
 const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
@@ -141,6 +169,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   input,
   chatId = "",
   onInput,
+  openQuestion,
   onSendMessage,
   onStop,
   onOpenLiveVoice,
@@ -174,7 +203,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   onDecide,
   emptyState,
   temporaryNote = null,
-  topicBanner = null,
+  topBanner = null,
   onOpenRoutedSession,
   delegationRows = [],
   onOpenDelegation,
@@ -186,7 +215,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   thinkingMark,
   visibleWindow = 80,
   orchestratorSurface,
-  orchestratorHeader = null,
+  orchestratorNotes,
+  composerPlaceholder,
+  team,
 }) => {
   useI18n();
   const [files, setFiles] = useState<OutAttachment[]>([]);
@@ -612,6 +643,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       canStop={isLoading || remoteActive}
       sendHold={sendHold}
       displaySpeaker={displaySpeaker}
+      placeholder={composerPlaceholder}
       session={activeSession}
       workspace={wsId}
       persona={personaId}
@@ -638,17 +670,20 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
   return (
     <div className="relative flex-1 flex flex-col bg-main overflow-hidden font-mono text-xs">
-      {topicBanner ? (
-        <div className="border-b border-subtle bg-surface px-4 py-1.5 flex items-center justify-between text-[11px]" data-testid="topic-banner">
-          <span className="min-w-0 truncate text-ink-secondary">{topicBanner.title}</span>
+      {topBanner ? (
+        <div className="border-b border-subtle bg-surface px-4 py-1.5 flex items-center justify-between text-[11px]" data-testid="top-banner">
+          <span className="min-w-0 truncate text-ink-secondary">{topBanner.title}</span>
           <button
             type="button"
-            onClick={topicBanner.onBackToOrchestrator}
+            onClick={topBanner.onAction}
             className="ml-3 shrink-0 rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
           >
-            {topicBanner.back || tr("← Orchestrator")}
+            {topBanner.action}
           </button>
         </div>
+      ) : null}
+      {team ? (
+        <TeamBit kind="count" line={team.members.map((id) => team.speakers.find((row) => row.id === id)?.name || id).join(", ")} />
       ) : null}
       {pending && approvalQueue && approvalQueue.total > 1 && (
         <div className="border-b border-subtle bg-surface px-3 py-1 text-center text-[10px] uppercase tracking-wider text-ink-muted">
@@ -670,42 +705,15 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       )}
 
       {orchestratorSurface ? (
-        <div className="flex-1 overflow-y-auto overscroll-y-contain px-4 py-6 md:px-6" data-testid="orchestrator-intake-shell">
-          {/* On a phone the mark sits as high as in an empty chat, whatever follows below. */}
-          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center gap-6 max-md:justify-start max-md:pt-[max(0px,calc(50vh-298px-(env(safe-area-inset-top,0px)+var(--sab))/2))]">
-            {orchestratorHeader ? (
-              <div className="flex flex-col items-center gap-3 text-center">
-                {orchestratorHeader.avatar ? <div className="shrink-0">{orchestratorHeader.avatar}</div> : null}
-                <h1 className="text-lg font-medium tracking-tight text-ink-primary">{orchestratorHeader.title}</h1>
-                {orchestratorHeader.subtitle ? (
-                  <p className="text-[11px] text-ink-muted">{orchestratorHeader.subtitle}</p>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="w-full">{composerNode}</div>
-            {(isLoading || (remoteActive && last?.role === "user")) ? (
-              <div className="w-full px-1">
-                <TurnStatusInline status={streamStatus} mark={thinkingMark} />
-              </div>
-            ) : null}
-            {delegationRows.length > 0 ? (
-              <React.Suspense fallback={null}>
-                <LazyDelegationChips
-                  rows={delegationRows}
-                  onOpen={onOpenDelegation}
-                  onCancel={onCancelDelegation}
-                  onApprove={onApproveDelegation}
-                  onReply={onReplyDelegation}
-                  instance={instance}
-                  workspace={wsId}
-                  session={activeSession}
-                  messages={messages}
-                />
-              </React.Suspense>
-            ) : null}
-            {orchestratorSurface}
+        <React.Fragment>
+          {orchestratorSurface}
+          <div className="mx-auto flex w-full max-w-4xl shrink-0 flex-col gap-2 px-4 pt-2 empty:hidden">
+            {(isLoading || (remoteActive && last?.role === "user"))
+              ? <TurnStatusInline status={streamStatus} mark={thinkingMark} />
+              : orchestratorNotes}
           </div>
-        </div>
+          {composerNode}
+        </React.Fragment>
       ) : (
         <React.Fragment>
       {/* Message List */}
@@ -745,7 +753,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
         ) : null}
         {messages.length > 0 ? temporaryNote : null}
         {messages.length === 0 && jobChat ? (
-          <p className="my-auto text-center text-[11px] text-ink-muted">{tr("The specialist is starting. The conversation appears here.")}</p>
+          <p className="my-auto text-center text-[11px] text-ink-muted">{tr("The agent is starting. The conversation appears here.")}</p>
         ) : messages.length === 0 && emptyState ? (
           <div className="my-auto w-full space-y-4">{emptyState}{temporaryNote}</div>
         ) : messages.length === 0 ? (
@@ -772,7 +780,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                   <LazyCheckpointCard checkpoint={m.checkpoint} compactionCount={m.compaction_count} onAction={steerCheckpoint} />
                 </React.Suspense>
               ) : null}
-              {m.routeCard || m.jobResults ? (
+              {m.teamLine ? (
+                <TeamBit kind="line" line={m.teamLine} />
+              ) : m.routeCard || m.jobResults ? (
                 <React.Suspense fallback={null}>
                   <LazyChatCard message={m} workspace={wsId} onOpen={onOpenRoutedSession} />
                 </React.Suspense>
@@ -788,6 +798,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                 thinkingMark={streamingBubble && m.id === last?.id ? thinkingMark : undefined}
                 imageFor={(name) => imageCacheRef.current.get(name) || null}
                 onRegenerate={originalIndex === lastAssistantIdx && !isLoading ? regenerate : undefined}
+                question={m.id === last?.id && m.role === "klanker" && !isLoading ? openQuestion : undefined}
                 continueChat={m.id === last?.id && !isLoading && activeSession ? { workspace: wsId, session: activeSession } : undefined}
                 onFork={forkFrom(m)}
                 chatUsageRef={chatUsageRef}
@@ -798,6 +809,8 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                   cost_usd: turn.usage.costUsd || undefined,
                   model: turn.usage.model || undefined,
                 } : undefined}
+                team={team}
+                workspace={wsId}
               />
               )}
             </React.Fragment>
@@ -807,7 +820,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
         {messages.length > 0 ? (
           <React.Suspense fallback={null}>
-            <LazyJobRows instance={instance} workspace={wsId} session={activeSession} messages={messages} onOpen={onOpenRoutedSession} approvals={approvalRows} />
+            <LazyHelpersInChat instance={instance} workspace={wsId} session={activeSession} messages={messages} approvals={approvalRows} />
           </React.Suspense>
         ) : null}
         {delegationRows.length > 0 && !jobChat && (
@@ -1009,11 +1022,14 @@ interface MessageBubbleProps {
   onRegenerate?: () => void;
   /** Last message only: the chat a broken-off answer can go on in. */
   continueChat?: { workspace?: string; session: string };
+  question?: OpenQuestion;
   onFork?: () => void;
   /** Turn usage aggregated from session trace events — fills the metrics
    *  line when the message row lost its client-side usage fields. */
   metricsFallback?: MessageMetricsFallback;
   chatUsageRef?: React.RefObject<() => UsageStats | null>;
+  team?: TeamChatInfo;
+  workspace?: string;
 }
 
 /** Allocation-free render oracle for the bounded-window tests. A total-only
@@ -1039,9 +1055,13 @@ function messageBubblePropsEqual(prev: MessageBubbleProps, next: MessageBubblePr
     && prev.liveThought === next.liveThought
     && prev.thinkingMark === next.thinkingMark
     && !!prev.onRegenerate === !!next.onRegenerate
+    && prev.question?.text === next.question?.text
+    && prev.question?.options.join("\n") === next.question?.options.join("\n")
     && prev.continueChat?.session === next.continueChat?.session
     && prev.continueChat?.workspace === next.continueChat?.workspace
     && !!prev.onFork === !!next.onFork
+    && prev.team === next.team
+    && prev.workspace === next.workspace
     && sameMetrics(prev.metricsFallback, next.metricsFallback);
 }
 
@@ -1062,16 +1082,21 @@ export const MessageBubble = React.memo(function MessageBubble({
   imageFor,
   onRegenerate,
   continueChat,
+  question,
   onFork,
   metricsFallback,
   chatUsageRef,
+  team,
+  workspace = "",
 }: MessageBubbleProps) {
   useI18n();
   chatBubbleRenderStats.renders += 1;
   const mine = message.role === "user";
+  const teamSpeakerId = !mine && team ? message.persona || team.lead : "";
+  const teamSpeaker = teamSpeakerId ? team?.speakers.find((row) => row.id === teamSpeakerId) : undefined;
   const speakerLabel = mine
     ? (message.actor?.displayName || message.actor?.username || tr("USER"))
-    : name;
+    : teamSpeaker?.name || (teamSpeakerId || name);
   const [speaking, setSpeaking] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [alwaysTelemetry, setAlwaysTelemetry] = useState(readAlwaysShowTelemetry);
@@ -1132,8 +1157,12 @@ export const MessageBubble = React.memo(function MessageBubble({
             </>
           ) : (
             <>
-              <Bot className="h-3 w-3 text-ink-primary" />
-              <span className="font-semibold text-ink-primary">{name}</span>
+              {team ? (
+                <TeamBit kind="face" workspace={workspace} speakerId={teamSpeakerId || "unknown"} speaker={teamSpeaker} />
+              ) : (
+                <Bot className="h-3 w-3 text-ink-primary" />
+              )}
+              <span className="font-semibold text-ink-primary">{speakerLabel}</span>
             </>
           )}
           <span>•</span>
@@ -1295,13 +1324,23 @@ export const MessageBubble = React.memo(function MessageBubble({
             <TurnStatusInline status={streamStatus} mark={thinkingMark} />
           ) : message.role === "klanker" && message.content ? (
             thinkSplit?.thinking && !thinkSplit.body && thinkSplit.thinkingOpen ? null : (
-              <MarkdownMessage text={thinkSplit ? thinkSplit.body : message.content} isStreaming={streaming} />
+              <MarkdownMessage text={serverText(thinkSplit ? thinkSplit.body : message.content)} isStreaming={streaming} />
             )
           ) : (
             <div className="whitespace-pre-wrap break-words font-sans text-[14px] leading-[1.65]">
-              {message.content || (thinking ? streamStatus || tr("Thinking…") : "")}
+              {serverText(message.content) || (thinking ? streamStatus || tr("Thinking…") : "")}
             </div>
           )}
+          {question?.options.length ? (
+            <div className="mt-2 flex flex-wrap gap-2" data-testid="question-options">
+              {question.options.map((option) => (
+                <button key={option} type="button" className="flex min-h-8 items-center rounded-md border border-strong bg-elevated px-3 text-[11px] text-ink-primary hover:bg-hover [@media(hover:none)]:min-h-11"
+                  onClick={() => window.dispatchEvent(new CustomEvent<string>("klanker:openui-action", { detail: option }))}>
+                  {optionLabel(option, question.text)}
+                </button>
+              ))}
+            </div>
+          ) : null}
           {message.interrupted ? (
             <InterruptedNote instance={instance} message={message} chat={continueChat} />
           ) : null}

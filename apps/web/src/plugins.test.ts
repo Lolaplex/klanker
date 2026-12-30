@@ -73,11 +73,9 @@ test("PluginHost contribution views: ribbon defaults + sidebarItems", () => {
   // auto ribbon entries for tabs + overlays (sidebarDefault unset)
   assert.ok(keys.includes("ws.board:board"));
   assert.ok(keys.includes("ws.board:mini"));
-  // builtin probe + workshop + meet tabs get auto entries too; Missions is
-  // already first-class primary navigation and stays out of the inventory.
+  // builtin probe + workshop + meet tabs get auto entries too.
   assert.ok(keys.includes("builtin.probe:probe"));
   assert.ok(keys.includes("builtin.workshop:workshop"));
-  assert.ok(!keys.includes("builtin.missions:missions"), "first-class Missions surface duplicated in ribbon inventory");
   assert.ok(keys.includes("builtin.meet:meet"));
   const open = ribbon.find((r) => r.key === "ws.board:board-open");
   assert.equal(open?.action, "tab:board");
@@ -85,7 +83,7 @@ test("PluginHost contribution views: ribbon defaults + sidebarItems", () => {
   assert.equal(auto?.action, "tab:board");
 
   const tabs = host.tabs([WS_PLUGIN, ...BUILTIN_PLUGINS]);
-  assert.deepEqual(tabs.map((t) => t.key).sort(), ["builtin.map:map", "builtin.meet:meet", "builtin.missions:missions", "builtin.probe:probe", "builtin.workshop:workshop", "ws.board:board"]);
+  assert.deepEqual(tabs.map((t) => t.key).sort(), ["builtin.map:map", "builtin.meet:meet", "builtin.probe:probe", "builtin.workshop:workshop", "ws.board:board"]);
   const overlays = host.overlays([WS_PLUGIN]);
   assert.equal(overlays[0]?.title, "Mini board");
 });
@@ -127,14 +125,6 @@ test("ribbon opt-out: sidebarDefault false suppresses auto entries", () => {
   };
   const keys = host.ribbonEntries([quiet]).map((r) => r.key);
   assert.deepEqual(keys, ["ws.board:board-open"]); // explicit sidebarItems stay
-});
-
-test("builtin missions remains a native tab while sidebarDefault removes inventory duplication", () => {
-  const host = new PluginHost({} as any, "ws_1");
-  const missions = BUILTIN_PLUGINS.find((p) => p.manifest.id === "builtin.missions");
-  assert.equal(missions?.manifest.contributions?.sidebarDefault, false);
-  assert.ok(host.tabs([...BUILTIN_PLUGINS]).some((tab) => tab.key === "builtin.missions:missions"), "native Missions tab missing");
-  assert.ok(!host.ribbonEntries([...BUILTIN_PLUGINS]).some((entry) => entry.key === "builtin.missions:missions"), "Missions duplicated as a ribbon entry");
 });
 
 test("PluginScope runs disposers LIFO and is idempotent", () => {

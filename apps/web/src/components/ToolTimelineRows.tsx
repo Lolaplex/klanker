@@ -58,22 +58,22 @@ const HUMAN_TOOL_LABELS: Record<string, string> = {
   "mcp.traces.sessions": "List chats",
   "mcp.traces.stats": "Usage statistics",
   "mcp.traces.verify": "Verify history",
-  "mission.assign": "Assign specialist to topic",
+  "mission.assign": "Assign agent to topic",
   "mission.create": "Create topic",
   "mission.list": "List topics",
-  "persona.ask": "Ask specialist",
-  "persona.handoff": "Hand over to specialist",
+  "persona.ask": "Ask agent",
+  "persona.handoff": "Hand over to agent",
   "persona.inbox": "Read inbox",
-  "persona.list": "List specialists",
-  "persona.send": "Message specialist",
+  "persona.list": "List agents",
+  "persona.send": "Message agent",
   "repo.pre_pr": "Check repository",
   "skill.catalog": "Browse skills",
   "skill.list": "List skills",
   "skill.load": "Load skill",
-  "specialist.configure": "Configure specialist",
-  "specialist.delegate": "Give task to specialist",
-  "specialist.list": "List specialists",
-  "specialist.spawn": "Create specialist",
+  "specialist.configure": "Configure agent",
+  "specialist.delegate": "Give task to agent",
+  "specialist.list": "List agents",
+  "specialist.spawn": "Create agent",
   "todo_list": "Todo list",
 };
 
@@ -165,7 +165,7 @@ export function PersonaToolCard({ step }: { step: TimelineStep }) {
     <details className="rounded-md border border-subtle bg-main px-2.5 py-2" data-testid={`persona-${info.kind}-card`}>
       <summary className="flex cursor-pointer list-none items-center gap-2 text-ink-secondary">
         {icon(step)}
-        <span className="font-semibold text-ink-primary">{tr(info.kind === "ask" ? "Ask specialist" : "Hand over to specialist")}</span>
+        <span className="font-semibold text-ink-primary">{tr(info.kind === "ask" ? "Ask agent" : "Hand over to agent")}</span>
         <span className="min-w-0 flex-1 truncate">{info.from ? `${info.from} → ${info.to}` : info.to}</span>
         <span className={`rounded-full border px-1.5 py-0.5 text-[9px] uppercase ${step.status === "error" ? "border-strong text-ink-primary" : "border-subtle text-ink-muted"}`}>{tr(step.status)}</span>
       </summary>

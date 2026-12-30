@@ -1,0 +1,158 @@
+import { useState } from "react";
+import { AlertTriangle, ChevronDown, ChevronRight, Clock3, FileText, Wrench } from "lucide-react";
+import type { MissionJob, MissionJobTurn } from "../services/missionControl";
+import { t as tr } from "../i18n";
+
+function missionTimeText(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "number" || /^\d+(?:\.\d+)?$/.test(String(value))) {
+    const n = Number(value);
+    const ms = n > 10_000_000_000 ? n : n * 1000;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
+  }
+  const d = new Date(String(value));
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+}
+
+function clipText(text: string, max = 180): string {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function statusClass(status: string): string {
+  const s = (status || "").toLowerCase();
+  if (s === "done") return "border-accent text-accent";
+  if (s === "blocked" || s === "waiting" || s === "waiting_input") return "border-amber-500 text-amber-500";
+  if (s === "failed" || s === "orphaned") return "border-red-500 text-red-500";
+  if (s === "canceled" || s === "cancelled") return "border-subtle text-ink-muted";
+  return "border-accent text-accent";
+}
+
+function jobTitle(job: MissionJob): string {
+  return job.title || job.prompt || job.goal || job.summary || job.id;
+}
+
+function turnTitle(turn: MissionJobTurn, index: number): string {
+  return String(turn.title || turn.kind || turn.text || tr("turn {index}", { index: index + 1 }));
+}
+
+function turnBody(turn: MissionJobTurn): string {
+  return String(turn.text || turn.summary || turn.result || turn.error || "");
+}
+
+function stepsOf(turn: MissionJobTurn): Record<string, unknown>[] {
+  return Array.isArray(turn.steps) ? turn.steps.filter((row) => row && typeof row === "object") : [];
+}
+
+function stepText(step: Record<string, unknown>): string {
+  return String(step.title || step.text || step.summary || step.tool || step.kind || step.name || tr("step"));
+}
+
+function artifactLabel(row: Record<string, unknown>): string {
+  return String(row.name || row.title || row.path || row.ref || row.id || tr("artifact"));
+}
+
+function TurnRow({ turn, index }: { turn: MissionJobTurn; index: number }) {
+  const [open, setOpen] = useState(index === 0);
+  const steps = stepsOf(turn);
+  const body = turnBody(turn);
+  return (
+    <div className="rounded-md border border-subtle bg-surface px-2 py-1.5" data-job-turn={turn.id || index}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex min-w-0 w-full items-center gap-1.5 text-left"
+      >
+        {open ? <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" /> : <ChevronRight className="h-3 w-3 shrink-0 text-ink-dim" />}
+        <span className="shrink-0 rounded-full border border-strong px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-ink-dim">{tr(turn.status || turn.kind || "turn {index}", turn.status || turn.kind ? undefined : { index: index + 1 })}</span>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-ink-primary">{clipText(turnTitle(turn, index), 110)}</span>
+        {turn.ts ? <span className="shrink-0 text-[9px] text-ink-dim">{missionTimeText(turn.ts)}</span> : null}
+      </button>
+      {open && (
+        <div className="ml-4 mt-1 flex flex-col gap-1 border-l border-subtle pl-2" data-turn-detail={turn.id || index}>
+          {body && <pre className="whitespace-pre-wrap break-words text-[10px] text-ink-secondary">{body}</pre>}
+          {turn.error ? <div className="flex items-start gap-1 text-[10px] text-red-500"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />{String(turn.error)}</div> : null}
+          {steps.map((step, stepIndex) => (
+            <div key={stepIndex} className="flex min-w-0 items-start gap-1.5 rounded border border-subtle bg-main px-1.5 py-1" data-turn-step={stepIndex}>
+              <Wrench className="mt-0.5 h-3 w-3 shrink-0 text-ink-dim" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[10px] text-ink-primary">{clipText(stepText(step), 120)}</div>
+                {step.error ? <div className="text-[9px] text-red-500">{String(step.error)}</div> : null}
+                {step.result_preview || step.preview ? <div className="truncate text-[9px] text-ink-dim">{String(step.result_preview || step.preview)}</div> : null}
+              </div>
+              {step.status ? <span className="shrink-0 text-[9px] uppercase text-ink-dim">{tr(String(step.status))}</span> : null}
+            </div>
+          ))}
+          {!body && steps.length === 0 && !turn.error && <div className="text-[10px] text-ink-dim">{tr("turn recorded without detailed steps.")}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function JobRow({
+  job,
+  defaultOpen = false,
+}: {
+  job: MissionJob;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const turns = Array.isArray(job.turns) ? job.turns : [];
+  const artifacts = Array.isArray(job.artifacts) ? job.artifacts : [];
+  const specialist = job.specialist_id || job.persona || "";
+  return (
+    <div className="rounded-lg border border-subtle bg-surface-raised" data-job-row={job.id} data-job-status={job.status}>
+      <div className="flex min-w-0 items-center gap-2 px-2.5 py-2">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-label={tr("Toggle job {id}", { id: job.id })}
+          data-job-toggle={job.id}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          {open ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-dim" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-dim" />}
+          <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${statusClass(job.status)}`}>{tr(job.status || "unknown")}</span>
+          <span className="min-w-0 flex-1 truncate text-[11px] text-ink-primary" title={jobTitle(job)}>{clipText(jobTitle(job), 110)}</span>
+        </button>
+        {specialist && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{specialist}</span>}
+        {job.trigger_id && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" title={job.trigger_id}><Clock3 className="mr-0.5 inline h-2.5 w-2.5" />{tr("trigger")}</span>}
+      </div>
+      {(job.step_summary || job.summary) && (
+        <div className="truncate px-9 pb-1.5 text-[10px] text-ink-dim" title={job.step_summary || job.summary}>{job.step_summary || job.summary}</div>
+      )}
+      {open && (
+        <div className="flex flex-col gap-1.5 border-t border-subtle px-2.5 py-2" data-job-detail={job.id}>
+          {job.prompt && job.prompt !== jobTitle(job) && (
+            <div className="text-[10px] text-ink-secondary"><span className="uppercase tracking-wider text-ink-dim">{tr("brief:")} </span>{job.prompt}</div>
+          )}
+          {job.error && <div className="flex items-start gap-1 rounded border border-red-500 px-1.5 py-1 text-[10px] text-red-500"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />{job.error}</div>}
+          {turns.length > 0 ? (
+            <div className="flex flex-col gap-1" data-job-turns={job.id}>
+              {turns.map((turn, index) => <TurnRow key={String(turn.id || index)} turn={turn} index={index} />)}
+            </div>
+          ) : (
+            <div className="rounded-md border border-subtle bg-surface px-2 py-1.5 text-[10px] text-ink-dim" data-job-turns-empty={job.id}>
+              {tr("no turn entries recorded yet")}{job.step_summary ? tr(" — latest step: {step}", { step: job.step_summary }) : "."}
+            </div>
+          )}
+          {artifacts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1" data-job-artifacts={job.id}>
+              {artifacts.map((artifact, index) => (
+                <span key={index} className="inline-flex items-center gap-1 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">
+                  <FileText className="h-2.5 w-2.5" />{clipText(artifactLabel(artifact), 48)}
+                </span>
+              ))}
+            </div>
+          )}
+          {(job.result || job.summary) && (
+            <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded border border-subtle bg-surface px-1.5 py-1 text-[10px] text-ink-secondary">{job.result || job.summary}</pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

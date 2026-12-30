@@ -479,11 +479,10 @@ export function DevicesSyncTab({
   const errorText = [note, transportNote, ...fetchErrors].filter(Boolean).join(" · ");
   const transportSettled = !hubLinksSwr.isLoading && !hubDevicesSwr.isLoading;
   const visibleTransportDevices = hubDevices.filter((device) => !(hostInfo?.host_id && device.host_id && device.host_id === hostInfo.host_id));
-  const guestTransportDevices = visibleTransportDevices.filter((device) => String(device.role || "").toLowerCase() === "ws_member");
   // Access that belongs to a device of the list is removed there, not here.
   const listedIds = new Set(activeDevices.flatMap((device) => [device.host_id, device.device_id, ...(device.credential_ids || [])]).filter(Boolean));
   const otherAccess = visibleTransportDevices.filter((device) => (
-    String(device.role || "").toLowerCase() !== "ws_member" && !listedIds.has(device.id) && !listedIds.has(device.host_id || "")
+    !listedIds.has(device.id) && !listedIds.has(device.host_id || "")
   ));
 
   const hasRemoteHubRow = activeDevices.some((d) => !d.is_self && (d.is_hub === true || d.role === "hub"));
@@ -785,15 +784,6 @@ export function DevicesSyncTab({
             onWorkspace={toggleWorkspace}
             onContents={(device, on) => void patchDevice(device, { sync_mode: on ? "full" : "metadata-only" })}
           />
-        </SurfaceSection>
-      )}
-
-      {guestTransportDevices.length > 0 && (
-        <SurfaceSection label={tr("Workspace guests")} count={guestTransportDevices.length} ariaLabel={tr("Workspace guests")}>
-          <div className="flex flex-col gap-2 rounded-lg border border-subtle bg-main/60 p-2" data-testid="transport-guest-devices">
-            <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("other users — restricted access")}</div>
-            {guestTransportDevices.map(renderTransportDevice)}
-          </div>
         </SurfaceSection>
       )}
 

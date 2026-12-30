@@ -48,8 +48,8 @@ def test_shared_workspace_compiles_user_device_union_and_revocation_closes(host_
     assert "bob-laptop" not in _compiled_workspace_devices(ws)
 
 
-def test_shared_ws_invite_guest_survives_compile_transition(host_env, monkeypatch):
-    """Pre-uid invite guests are not clobbered while uid binding converges."""
+def test_device_of_another_person_is_kept_only_by_a_spoke(host_env):
+    """The hub admits own devices only; a spoke never makes the hub's list smaller."""
     from klanker.ownership import compile_workspace_devices, mark_uid_v2_complete, upsert_user_device
 
     host = host_env
@@ -58,18 +58,8 @@ def test_shared_ws_invite_guest_survives_compile_transition(host_env, monkeypatc
     upsert_user_device(host, owner.id, "ownerdev")
     mark_uid_v2_complete(host)
 
-    import agents_relay.devices as devices
-    monkeypatch.setattr(devices, "load_devices", lambda: {
-        "guestdev": {"role": "ws_member", "allowlist": ["guestws"]},
-    })
-    assert compile_workspace_devices(host, ws) == frozenset({"ownerdev", "guestdev"})
-
-    # On the authoritative hub an unknown/deleted guest registry row closes.
-    monkeypatch.setattr(devices, "load_devices", lambda: {})
     assert compile_workspace_devices(host, ws) == frozenset({"ownerdev"})
 
-    # A spoke is not guest-registry authority: it preserves the already closed
-    # foreign projection row instead of re-announcing a smaller member set.
     hubs = host.clients / "hubs.json"
     hubs.parent.mkdir(parents=True, exist_ok=True)
     hubs.write_text(json.dumps({"hubs": {"hub": {"device_id": "ownerdev"}}}), encoding="utf-8")

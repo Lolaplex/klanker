@@ -375,8 +375,9 @@ export function useSidebarTree(args: {
     if (!inst) return;
     if (ws === selWsRef.current) {
       void ensureActivePriority(ws, inst);
-    } else if (!treePersonasRef.current[ws]) {
-      schedulePhase2(() => void loadWorkspacePersonas(inst, ws));
+    } else {
+      // The chats of a workspace are those of all its agents.
+      schedulePhase2(() => void loadWorkspacePersonas(inst, ws).then((rows) => rows.forEach((row) => void expandPersona(ws, row.id))));
     }
     schedulePhase2(() => {
       loadWorkspaceHosts(inst, ws);
@@ -544,9 +545,13 @@ export function useSidebarTree(args: {
   }, [instId, status?.state, sseHealthy]);
 
   const sessionSubscriptions = useRef(new Map<string, () => void>());
+  const sessionRetryTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const subs = sessionSubscriptions.current;
+    const retries = sessionRetryTimers.current;
     return () => {
+      for (const timer of retries) clearTimeout(timer);
+      retries.clear();
       for (const off of subs.values()) off();
       subs.clear();
     };
@@ -617,7 +622,7 @@ export function useSidebarTree(args: {
     }
   };
 
-  const expandPersona = (ws: string, persona: string): Promise<void> => {
+  const expandPersona = (ws: string, persona: string, attempt = 0): Promise<void> => {
     const inst = activeInstance;
     if (!inst) return Promise.resolve();
     const key = `${ws} ${persona}`;
@@ -634,7 +639,15 @@ export function useSidebarTree(args: {
     if (trackInitialLoad) beginInitialSessionLoad(key);
     return fetchSWR(cacheKey, () => api.listSessions(inst, ws, persona), { ttlMs: 15_000, persist: "local" })
       .then((rows) => applySessionList(ws, persona, rows))
-      .catch(() => setServerSessions((prev) => (prev[key] ? prev : { ...prev, [key]: [] })))
+      .catch(() => {
+        // Unknown is not empty: ask again, for example while the server starts.
+        if (attempt >= 5) return;
+        const timer = setTimeout(() => {
+          sessionRetryTimers.current.delete(timer);
+          void expandPersona(ws, persona, attempt + 1);
+        }, 2000 * (attempt + 1));
+        sessionRetryTimers.current.add(timer);
+      })
       .finally(() => {
         if (trackInitialLoad) endInitialSessionLoad(key);
       });
@@ -725,6 +738,7 @@ export function useSidebarTree(args: {
           ephemeral: remote?.ephemeral,
           mission: remote?.mission,
           parent_session: remote?.parent_session,
+          team: remote?.team,
           created_at: remote?.created_at,
           last_active: remote?.last_active ?? last?.timestamp,
           last_message: last?.content ?? remote?.last_message,
@@ -749,6 +763,7 @@ export function useSidebarTree(args: {
         ephemeral: s.ephemeral,
         mission: s.mission,
         parent_session: s.parent_session,
+        team: s.team,
         created_at: s.created_at,
         last_active: s.last_active,
         last_message: s.last_message,

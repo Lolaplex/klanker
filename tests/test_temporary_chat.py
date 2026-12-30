@@ -45,9 +45,8 @@ def test_no_device_is_noted_for_it(tmp_path, monkeypatch):
     assert not list(tmp_path.rglob("store.db"))
 
 
-def test_it_never_becomes_a_topic_and_hands_out_no_work(temporary):
+def test_it_hands_out_no_work(temporary):
     args = ["--session", SID, "--message", "plan my big project", "--channel", "web"]
-    assert turn.route_completed_turn(object(), args, 0)["mission_id"] is None
     assert turn.apply_orchestrator_mode(object(), args) == "0"
 
 

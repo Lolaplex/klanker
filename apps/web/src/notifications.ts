@@ -132,6 +132,7 @@ export function normalizeNotificationItem(raw: unknown): NotificationItem | null
     persona: str(row.persona) || undefined,
     session: str(row.session) || undefined,
     source: str(row.source) || undefined,
+    dedupe_key: str(row.dedupe_key) || undefined,
     ref_id: str(row.ref_id) || str(row.refId) || undefined,
     read: bool(row.read, Boolean(str(row.read_at))),
     read_at: str(row.read_at) || undefined,
@@ -148,8 +149,10 @@ export function upsertNotification(items: NotificationItem[], next: Notification
   return copy;
 }
 
+/** Approvals, questions and failed turns count under "Needs you" as long as
+ *  they are open there, so their entry in the activity never counts again. */
 export function unreadNotificationCount(items: NotificationItem[]): number {
-  return items.filter((item) => !item.read && !item.dismissed).length;
+  return items.filter((item) => !item.read && !item.dismissed && item.type !== "approval" && !item.dedupe_key?.startsWith("waiting:")).length;
 }
 
 export function notificationEventItem(payload: Record<string, unknown>): NotificationItem | null {

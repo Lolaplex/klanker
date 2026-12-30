@@ -22,17 +22,15 @@ from klanker import mgmt
 from klanker import remote_dispatch as rd
 from klanker import remotes_cli
 from klanker import session as session_mod
-from klanker import wshare
 from klanker.outbound import outbound_headers, user_agent
 
 # One payload satisfying every consumer in the call sites under test:
-# ok/mode/token for pair redeem, code/pair_url for invite+pair minting,
-# granted for leases, leases list for lease lookups, malformed=0 for the
-# ws announce sender.
+# ok/mode/token for pair redeem, code/pair_url for pair minting,
+# granted for leases, and leases list for lease lookups.
 _KITCHEN_SINK = {
     "ok": True, "mode": "remote", "token": "tok", "host_id": "h1",
     "code": "ABCD-EFGH", "pair_url": "https://hub/#pair=x",
-    "expires_in": 60, "granted": True, "leases": [], "malformed": 0,
+    "expires_in": 60, "granted": True, "leases": [],
 }
 
 
@@ -131,42 +129,6 @@ def test_ua_mgmt_http_json(captured):
                                 token="t", device_id="d")
     assert status == 200
     _assert_all_klanker_ua(captured)
-
-
-def test_ua_wshare_post_ws_announce(captured):
-    wshare._post_ws_announce(
-        {"hub_url": "http://hub.example"}, "dev-me", "tok", {"ws": "w1"})
-    _assert_all_klanker_ua(captured)
-    assert captured[0].full_url.endswith("/v1/hub/send")
-
-
-def test_ua_wshare_cmd_ws_invite(captured, host, monkeypatch):
-    """Both the synchronous ws:announce AND the /v1/ws/invite POST."""
-    host.create("w1")
-    _write_hubs(host, {"hub1": {"hub_url": "http://hub.example",
-                                "device_id": "dev-me"}})
-    import agents_relay.channel_client as cc
-    monkeypatch.setattr(cc, "hub_token", lambda _hid: "tok")
-    rc = wshare.cmd_ws_invite(Namespace(id="w1", hub="", json=True))
-    assert rc == 0
-    urls = [r.full_url for r in captured]
-    assert any(u.endswith("/v1/hub/send") for u in urls)
-    assert any(u.endswith("/v1/ws/invite") for u in urls)
-    _assert_all_klanker_ua(captured)
-
-
-def test_ua_wshare_join_via_live_serve(captured, monkeypatch):
-    import agents_workspace
-    import klanker.daemon as daemon
-    monkeypatch.setattr(daemon, "discover_live_serve",
-                        lambda: "http://live.example")
-    monkeypatch.setattr(agents_workspace, "resolve_relay_token",
-                        lambda: "relay-tok")
-    out, err, used = wshare._join_via_live_serve(
-        "https://hub.example", "cred", "lbl")
-    assert used and not err and out.get("ok")
-    _assert_all_klanker_ua(captured)
-    assert captured[0].full_url.endswith("/v1/hub/connect")
 
 
 def test_ua_remote_dispatch_proxy_spoke(captured, monkeypatch):

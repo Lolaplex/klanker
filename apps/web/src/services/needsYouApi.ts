@@ -12,14 +12,31 @@ export interface NeedsYouItem {
   status: string;
   resolution?: { action?: string; note?: string; actor?: string; at?: string };
   workspace?: string;
+  session?: string;
+  text?: string;
+  options?: string[];
+  approval_id?: string;
 }
 
-export type NeedsYouAction = "approve" | "reject" | "snooze" | "reply";
+export interface NeedsYouWorkingRow {
+  workspace: string;
+  session: string;
+}
 
-export async function listNeedsYou(inst: KlankerInstance, status = ""): Promise<NeedsYouItem[]> {
+export interface NeedsYouList {
+  items: NeedsYouItem[];
+  working: NeedsYouWorkingRow[];
+}
+
+export type NeedsYouAction = "approve" | "reject" | "snooze" | "reply" | "retry" | "dismiss";
+
+export async function listNeedsYou(inst: KlankerInstance, status = ""): Promise<NeedsYouList> {
   const q = status ? `?status=${encodeURIComponent(status)}` : "";
-  const r = await apiRequest<{ ok?: boolean; items?: NeedsYouItem[] }>(inst, `/v1/needs-you${q}`);
-  return Array.isArray(r.items) ? r.items : [];
+  const r = await apiRequest<{ ok?: boolean; items?: NeedsYouItem[]; working?: NeedsYouWorkingRow[] }>(inst, `/v1/needs-you${q}`);
+  return {
+    items: Array.isArray(r.items) ? r.items : [],
+    working: Array.isArray(r.working) ? r.working : [],
+  };
 }
 
 export async function actOnNeedsYou(

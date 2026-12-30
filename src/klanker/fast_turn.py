@@ -337,16 +337,11 @@ def _hard_rule_lines(ws: Any, *, actor: object = None) -> list[str]:
     """
     ws_rules, ws_present = _parse_effective_hard_rules(Path(ws.rules))
     try:
-        from .userplane import (
-            hardened_workspace_env, is_container_workspace, is_shared_workspace,
-        )
+        from .userplane import hardened_workspace_env, is_container_workspace
 
         container = is_container_workspace(ws)
-        shared = is_shared_workspace(ws)
     except Exception:  # noqa: BLE001 - privacy gate fails closed
         container = True
-        shared = True
-    del shared  # explicit actor planes are lawful in shared rooms on their own device
     try:
         from .actorplane import resolve_actor_plane_uid
 

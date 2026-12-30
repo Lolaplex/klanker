@@ -71,7 +71,7 @@ def test_the_threads_say_whether_agents_answer(ws, monkeypatch):
         assert h.json_body[1]["answers"] is answers
 
 
-def test_a2a_http_auth_fail_closed_and_ws_member_gate(ws, monkeypatch):
+def test_a2a_http_auth_fail_closed_and_device_role_gate(ws, monkeypatch):
     import agents_relay.http_adapter as ha
 
     monkeypatch.setattr(ha, "_check_secret", lambda *a, **k: False)
@@ -79,13 +79,8 @@ def test_a2a_http_auth_fail_closed_and_ws_member_gate(ws, monkeypatch):
     assert h.error[0] == 401
 
     monkeypatch.setattr(ha, "_check_secret", lambda *a, **k: True)
-    foreign = {"kind": "device", "role": "ws_member", "device_id": "dev-g", "allowlist": ["other"]}
-    h = call(H("/v1/workspaces/w1/a2a/threads", ctx=foreign), "GET")
-    assert h.error[0] == 403
-    assert "workspace not in allowlist" in h.error[1]
-
-    member = {"kind": "device", "role": "ws_member", "device_id": "dev-g", "allowlist": ["w1"]}
-    h = call(H("/v1/workspaces/w1/a2a/threads", ctx=member), "GET")
+    host_device = {"kind": "device", "role": "host", "device_id": "dev-own"}
+    h = call(H("/v1/workspaces/w1/a2a/threads", ctx=host_device), "GET")
     assert h.error is None
     assert h.json_body[0] == 200
 

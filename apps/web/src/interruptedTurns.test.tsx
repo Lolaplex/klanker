@@ -123,3 +123,24 @@ describe("usage limit", () => {
     globalThis.fetch = real;
   });
 });
+
+describe("a question that waits", () => {
+  it("can be answered with a tap under the last message, in the language of the app", async () => {
+    const asked: string[] = [];
+    const listen = (e: Event) => asked.push((e as CustomEvent<string>).detail);
+    window.addEventListener("klanker:openui-action", listen);
+    const text = "The team has exchanged 6 messages. Shall it go on?";
+    const [message] = eventsToMessages([row("message", 1, { role: "assistant", content: text })]);
+    const bubble = (question?: { text: string; options: string[] }) =>
+      <MessageBubble instance={{ id: "local", name: "k" } as KlankerInstance} message={message} name="k" thinking={false} question={question} />;
+    const view = await mount(bubble({ text, options: ["Go on", "Enough"] }));
+    const buttons = [...view.host.querySelectorAll<HTMLButtonElement>('[data-testid="question-options"] button')];
+    assert.equal(buttons.length, 2);
+    await act(async () => { buttons[1].click(); });
+    assert.deepEqual(asked, ["Enough"]);
+    await view.render(bubble());
+    assert.equal(view.host.querySelector('[data-testid="question-options"]'), null, "an answered question has no buttons");
+    view.unmount();
+    window.removeEventListener("klanker:openui-action", listen);
+  });
+});

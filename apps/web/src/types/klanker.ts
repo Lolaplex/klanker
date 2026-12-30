@@ -231,6 +231,13 @@ export interface CheckpointTelemetry {
   status: string;
 }
 
+/** Team manifest carried by a persona row with role "team". */
+export interface TeamManifest {
+  members: string[];
+  lead: string;
+  limit?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "klanker" | "system" | "tool";
@@ -266,6 +273,10 @@ export interface ChatMessage {
   conversation?: string;
   /** Sender attribution for multi-author rooms. */
   actor?: ChatActor;
+  /** Team member persona id that spoke this assistant message. */
+  persona?: string;
+  /** Quiet team-engine handoff line, without the wire prefix. */
+  teamLine?: string;
   /** Folded feedback reactions; never interactive or authoritative. */
   reactions?: ChatMessageReaction[];
   /** Files of this message (sent by the person or made in the answer), deduped by id. */
@@ -351,10 +362,6 @@ export interface WorkspaceExecution {
   owner?: string;
   failover?: "standby" | "none" | string;
   lease_sec?: number;
-  /** Guest execution mode: "" (legacy default) | sync_only | container |
-   *  local_strict (klanker#176). */
-  guest_mode?: "" | "sync_only" | "container" | "local_strict" | string;
-  allow_guest_local?: boolean;
   [key: string]: unknown;
 }
 
@@ -375,8 +382,8 @@ export interface WorkspaceRow {
   default_persona?: string;
   repos?: WsRepoPatch[];
   execution?: WorkspaceExecution;
-  // klanker#175/#176: host-local attached folders (operator-only — the
-  // relay strips them for guests) + sandbox isolation surface.
+  // klanker#175: host-local attached folders (operator-only — they never
+  // land in synced state) + sandbox isolation surface.
   folders?: string[];
   isolation?: string;
   effective_isolation?: string;
@@ -440,6 +447,8 @@ export interface SessionListRow {
   ephemeral?: boolean;
   mission?: boolean;
   parent_session?: string;
+  /** Team persona id when this ordinary chat runs as a team. */
+  team?: string;
 }
 
 /** Relay session/trace event (`GET .../sessions/<id>` → events[]).
@@ -526,6 +535,7 @@ export interface NotificationItem {
   session?: string;
   source?: string;
   ref_id?: string;
+  dedupe_key?: string;
   read: boolean;
   read_at?: string;
   dismissed?: boolean;
@@ -613,7 +623,7 @@ export interface RelayCapabilities {
   sttReason: string | null;
 }
 
-// --- hub links / paired devices / ws-share (agents-relay#43) -------------
+// --- hub links / paired devices ------------------------------------------
 
 /** Owner-link trust state for one hub link. `legacy` means the row predates
  *  the redeem-time credential-kind marker: the device may be an owner-fleet
@@ -679,8 +689,6 @@ export interface HubConnectResult {
   hub_id?: string;
   device_id?: string;
   connected?: boolean;
-  /** Workspace a ws-scoped invite granted guest membership to, if any. */
-  ws?: string;
   /** True when the hub was already linked — the grant refreshed in place. */
   reused?: boolean;
   /** True when the connecting server automatically took over as hub. */
@@ -715,25 +723,6 @@ export interface HubLease {
   expires_in: number;
 }
 
-/** POST /v1/ws/invite result — single-use pair+grant code. */
-export interface WsInvite {
-  ok?: boolean;
-  mode?: string;
-  code: string;
-  token: string;
-  pair_url: string;
-  expires_in: number;
-  expires_at: number;
-  host_id: string;
-  ws?: string;
-  granted_by?: string;
-  /** Relay-advertised reachable base plus loopback substitution metadata
-   *  (agents-relay#139); absent on older relays. */
-  advertised_url?: string;
-  loopback_substituted?: boolean;
-  loopback_warning?: boolean;
-}
-
 /** Ownership/share keys of PATCH /v1/workspaces/<id> (admin-only). */
 export interface WorkspacePolicyPatch {
   sync_policy?: "local" | "synced" | "shared" | string;
@@ -760,6 +749,36 @@ export interface WsInboxPersona {
   failed?: number;
   unread?: number;
   total?: number;
+}
+
+export interface SharePerson {
+  uid: string;
+  name: string;
+  state: "invited" | "active" | "left" | string;
+  last_at: string;
+  error: string;
+}
+
+export interface WorkspaceShareOverview {
+  ok?: boolean;
+  me: { uid: string; name: string };
+  people: SharePerson[];
+  shares: {
+    memory: string[];
+    tasks: number;
+    repos: string[];
+  };
+  repos_from_people: { name?: string; url?: string }[];
+}
+
+export interface ShareInviteResult {
+  ok?: boolean;
+  code: string;
+}
+
+export interface ShareJoinResult {
+  ok?: boolean;
+  workspace?: string;
 }
 
 /** GET /v1/workspaces/<ws>/personas/<p>/inbox task row. */

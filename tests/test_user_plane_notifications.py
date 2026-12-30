@@ -332,41 +332,6 @@ def test_user_scope_notification_is_not_guest_visible_even_when_workspace_target
     assert record["id"] not in {row.get("id") for row in guest_view.get("items", [])}
 
 
-def test_notification_create_route_refuses_ws_member_user_plane_writes(tmp_path):
-    from klanker import mgmt
-
-    class Handler:
-        relay_secret = "secret"
-        config = None
-
-        class _Headers:
-            def get(self, name, default=""):
-                return "secret" if name == "X-Relay-Secret" else default
-
-        headers = _Headers()
-
-        def __init__(self):
-            self.errors = []
-            self.rows = []
-
-        def _auth_ctx(self):
-            return {"kind": "device", "role": "ws_member", "allowlist": {"alpha"}}
-
-        def _read_json(self):
-            return {"title": "injected", "type": "system", "scope": "user"}
-
-        def send_error(self, status, message=""):
-            self.errors.append((status, message))
-
-        def _write_json(self, row, status=200):
-            self.rows.append((status, row))
-
-    h = Handler()
-    mgmt._notification_create_route(h, "/v1/notifications", {})
-    assert h.errors and h.errors[0][0] == 403
-    assert h.rows == []
-
-
 def test_user_schedule_manifest_file_roundtrips_through_user_plane(monkeypatch, tmp_path):
     """Personal routine manifests use the user ufile lane, never workspace files."""
     from klanker.ufilesync import project_user_ufiles, render_user_ufiles

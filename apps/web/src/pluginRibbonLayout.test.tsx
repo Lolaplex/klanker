@@ -203,17 +203,16 @@ describe("plugin gallery/mobile layout", () => {
     }
   });
 
-  it("omits duplicated builtin Missions while preserving debug-enabled builtin entry behavior", async () => {
+  it("preserves debug-enabled builtin entry behavior without removed builtin surfaces", async () => {
     const host = new PluginHost({} as never, "alpha");
     const debugBuiltins = builtinPluginsForMode(true);
     const builtinEntries = host.ribbonEntries(debugBuiltins);
-    assert.ok(!builtinEntries.some((entry) => entry.key === "builtin.missions:missions"), "builtin missions still exposed as a ribbon entry");
+    assert.equal(debugBuiltins.some((plugin) => plugin.manifest.id === "builtin.missions"), false, "removed missions builtin re-registered");
     const actions: RibbonEntry[] = [];
     const r = await renderInDom(
       <PluginGalleryPanel entries={builtinEntries} order={[]} plugins={debugBuiltins} onAction={(entry) => actions.push(entry)} />
     );
     try {
-      assert.equal(document.querySelector('[data-testid="plugin-gallery-builtin.missions:missions"]'), null, "Missions row duplicated in gallery");
       const list = document.querySelector('[data-testid="plugin-gallery-list"]') as HTMLElement;
       assert.ok(list, "builtin gallery list missing");
       assert.ok(!list.textContent?.includes("Missions"), "Missions label duplicated in gallery inventory");

@@ -5,13 +5,18 @@ import type { ChatMessage, KlankerInstance } from "../types/klanker";
 import { listMissionJobs } from "../services/missionControl";
 import { jobIdsShownInChat } from "../services/jobRows";
 import { swrKey, useSWR } from "../services/swrCache";
+import { t as tr } from "../i18n";
 
 function chipMeta(row: DelegationChip): { label: string; className: string; iconClassName: string; Icon: typeof CircleDot } {
   const status = (row.status || "").toLowerCase();
+  // Stopped by the person: that is no failure.
+  if (status === "canceled" || status === "cancelled") {
+    return { label: "stopped", className: "border-subtle text-ink-muted", iconClassName: "text-ink-muted", Icon: CircleSlash };
+  }
   if (row.kind.endsWith(".done") || status === "done") {
     return { label: "done", className: "border-accent text-accent", iconClassName: "text-accent", Icon: CheckCircle2 };
   }
-  if (row.kind.endsWith(".failed") || ["failed", "canceled", "cancelled", "orphaned"].includes(status)) {
+  if (row.kind.endsWith(".failed") || ["failed", "orphaned"].includes(status)) {
     return { label: "failed", className: "border-red-500 text-red-500", iconClassName: "text-red-500", Icon: AlertTriangle };
   }
   if (row.kind.endsWith(".blocked") || ["blocked", "waiting", "waiting_input"].includes(status)) {
@@ -91,12 +96,11 @@ function DispatchCard({
         {open ? <ChevronDown className="h-3 w-3 shrink-0 text-ink-dim" /> : <ChevronRight className="h-3 w-3 shrink-0 text-ink-dim" />}
         <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.iconClassName}`} />
         <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] uppercase tracking-wider ${meta.className}`}>
-          {meta.label}
+          {tr(meta.label)}
         </span>
         <span className="shrink-0 font-semibold text-ink-primary">{row.specialist}</span>
         <span className="min-w-0 flex-1 truncate" title={title}>{clip(title, terminal ? 72 : 96)}</span>
         {heartbeat && !terminal ? <span className="shrink-0 tabular-nums text-[9px] text-ink-dim">{heartbeat}</span> : null}
-        {row.workspace ? <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">{row.workspace}</span> : null}
       </div>
       {open && (
         <div className="flex flex-col gap-1.5 border-t border-subtle px-2.5 py-2" data-dispatch-detail={row.taskId}>
@@ -176,7 +180,7 @@ export function DelegationChips({
   onCancel?: (row: DelegationChip) => void;
   onApprove?: (row: DelegationChip) => void;
   onReply?: (row: DelegationChip) => void;
-  /** Chat context: jobs this chat ordered render as JobRows/result cards,
+  /** Chat context: jobs this chat ordered render as helper rows/result cards,
    *  so their chips drop out; chips of other jobs stay. */
   instance?: KlankerInstance;
   workspace?: string;

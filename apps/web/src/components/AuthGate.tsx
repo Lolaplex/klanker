@@ -17,7 +17,6 @@ export type AuthState = "checking" | "needed" | "ok";
 
 interface PairPrompt {
   token: string;
-  ws: string;
   mode: string;
   /** Full original `#…` fragment captured before replaceState clears it —
    *  "copy invite for the app" must copy a link parsePairInput accepts,
@@ -27,7 +26,7 @@ interface PairPrompt {
 
 function nonWebPairError(mode: string): Error & { pairMode?: string } {
   const err = new Error(
-    `that link paired a ${mode} device — it is consumed; mint a fresh invite and use Join shared workspace in the app`
+    `that link paired a ${mode} device — it is consumed; mint a fresh invite and use Settings → Devices in the app`
   ) as Error & { pairMode?: string };
   err.pairMode = mode;
   return err;
@@ -82,8 +81,8 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
   };
 
   // `#pair=<token>` handling (klanker#151): only a BARE web-session link
-  // auto-redeems. A fragment carrying ws=/kind= markers is a device or
-  // workspace invite — burning the single-use token in a browser would
+  // auto-redeems. A fragment carrying kind=/mode= markers is a device
+  // invite — burning the single-use token in a browser would
   // mint a device credential nobody holds, so the user picks intent first.
   useEffect(() => {
     const originalHash = window.location.hash;
@@ -93,7 +92,7 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     } catch {}
     if (action.kind === "confirm") {
-      setPairPrompt({ token: action.token, ws: action.ws, mode: action.mode, hash: originalHash });
+      setPairPrompt({ token: action.token, mode: action.mode, hash: originalHash });
       return;
     }
     let stop = false;
@@ -200,11 +199,7 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
           <div className="text-ink-secondary tracking-widest uppercase">KLANKER</div>
           <div className="text-ink-primary text-sm">pair device or web login?</div>
           <p className="text-ink-muted leading-relaxed">
-            This link {pairPrompt.ws ? (
-              <>joins workspace <span className="text-ink-primary">{pairPrompt.ws}</span> — it pairs a <span className="text-ink-primary">device</span>, not a browser.</>
-            ) : (
-              <>carries a <span className="text-ink-primary">{pairPrompt.mode || "device"}</span> pairing token — it pairs a device, not a browser.</>
-            )}{" "}
+            This link carries a <span className="text-ink-primary">{pairPrompt.mode || "device"}</span> pairing token — it pairs a device, not a browser.{" "}
             It is single-use: redeeming it on the wrong surface consumes it.
           </p>
           <button
@@ -215,7 +210,7 @@ export function AuthGate({ auth }: { auth: Exclude<AuthState, "ok"> }) {
             }}
             className="rounded-md border border-strong px-3 py-2 text-left hover:bg-hover"
           >
-            {pairCopied ? "invite copied — paste it in the app under Join shared workspace" : "copy invite for the app — workspace menu → Join shared workspace"}
+            {pairCopied ? "invite copied — paste it in the app under Settings → Devices" : "copy invite for the app — Settings → Devices"}
           </button>
           <button
             type="button"
