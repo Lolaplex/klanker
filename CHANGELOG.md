@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- One start page: a stack of cards for every workspace, with what waits for you, what runs and what is done. A tap opens the workspace there, with its goal, "later", chats and agents. The sidebar and the chat bar stay.
+- One start page: a stack of cards for every workspace, with what waits for you, what runs and what is done. Only workspaces with something open have a stack; an × hides one, and a click on its name below brings it back. A tap opens the workspace there, with its goal, "later", chats and agents. The sidebar and the chat bar stay.
 - "Needs you" collects questions, approvals, failed and limited turns of all workspaces and devices in one place, with one number.
 - The chat on the start page works across workspaces: it lists and creates workspaces, starts chats in them and puts tasks into "later".
 - Teams: several agents answer in one chat, a lead hands over, and a limit ends the round. Helpers of a chat are shown inside that chat; you can look in, write to them and stop them.
@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+- An entry under the bell opens the chat it is about, also when it belongs to another agent than the lead, and closes the sheet on the phone. A tapped push message about a waiting chat opens that chat instead of the start page.
+- The overview opens again in a workspace whose list of agents does not name its lead. The app jumped to the first agent in the list and showed its last chat instead, on phones and computers.
 - A helper you stopped is shown as stopped, not as failed, and helpers no longer appear as chats of their own in the sidebar. A chat stays "at work" on the start page while its helpers run.
 - What you write to a helper counts: its chat hears about it and no longer has it corrected back, and the helper goes on with its model instead of the default one.
 - The bell counts a failed turn once.

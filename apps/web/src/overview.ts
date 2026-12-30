@@ -42,3 +42,27 @@ export function orderCards(cards: readonly OverviewCard[], seen: (card: Overview
     .sort((a, b) => a.priority - b.priority || a.index - b.index)
     .map((row) => row.card);
 }
+
+/** Something is open while a card waits, runs or is planned, or a result is unread. */
+export function hasOpenCard(cards: readonly OverviewCard[], seen: (card: OverviewCard) => boolean): boolean {
+  return cards.some((card) => !FINISHED.has(card.kind) || !seen(card));
+}
+
+export const HIDDEN_STACKS_STORAGE_KEY = "klanker.overview.hiddenStacks";
+
+export function loadHiddenStacks(): string[] {
+  try {
+    const rows: unknown = JSON.parse(localStorage.getItem(HIDDEN_STACKS_STORAGE_KEY) || "[]");
+    return Array.isArray(rows) ? rows.filter((id): id is string => typeof id === "string" && !!id) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveHiddenStacks(ids: readonly string[]): void {
+  try {
+    localStorage.setItem(HIDDEN_STACKS_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    /* the choice then lasts until the page is reloaded */
+  }
+}

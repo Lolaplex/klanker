@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from agents_store import needsyou_store
 from agents_store.db import connect
@@ -159,6 +160,7 @@ def _chat_entries(host, workspace: str) -> list[dict]:
                 "text": str(end.get("text") or ""),
                 "options": [str(option) for option in options],
                 "session": sid,
+                "persona": str(meta.get("persona") or ""),
                 "workspace": ws_id,
                 "created_at": ended_at,
                 "status": "open",
@@ -276,6 +278,7 @@ def announce(ws_id: str, rows: list[tuple[str, str, str, dict]]) -> None:
             title = str(meta.get("title") or "")
             if not title:
                 title = {"question": "Question", "limit": "Usage limit"}.get(kind, "Turn failed")
+            persona = str(meta.get("persona") or getattr(ws, "default_persona", "") or "default")
             try:
                 notifications.emit_notification(
                     None,
@@ -284,6 +287,9 @@ def announce(ws_id: str, rows: list[tuple[str, str, str, dict]]) -> None:
                     body=str(end.get("text") or ""),
                     workspace=str(ws_id),
                     session=sid,
+                    persona=persona,
+                    # A tapped push opens this address: the chat, not the start page.
+                    url="/?" + urlencode({"workspace": ws_id, "persona": persona, "session": sid}),
                     ref_id=sid,
                     dedupe_key=f"waiting:{sid}:{ts}",
                     skip_channels={"telegram", "discord"},

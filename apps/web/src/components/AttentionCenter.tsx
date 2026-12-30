@@ -16,7 +16,7 @@ type AttentionTab = "action" | "activity" | "planned";
 export interface AttentionCenterProps extends NotificationCenterProps {
   instance: KlankerInstance;
   queue?: NeedsYouQueueController;
-  onOpenChat?: (workspace: string, session: string) => void;
+  onOpenChat?: (workspace: string, session: string, persona?: string) => void;
 }
 
 type AttentionCenterSurfaceProps = AttentionCenterProps & { queue: NeedsYouQueueController };
@@ -95,7 +95,10 @@ function AttentionCenterSurface({ instance, queue, onOpenChat, ...notifications 
           </div>
           {tab === "action" ? (
             <div role="tabpanel" aria-label="Action Required" data-testid="attention-action-panel">
-              <NeedsYouQueue queue={queue} onOpenChat={onOpenChat} />
+              <NeedsYouQueue
+                queue={queue}
+                onOpenChat={onOpenChat ? (...target) => { close(); onOpenChat(...target); } : undefined}
+              />
             </div>
           ) : tab === "planned" ? (
             <div role="tabpanel" aria-label={tr("Planned")} data-testid="attention-planned-panel">
