@@ -97,7 +97,7 @@ describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary
       assert.equal(rail.querySelector('[data-testid="primary-rail-missions"]'), null, "topics navigation removed");
       assert.equal(rail.querySelector('[data-testid="primary-rail-workspaces"]'), null, "workspaces page navigation removed");
       assert.equal(rail.querySelector('[data-testid="primary-rail-computer-use"]'), null, "Computer Use must not consume primary rail chrome");
-      assert.ok(rail.querySelector('[data-testid="rail-new-workspace"]'), "workspace creation action missing");
+      await until(() => rail.querySelector('[data-testid="rail-new-workspace"]'), "the workspace creation action");
       await click(rail.querySelector('[data-testid="primary-rail-overview"]') as HTMLButtonElement);
       assert.deepEqual(selected, ["overview"]);
     } finally {

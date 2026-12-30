@@ -1,4 +1,5 @@
 import "./testing/domSetup.ts";
+import { until } from "./testing/until.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import React, { act } from "react";
@@ -99,7 +100,7 @@ describe("MAIN-3B unified primary rail", () => {
       assert.equal(rail.querySelector('[data-testid="main-client-rail-identity"]'), null, "Klanker identity must stay in the topbar, not duplicate in the rail");
       assert.equal(rail.querySelector('[data-testid="primary-rail-workspaces"]'), null, "workspaces page navigation removed");
       assert.equal(rail.querySelector('[data-testid="primary-rail-missions"]'), null, "topics navigation removed");
-      assert.ok(rail.querySelector('[data-testid="rail-new-workspace"]'), "workspace creation action missing");
+      await until(() => rail.querySelector('[data-testid="rail-new-workspace"]'), "the workspace creation action");
     } finally { r.unmount(); }
   });
 
@@ -110,8 +111,7 @@ describe("MAIN-3B unified primary rail", () => {
         const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
         const list = rail.querySelector('[role="list"]') as HTMLElement;
         assert.ok(list, "scrolling list missing");
-        const button = rail.querySelector('[data-testid="rail-new-workspace"]') as HTMLElement;
-        assert.ok(button, "workspace creation action missing");
+        const button = await until(() => rail.querySelector('[data-testid="rail-new-workspace"]') as HTMLElement | null, "the workspace creation action");
         assert.ok(list.contains(button), `Add workspace must live inside the scrolling list (collapsed=${collapsed})`);
         assert.equal(rail.querySelector('[data-testid="rail-workspace-actions"]'), null, "rail-workspace-actions must not render without sync progress");
         assert.equal(button.closest('[data-testid="rail-workspace-actions"]'), null, "Add workspace must not sit in a fixed block");
