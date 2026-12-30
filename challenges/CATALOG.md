@@ -94,6 +94,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | plugin-world-map | serve | plugin-web-shell-host | web | open | D |
 | portable-actor-identity | brain | — | any | open | M |
 | pull-request-tool | brain | — | any | open | D |
+| relay-thread-test-under-load | relay | — | relay | open | M |
 | room-conversation-context | relay | — | relay | landed | M |
 | sandboxed-desktop-stream | serve | — | web | open | D |
 | scanned-documents | brain | — | any | open | D |
@@ -106,6 +107,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | specialist-model | relay | — | any | landed | V |
 | store-oplog-scrub-redelivery-defects | wire | — | any | landed | M |
 | sync-content-blob-fetch | wire | store-oplog-scrub-redelivery-defects | any | landed | M |
+| sync-execution-field-loss | wire | — | relay | open | C |
 | sync-inbox-handoffs | serve | store-oplog-scrub-redelivery-defects | any | landed | M |
 | sync-rules-skills-modules | serve | store-oplog-scrub-redelivery-defects | any | landed | M |
 | sync-single-chat-truth | wire | — | web | open | D |
@@ -117,6 +119,8 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | sync-v2-telemetry-state | serve | sync-v2-snapshot-bootstrap | daemon | landed | M |
 | sync-workspace-metadata | wire | store-oplog-scrub-redelivery-defects | any | landed | M |
 | tasks-and-triggers | cron | — | any | open | M |
+| team-end-live-proof | brain | — | any | open | C |
+| team-personal-agents | serve | — | web | open | C |
 | ui-contrast-and-legibility | docs | — | web | open | M |
 | ui-guidance-in-place | docs | ui-hierarchy-and-findability | web | open | D |
 | ui-hierarchy-and-findability | docs | ui-contrast-and-legibility | web | open | D |
@@ -129,7 +133,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 
 ## Unblocked now (all needs landed/waived)
 
-```agent-identity-github-app, agent-native-extras, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, image-generation, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, mail-and-connectors, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-canvas, plugin-design-studio, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scanned-documents, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ui-contrast-and-legibility, ws-signing-keys
+```agent-identity-github-app, agent-native-extras, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, compiled-core, critic-loop, deepseek-chat-demo-harvest, exec-backends, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, image-generation, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, mail-and-connectors, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-canvas, plugin-design-studio, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, portable-actor-identity, pull-request-tool, relay-thread-test-under-load, sandboxed-desktop-stream, scanned-documents, scrub-tombstone-metadata, self-host-templates, sync-execution-field-loss, sync-single-chat-truth, tasks-and-triggers, team-end-live-proof, team-personal-agents, ui-contrast-and-legibility, ws-signing-keys
 ```
 
 <!-- board:end -->
