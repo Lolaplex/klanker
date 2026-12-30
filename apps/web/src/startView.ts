@@ -11,6 +11,11 @@ export function readStartView(): StartView {
   }
 }
 
+/** The view this start opens: a link to a chat wins over the start page. */
+export function readLaunchView(search = window.location.search): StartView {
+  return new URLSearchParams(search).has("session") ? "last-chat" : readStartView();
+}
+
 export function writeStartView(view: StartView): void {
   try {
     localStorage.setItem(LS_START_VIEW, view);

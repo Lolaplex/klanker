@@ -78,7 +78,21 @@
   cursor: pointer;
   padding: 0;
 }
-.ov-count:hover, .ov-name:hover { color: var(--ink-primary); }
+.ov-hide {
+  border: 0;
+  background: transparent;
+  color: var(--ov-faint);
+  font-size: 16px;
+  line-height: 1;
+  padding: 4px 6px;
+  margin-right: -6px;
+  cursor: pointer;
+}
+.ov-name + .ov-hide { margin-left: auto; }
+.ov-nothing { text-align: center; color: var(--ov-faint); font-size: 13px; }
+.ov-hidden { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; color: var(--ov-faint); font-size: 12px; }
+.ov-hidden .ov-btn { display: inline-flex; align-items: center; gap: 6px; }
+.ov-hide:hover, .ov-count:hover, .ov-name:hover { color: var(--ink-primary); }
 
 .ov-pile { position: relative; }
 .ov-card {
@@ -360,6 +374,7 @@
     margin: 0;
   }
   .ov-row .ov-stack { margin-bottom: 20px; }
+  .ov-hide { padding: 12px 14px; margin: -12px -12px -12px -8px; }
   .ov-row .ov-stack:last-child { margin-bottom: 0; }
   .ov-front, .ov-row-1 .ov-front, .ov-row-2 .ov-front, .ov-row-4 .ov-front, .ov-deck .ov-front {
     height: auto;

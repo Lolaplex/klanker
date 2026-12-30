@@ -13,6 +13,7 @@ export interface NeedsYouItem {
   resolution?: { action?: string; note?: string; actor?: string; at?: string };
   workspace?: string;
   session?: string;
+  persona?: string;
   text?: string;
   options?: string[];
   approval_id?: string;

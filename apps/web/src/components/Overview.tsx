@@ -15,7 +15,7 @@ import type {
   OverviewWorkspace,
   StartPick,
 } from "../services/overviewApi";
-import { FINISHED, gridRows, orderCards } from "../overview";
+import { FINISHED, gridRows, hasOpenCard, loadHiddenStacks, orderCards, saveHiddenStacks } from "../overview";
 import { isSessionUnread } from "../readState";
 import { t as tr, useI18n } from "../i18n";
 import { optionLabel, serverText } from "../serverText";
@@ -31,6 +31,8 @@ const AgentsSection = lazy(() => import("./AgentsSection").then((m) => ({ defaul
 export interface OverviewProps {
   workspaces: WorkspaceRow[];
   data: OverviewWorkspace[];
+  /** False until the server has answered once. */
+  loaded?: boolean;
   openWorkspace: string | null;
   onOpenWorkspace: (id: string | null) => void;
   onOpenChat: (ws: string, session: string, persona?: string) => void;
@@ -420,9 +422,10 @@ function CardView({ ws, card, deck, slide, props }: {
   );
 }
 
-function WorkspaceStack({ ws, cards, props }: {
+function WorkspaceStack({ ws, cards, onHide, props }: {
   ws: WorkspaceRow;
   cards: OverviewCard[];
+  onHide: () => void;
   props: OverviewProps;
 }) {
   const { t } = useI18n();
@@ -430,7 +433,7 @@ function WorkspaceStack({ ws, cards, props }: {
   const [slide, setSlide] = useState<"" | "next" | "prev">("");
   const touchX = useRef<number | null>(null);
   const swallowClick = useRef(false);
-  const bounded = cards.length ? Math.min(index, cards.length - 1) : 0;
+  const bounded = Math.min(index, cards.length - 1);
   const card = cards[bounded];
   const name = ws.label || ws.id;
   const turn = (direction: 1 | -1) => {
@@ -459,6 +462,7 @@ function WorkspaceStack({ ws, cards, props }: {
         {cards.length > 1 ? (
           <button type="button" className="ov-count" data-testid={`overview-count-${ws.id}`} onClick={() => turn(1)}>{cards.length}</button>
         ) : null}
+        <button type="button" className="ov-hide" data-testid={`overview-hide-${ws.id}`} aria-label={`${t("Hide")}: ${name}`} title={t("Hide")} onClick={onHide}>×</button>
       </h3>
       <div
         className="ov-pile"
@@ -479,11 +483,7 @@ function WorkspaceStack({ ws, cards, props }: {
           }
         }}
       >
-        {card ? (
-          <CardView key={`${card.key}:${bounded}`} ws={ws.id} card={card} deck={false} slide={slide} props={props} />
-        ) : (
-          <div className="ov-card ov-front ov-empty" data-testid={`overview-empty-${ws.id}`}>{t("Nothing open")}</div>
-        )}
+        <CardView key={`${card.key}:${bounded}`} ws={ws.id} card={card} deck={false} slide={slide} props={props} />
         <div className="ov-edges" data-testid={`overview-edges-${ws.id}`} onClick={() => turn(1)}>
           {cards.length > 1 ? <div className="ov-edge" /> : null}
           {cards.length > 2 ? <div className="ov-edge" /> : null}
@@ -535,6 +535,12 @@ function OpenWorkspace({ ws, row, cards, props }: {
 }
 
 export function Overview(props: OverviewProps) {
+  const { t } = useI18n();
+  const [hidden, setHidden] = useState(loadHiddenStacks);
+  const hide = (ids: string[]) => {
+    setHidden(ids);
+    saveHiddenStacks(ids);
+  };
   const dataById = useMemo(() => new Map(props.data.map((row) => [row.id, row])), [props.data]);
   const cardsOf = (ws: WorkspaceRow) => orderCards(dataById.get(ws.id)?.cards || [], (card) => cardSeen(ws.id, card));
 
@@ -549,11 +555,16 @@ export function Overview(props: OverviewProps) {
     );
   }
 
-  const split = gridRows(props.workspaces.length, 4);
-  const rows: WorkspaceRow[][] = [];
+  const stacks = props.workspaces
+    .filter((ws) => !hidden.includes(ws.id))
+    .map((ws) => ({ ws, cards: cardsOf(ws) }))
+    .filter(({ ws, cards }) => hasOpenCard(cards, (card) => cardSeen(ws.id, card)));
+  const hiddenRows = props.workspaces.filter((ws) => hidden.includes(ws.id));
+  const split = gridRows(stacks.length, 4);
+  const rows: (typeof stacks)[] = [];
   let at = 0;
   for (const size of split) {
-    rows.push(props.workspaces.slice(at, at + size));
+    rows.push(stacks.slice(at, at + size));
     at += size;
   }
 
@@ -561,12 +572,32 @@ export function Overview(props: OverviewProps) {
     <div className="ov-root" data-testid="overview">
       <div className="ov-rows" data-testid="overview-rows">
         {rows.map((row, rowIndex) => (
-          <div className={`ov-row ov-row-${row.length}`} key={row.map((ws) => ws.id).join("|") || rowIndex}>
-            {row.map((ws) => (
-              <WorkspaceStack key={ws.id} ws={ws} cards={cardsOf(ws)} props={props} />
+          <div className={`ov-row ov-row-${row.length}`} key={rowIndex}>
+            {row.map(({ ws, cards }) => (
+              <WorkspaceStack key={ws.id} ws={ws} cards={cards} onHide={() => hide([...hidden, ws.id])} props={props} />
             ))}
           </div>
         ))}
+        {!stacks.length && props.loaded !== false ? <div className="ov-nothing" data-testid="overview-nothing-open">{t("Nothing open")}</div> : null}
+        {hiddenRows.length ? (
+          <div className="ov-hidden" data-testid="overview-hidden">
+            <span>{t("Hidden")}</span>
+            {hiddenRows.map((ws) => (
+              <button
+                key={ws.id}
+                type="button"
+                className="ov-btn"
+                data-testid={`overview-unhide-${ws.id}`}
+                aria-label={`${t("Show again")}: ${ws.label || ws.id}`}
+                title={t("Show again")}
+                onClick={() => hide(hidden.filter((id) => id !== ws.id))}
+              >
+                {cardsOf(ws).some((card) => card.kind === "waiting") ? <span className="ov-dot ov-dot-waiting" /> : null}
+                {ws.label || ws.id}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );

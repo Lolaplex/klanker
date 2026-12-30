@@ -116,7 +116,7 @@ function QueueButton({ testid, disabled, onClick, children }: {
  *  flows keep one contract regardless of which attention shell mounts them. */
 export function NeedsYouQueue({ queue, onOpenChat }: {
   queue: NeedsYouQueueController;
-  onOpenChat?: (workspace: string, session: string) => void;
+  onOpenChat?: (workspace: string, session: string, persona?: string) => void;
 }) {
   const [replyFor, setReplyFor] = useState("");
   const [replyText, setReplyText] = useState("");
@@ -230,7 +230,7 @@ export function NeedsYouQueue({ queue, onOpenChat }: {
                 <button
                   type="button"
                   className="min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-ink-primary"
-                  onClick={() => onOpenChat(item.workspace || "", item.session || "")}
+                  onClick={() => onOpenChat(item.workspace || "", item.session || "", item.persona || undefined)}
                   data-testid={`needsyou-open-chat-${item.id}`}
                 >
                   {item.title}

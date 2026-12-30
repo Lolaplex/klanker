@@ -127,6 +127,8 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
 
   // App-wide literal keys (English fallback is the key in i18n.ts).
   "Nothing open": "Nichts offen",
+  "Hidden": "Ausgeblendet",
+  "Show again": "Wieder einblenden",
   "Later": "Später",
   "Goal": "Ziel",
   "Work": "Arbeit",

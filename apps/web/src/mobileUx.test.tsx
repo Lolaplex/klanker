@@ -86,6 +86,7 @@ describe("mobile native shell regression", () => {
       workspace: "alpha",
       read: false,
     };
+    const opened: unknown[][] = [];
     const origFetch = globalThis.fetch;
     (globalThis as { fetch: unknown }).fetch = async (input: unknown) => {
       const url = typeof input === "string" ? input : (input as { url: string }).url;
@@ -99,6 +100,8 @@ describe("mobile native shell regression", () => {
             recommended_action: "inspect evidence, then approve",
             status: "open",
             workspace: "alpha",
+            session: "ses_1",
+            persona: "nora",
             created_at: new Date().toISOString(),
           }],
         }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -114,6 +117,7 @@ describe("mobile native shell regression", () => {
         onDismiss={() => {}}
         onMarkAllRead={() => {}}
         onOpenSettings={() => {}}
+        onOpenChat={(...target) => opened.push(target)}
       />
     );
     try {
@@ -136,6 +140,10 @@ describe("mobile native shell regression", () => {
       assert.ok(document.querySelector('[data-testid="notification-center"]'), "shared notification feed missing");
       assert.ok(document.body.textContent?.includes("Relay updated"), "activity item missing");
       assert.equal(document.querySelector('[data-testid="attention-action-panel"]'), null, "Action Required panel did not unmount");
+      await click(document.querySelector('[data-testid="attention-tab-action-required"]') as Element);
+      await click(document.querySelector('[data-testid="needsyou-open-chat-ny1"]') as Element);
+      assert.deepEqual(opened, [["alpha", "ses_1", "nora"]], "the chat opens with the agent it belongs to");
+      assert.ok(!document.querySelector('[data-testid="attention-center"]'), "the sheet still covers the chat");
     } finally {
       r.unmount();
       (globalThis as { fetch: unknown }).fetch = origFetch;
