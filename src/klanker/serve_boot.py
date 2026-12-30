@@ -951,6 +951,9 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             from .job_results import ResultDelivery
 
             local = local_api(bind_port)
+            from . import waiting
+
+            waiting.set_local_api(**local)
             recover_on_boot(host, **local)
             cleanup_state["job_results"] = ResultDelivery(host, **local).start()
         except BaseException as exc:  # noqa: BLE001 - loud warming failure

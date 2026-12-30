@@ -75,8 +75,7 @@ export function useNeedsYouQueue(instance: KlankerInstance | null): NeedsYouQueu
     }
     setBusy(`${item.id}:${action}`);
     try {
-      if (item.type === "approval" && (action === "approve" || action === "reject")) {
-        if (!item.approval_id) throw new Error("approval item has no approval_id");
+      if (item.approval_id && (action === "approve" || action === "reject")) {
         await api.resolveApproval(instance, item.approval_id, action === "approve");
       } else {
         await actOnNeedsYou(instance, item.id, action, body);
@@ -165,7 +164,7 @@ export function NeedsYouQueue({ queue, onOpenChat }: {
         </>
       );
     }
-    if (item.type === "approval") {
+    if (item.approval_id) {
       return (
         <>
           <QueueButton testid={`needsyou-approve-${item.id}`} disabled={disabled} onClick={() => void act(item, "approve")}>

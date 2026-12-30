@@ -491,6 +491,21 @@ def project_memory_context(conn, node: str, ev) -> str:
     return "projected" if res.applied else "skipped"
 
 
+def _turn_end(meta: dict) -> dict:
+    """Best-effort read of the relay turn-end contract; never raises."""
+    try:
+        from agents_relay.turn_end import turn_end
+
+        out = turn_end(meta if isinstance(meta, dict) else {})
+        return out if isinstance(out, dict) else {}
+    except Exception:  # noqa: BLE001 - older relay or malformed metadata
+        return {}
+
+
+def _compact_json(row: dict) -> str:
+    return json.dumps(row, sort_keys=True, separators=(",", ":"))
+
+
 def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> str:
     """Project one trace event. Returns "projected" | "skipped"."""
     etype = getattr(ev, "type", "")
@@ -512,6 +527,8 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
         body, Path(traces_dir).parent if traces_dir else None)
     ts = str(getattr(ev, "ts", "") or "")
     event_id = str(getattr(ev, "event_id", "") or meta.get("event_id") or "")
+    end = _turn_end(meta) if role == "assistant" else {}
+    end_json = _compact_json(end) if end else ""
     e = message_entity(session_id, ts, role, body)
     # Session-level attrs ride along on every projected message — and are
     # still written when the msg entity already exists, so a rescan
@@ -546,6 +563,12 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
                 (e,)).fetchone()
             if not cur or not str(cur[0] or ""):
                 maintenance.append((e, "msg:event_id", event_id, True))
+        if end_json:
+            cur = conn.execute(
+                "SELECT v FROM v_current WHERE e = ? AND a = 'msg:end'",
+                (e,)).fetchone()
+            if not cur or not str(cur[0] or ""):
+                maintenance.append((e, "msg:end", end_json, True))
         if not maintenance:
             return "skipped"
         origin = actor("proj", node, session_id)
@@ -560,6 +583,8 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
     datoms.extend(sess_datoms)
     if event_id:
         datoms.append((e, "msg:event_id", event_id, True))
+    if end_json:
+        datoms.append((e, "msg:end", end_json, True))
     persona = str(meta.get("persona") or "")
     if persona:
         datoms.append((e, "msg:persona", persona, True))
@@ -619,6 +644,7 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
     touched: set[str] = set()
     user_turns: list[tuple[str, str]] = []
     compactions: list[tuple[str, str]] = []
+    end_rows: list[tuple[str, str, str, dict]] = []
     for path in sorted(tdir.glob("*.jsonl")):
         try:
             size = path.stat().st_size
@@ -650,8 +676,12 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
                 touched.add(sid)
             if ws_id and projected == "projected" and getattr(ev, "type", "") == "message":
                 meta = getattr(ev, "metadata", None) or {}
-                if str(meta.get("role") or "").lower() == "user":
+                role = str(meta.get("role") or "").lower()
+                if role == "user":
                     user_turns.append((sid, str(meta.get("content") or "")))
+                if role in ("user", "assistant"):
+                    end_rows.append((sid, str(getattr(ev, "ts", "") or ""), role,
+                                     _turn_end(meta) if role == "assistant" else {}))
             if ws_id and projected == "projected" and getattr(ev, "type", "") == "frame":
                 meta = getattr(ev, "metadata", None) or {}
                 if str(meta.get("kind") or "") == "compaction":
@@ -667,7 +697,19 @@ def project_traces(conn, ws_dir, traces_dir=None, *,
         _mission_wire_user_turns(conn, ws_id, user_turns)
     if ws_id and compactions:
         _mission_wire_compactions(conn, ws_id, compactions)
+    if ws_id:
+        _waiting_announce(ws_id, end_rows)
     return stats
+
+
+def _waiting_announce(ws_id: str, rows: list[tuple[str, str, str, dict]]) -> None:
+    """Best-effort waiting notification hook; never raises."""
+    try:
+        from . import waiting
+
+        waiting.announce(ws_id, rows)
+    except Exception:  # noqa: BLE001 - waiting layer absent means unwired
+        pass
 
 
 def _mission_wire_user_turns(conn, ws_id: str, user_turns: list[tuple[str, str]]) -> None:
