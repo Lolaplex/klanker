@@ -3730,9 +3730,21 @@ def _omnisearch_route(h: Any, path: str, query: dict[str, str]) -> None:
         h._write_json({"ok": True, "workspace": ws.id, "query": "", "results": []}, 200)
         return
     try:
+        import inspect
+
         from agents_memory.omnisearch import omnisearch
 
-        payload = omnisearch(q, limit=limit, workspace=ws)
+        kwargs = {}
+        if str(query.get("everywhere") or "") == "1":
+            try:
+                params = inspect.signature(omnisearch).parameters
+                supports_everywhere = "everywhere" in params or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            except (TypeError, ValueError):
+                supports_everywhere = False
+            if supports_everywhere:
+                kwargs["everywhere"] = True
+        payload = omnisearch(q, limit=limit, workspace=ws, **kwargs)
     except Exception as exc:  # noqa: BLE001 - optional search planes fail soft
         h._write_json(
             {"ok": False, "workspace": ws.id, "query": q, "results": [],
@@ -3747,13 +3759,16 @@ def _omnisearch_route(h: Any, path: str, query: dict[str, str]) -> None:
             continue
         plane = str(row.get("plane") or row.get("source") or "")
         ref = str(row.get("ref") or row.get("path") or row.get("id") or "")
-        results.append({
+        out = {
             "source": plane,
             "title": str(row.get("title") or ref or "untitled"),
             "path": ref,
             "snippet": str(row.get("snippet") or ""),
             "score": row.get("score") if isinstance(row.get("score"), (int, float)) else 0,
-        })
+        }
+        if kwargs.get("everywhere"):
+            out["workspace"] = str(row.get("workspace") or "")
+        results.append(out)
     h._write_json({"ok": True, "workspace": ws.id, "query": q, "results": results[:limit]}, 200)
 
 
@@ -5278,6 +5293,17 @@ def _dispatch(h: Any, method: str) -> bool:
         return True
     if _devices_route(h, method, path.rstrip("/"), query):
         return True
+    later_parts = path.rstrip("/").split("/")
+    if len(later_parts) >= 3 and later_parts[1] == "v1" and later_parts[2] == "later":
+        if not _operator_edge_allowed(h, query, "later"):
+            return True
+        try:
+            from . import later
+        except Exception as exc:  # noqa: BLE001
+            log.exception("later surface import failed: %s", exc)
+            _write_controlled_error(h, 503, "later surface unavailable", str(exc))
+            return True
+        return later.dispatch(h, method, path.rstrip("/"), query)
     mission_parts = path.rstrip("/").split("/")
     if len(mission_parts) >= 3 and mission_parts[1] == "v1" and mission_parts[2] in (
             "missions", "main-client", "specialists"):

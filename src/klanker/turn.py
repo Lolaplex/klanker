@@ -270,7 +270,17 @@ def apply_orchestrator_mode(ws: object, args: list[str]) -> str:
     jobs and background execution always receive full execution tools. The
     explicit inline escape hatch is for emergency/CLI debugging only.
     """
-    if os.environ.get("AGENTS_JOB_TASK_ID", "").strip():
+    from .orchestrator_home import is_home_session
+
+    if is_home_session(session_from_argv(args)):
+        mode = "home"
+        from .staff import introduce
+
+        try:
+            introduce(ws)
+        except OSError as exc:
+            log.warning("built-in roles not written: %s", exc)
+    elif os.environ.get("AGENTS_JOB_TASK_ID", "").strip():
         mode = "worker"
     elif (
         is_dispatched_specialist_turn(ws, args)
@@ -287,6 +297,10 @@ def apply_orchestrator_mode(ws: object, args: list[str]) -> str:
         except OSError as exc:
             log.warning("built-in roles not written: %s", exc)
     os.environ["AGENTS_ORCHESTRATOR_MODE"] = mode
+    if mode == "home":
+        os.environ["AGENTS_SEARCH_WORKSPACES"] = "all"
+    else:
+        os.environ.pop("AGENTS_SEARCH_WORKSPACES", None)
     return mode
 
 
@@ -358,6 +372,7 @@ def arm_job_tools(args: list[str]) -> None:
         "AGENTS_SPECIALIST_DISPATCH_CMD",
         f'"{sys.executable}" -m klanker.delegate_tool')
     os.environ.setdefault("AGENTS_JOB_CMD", f'"{sys.executable}" -m klanker.job_cmd')
+    os.environ["AGENTS_WORKSPACE_CMD"] = f'"{sys.executable}" -m klanker.workspace_tool'
     _sess = session_from_argv(args)
     if _sess:
         os.environ.setdefault("AGENTS_PARENT_SESSION", _sess)
