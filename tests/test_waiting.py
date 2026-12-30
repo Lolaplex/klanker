@@ -121,6 +121,7 @@ def test_question_projects_msg_end_and_appears_with_options(ws, host, conn):
     assert row["options"] == ["left", "right"]
     assert row["session"] == "s1"
     assert row["workspace"] == "w1"
+    assert row["persona"] == "main"
     assert row["created_at"] == "2026-11-22T10:00:05Z"
     assert row["status"] == "open"
 
@@ -252,6 +253,8 @@ def test_project_traces_announces_once_and_user_resolves(ws, conn, monkeypatch):
     assert emitted[0]["type"] == "question"
     assert emitted[0]["workspace"] == "w1"
     assert emitted[0]["session"] == "s1"
+    assert emitted[0]["persona"] == "main"
+    assert emitted[0]["url"] == "/?workspace=w1&persona=main&session=s1"
     assert emitted[0]["ref_id"] == "s1"
     assert emitted[0]["dedupe_key"] == f"waiting:s1:{end_ts}"
     assert emitted[0]["skip_channels"] == {"telegram", "discord"}

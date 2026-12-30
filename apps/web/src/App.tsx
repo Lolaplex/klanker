@@ -43,6 +43,7 @@ import { cancelMissionJob, jobSessionsOrderedByChat, listMissionJobs, messageMis
 import { useHelperPick } from "./hooks/useHelperPick";
 import { upsertDelegationChip, upsertJobChip, type DelegationChip } from "./services/delegationChips";
 import { actOnNeedsYou } from "./services/needsYouApi";
+import { settleAgent } from "./leadAgent";
 import { useNeedsYouQueue } from "./components/NeedsYouPanel";
 import { chatState, waitingKeys } from "./chatState";
 import {
@@ -178,7 +179,7 @@ import {
 import { isSessionUnread, markSessionRead, sessionReadKey } from "./readState";
 import { newestSession } from "./sidebarTime";
 import { allLater } from "./overview";
-import { readStartView } from "./startView";
+import { readLaunchView } from "./startView";
 import { loadWorkspaceOrder, resolveWorkspaceOrder } from "./lib/workspaceOrder";
 import {
   fetchOverview,
@@ -342,7 +343,7 @@ export function App() {
   // `primaryView` is the slim rail's active surface; plugin tabs take
   // precedence over it in the center surface while one is active.
   const [primaryView, setPrimaryView] = useState<PrimaryView>("overview");
-  const [overviewSurfaceOpen, setOverviewSurfaceOpen] = useState(() => readStartView() === "overview");
+  const [overviewSurfaceOpen, setOverviewSurfaceOpen] = useState(() => readLaunchView() === "overview");
   const [overviewOpenWorkspace, setOverviewOpenWorkspace] = useState<string | null>(null);
   const [overviewData, setOverviewData] = useState<OverviewWorkspace[]>([]);
   const [overviewLoaded, setOverviewLoaded] = useState(false);
@@ -936,10 +937,8 @@ export function App() {
   useEffect(() => {
     if (!selWs) return;
     const rows = tree.treePersonas[selWs];
-    if (!rows?.length || rows.some((p) => p.id === selPersona)) return;
-    const configured = tree.workspaces.find((w) => w.id === selWs)?.default_persona;
-    const next = rows.find((p) => p.id === configured)?.id ?? rows[0]?.id;
-    if (!next) return;
+    const next = settleAgent(rows, selPersona, defaultPersonaOf(selWs));
+    if (next === selPersona) return;
     setSelPersona(next);
     tree.expandPersona(selWs, next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1545,7 +1544,7 @@ export function App() {
           tree.expandWs(targetWs);
         }
         if (link.session && link.ws) {
-          selectChat(link.ws, link.persona, link.session, true);
+          openOverviewChat(link.ws, link.session, link.persona);
           if (!deferDraftForPersona) injectDraft();
         } else if (link.ws) {
           selectPersona(link.ws, link.persona, deferDraftForPersona ? undefined : injectDraft);
@@ -1834,7 +1833,7 @@ export function App() {
     await api.serveRestart(true);
   };
 
-  const bootStartView = useRef(readStartView());
+  const bootStartView = useRef(readLaunchView());
   const bootHomeOpened = useRef(false);
   useEffect(() => {
     if (!home || bootHomeOpened.current || bootStartView.current !== "overview") return;
@@ -3085,7 +3084,7 @@ export function App() {
     // workspace, the Main-Klanker stream stays exactly where it was.
     tree.expandWs(ws);
     setSelWs(ws);
-    setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
+    setSelPersona(defaultPersonaOf(ws));
   };
   const panelRow: WorkspaceRow = tree.workspaces.find((w) => w.id === (panelWs || effectiveSelWs)) ?? { id: effectiveSelWs };
   const chatWorkspace = tree.workspaces.find((w) => w.id === effectiveSelWs);
@@ -3429,11 +3428,11 @@ export function App() {
     (ws: string) => {
       tree.expandWs(ws);
       setSelWs(ws);
-      setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
+      setSelPersona(defaultPersonaOf(ws));
       setActivePluginTab(null);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable
-    [tree.expandWs, tree.personasOf]
+    [tree.expandWs, tree.workspaces]
   );
 
   const workshopAssignHost = useCallback(
@@ -3552,7 +3551,7 @@ export function App() {
       // workspace, the Main-Klanker stream stays exactly where it was.
       tree.expandWs(ws);
       setSelWs(ws);
-      setSelPersona(tree.personasOf(ws)?.[0]?.id || "default");
+      setSelPersona(defaultPersonaOf(ws));
     },
     onNewWorkspace: () => setAddWorkspace("create"),
     onJoinWorkspace: () => setAddWorkspace("join"),
@@ -3666,7 +3665,7 @@ export function App() {
               <AttentionCenter
                 instance={activeInstance}
                 queue={needsYouQueue}
-                onOpenChat={(workspace, session) => handleRailSelectWorkspaceSession(workspace, { chatId: session, session, label: session, pending: false })}
+                onOpenChat={openOverviewChat}
                 items={notifications.items}
                 unreadCount={notifications.unreadCount}
                 loading={notifications.loading}

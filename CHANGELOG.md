@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+- An entry under the bell opens the chat it is about, also when it belongs to another agent than the lead, and closes the sheet on the phone. A tapped push message about a waiting chat opens that chat instead of the start page.
+- The overview opens again in a workspace whose list of agents does not name its lead. The app jumped to the first agent in the list and showed its last chat instead, on phones and computers.
 - A helper you stopped is shown as stopped, not as failed, and helpers no longer appear as chats of their own in the sidebar. A chat stays "at work" on the start page while its helpers run.
 - What you write to a helper counts: its chat hears about it and no longer has it corrected back, and the helper goes on with its model instead of the default one.
 - The bell counts a failed turn once.
