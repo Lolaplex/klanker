@@ -348,6 +348,42 @@ def _matches_split_path(rel: str) -> bool:
     return first in split_dirs and "/" in rel
 
 
+# Folders of notes. The other split paths are personal or raw input.
+_NOTE_DIRS = ("concepts", "entities", "workflows", "notes", "projects")
+
+
+def project_workspace_memory(conn, host, ws, node: str = "") -> dict:
+    """``project_memory`` for a workspace, with the notes in its own folders.
+
+    Such a note belongs to the workspace unless it once moved out of it as a
+    personal note, or the person has a personal note of that name.
+    """
+    from .migrate import (
+        WORKSPACE_NOTES, project_memory, user_split_epoch_present, write_user_split_epoch,
+    )
+
+    born_after = _created_locally_after_host_split(
+        host, ws, _host_migration_completed_at(_read_state(host)))
+    if born_after and not ws.is_shared() and not user_split_epoch_present(conn):
+        write_user_split_epoch(conn, node=node)
+    uid = host.owner_user_id(create=False)
+    personal = Path(host.users_dir) / uid / "memory" if uid else None
+
+    def own_note(rel: str) -> bool:
+        if _norm_split_rel(rel).split("/", 1)[0] not in _NOTE_DIRS:
+            return False
+        slug = rel[:-3] if rel.lower().endswith(".md") else rel
+        if born_after or conn.execute(
+                "SELECT 1 FROM datom WHERE e = ? LIMIT 1",
+                (f"mem:{WORKSPACE_NOTES}{slug}",)).fetchone():
+            return True
+        moved_out = conn.execute(
+            "SELECT 1 FROM scrubbed WHERE e = ?", (f"mem:{slug}",)).fetchone()
+        return not moved_out and not (personal and (personal / rel).exists())
+
+    return project_memory(conn, ws.dir, node=node, own_note=own_note)
+
+
 def split_mem_entities(conn) -> dict[str, dict]:
     """Live ``mem:*`` entities whose file path belongs to the user plane.
 

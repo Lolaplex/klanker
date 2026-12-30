@@ -1070,6 +1070,15 @@ class Gate:
                    and SUFFIX in gen.read_text(encoding="utf-8"),
                    f"render={ren} file={gen.name if gen.is_file() else '-'}")
 
+        # a note in a folder: A's own service has to carry it to B
+        (mem_dir / "notes").mkdir(exist_ok=True)
+        (mem_dir / "notes" / "office.md").write_text("room 12\n", encoding="utf-8")
+        folder_note = gen.parent / "notes" / "office.md"
+        arrived = poll(lambda: folder_note.is_file()
+                       and "room 12" in folder_note.read_text(encoding="utf-8")
+                       or None, timeout=90)
+        self.check("a note in a folder reaches B", bool(arrived))
+
         # --- persona domain convergence (second syncable domain) ---------
         persona_ok = ingest_datoms(
             node_a, ALPHA,

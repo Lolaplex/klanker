@@ -988,16 +988,27 @@ def _retract_missing_memory(conn, imp: _Importer, seen: set[str],
         d = cur[e]
         if str(d.get("mem:host") or "") != imp.node:
             continue
-        rel = str(d.get("mem:file") or "")
+        rel = note_path(d.get("mem:file"))
         if rel and rel not in seen:
             datoms = [(e, a, v, False) for a, v in d.items()]
             imp.submit("memory", f"memory/{rel}", f"retract:{e}", datoms)
             stats["retracted"] += 1
 
 
+# Notes of a workspace in a folder that once held personal memory are stored
+# below this name. Under the old name every device removes them at its start,
+# for all devices, as personal notes that came back.
+WORKSPACE_NOTES = "workspace-notes/"
+
+
+def note_path(stored: str) -> str:
+    """Path in ``memory/`` of a stored ``mem:file``."""
+    return str(stored or "").strip().removeprefix(WORKSPACE_NOTES)
+
+
 def _migrate_memory(conn, ws_dir: Path, imp: _Importer,
                     max_bytes: int | None, warnings: list | None,
-                    follow: bool = False):
+                    follow: bool = False, own_note=None):
     """Collect memory units. Returns (stats, pending).
 
     ``follow`` keeps the files themselves in line with the store
@@ -1034,6 +1045,7 @@ def _migrate_memory(conn, ws_dir: Path, imp: _Importer,
     if root.is_dir():
         for src, rel in list(_memory_files(root)):
             seen.add(rel.as_posix())
+            stored = rel
             try:
                 size = src.stat().st_size
             except OSError:
@@ -1048,8 +1060,11 @@ def _migrate_memory(conn, ws_dir: Path, imp: _Importer,
                 # artifacts instead of re-entering the synced mem domain.
                 # User-plane stores carry no workspace epoch, so their
                 # legitimate USER.md projection is unaffected.
-                stats["epoch_skipped"] += 1
-                continue
+                # A note the caller knows as the workspace's own goes on.
+                if own_note is None or not own_note(rel.as_posix()):
+                    stats["epoch_skipped"] += 1
+                    continue
+                stored = Path(WORKSPACE_NOTES) / rel
             if limit > 0 and size > limit:
                 stats["skipped_large"] += 1
                 msg = (f"memory/{rel.as_posix()}: {size} bytes > {limit},"
@@ -1058,7 +1073,7 @@ def _migrate_memory(conn, ws_dir: Path, imp: _Importer,
                 if warnings is not None:
                     warnings.append(msg)
                 continue
-            unit = _memory_unit(src, rel, stats, node=imp.node)
+            unit = _memory_unit(src, stored, stats, node=imp.node)
             if unit is None:
                 continue
             slug, datoms = unit
@@ -1085,18 +1100,20 @@ def migrate_memory(conn, ws_dir: Path, archive: bool,
 
 
 def project_memory(conn, ws_dir: Path, node: str = "", *,
-                   follow: bool = False) -> dict:
+                   follow: bool = False, own_note=None) -> dict:
     """Fold live ``<ws>/memory`` writes into ``mem:*`` datoms.
 
     Incremental bridge leg (files -> store): unchanged files dedupe on
     content, new/edited files transact under the next import seq.
     The generated ``memory/projection/`` tree and marker files are never
     projected back. With ``follow`` (the user's own memory) a file whose
-    newer version came from another device is updated in place.
+    newer version came from another device is updated in place. ``own_note``
+    says of a path that looks personal whether it belongs to the workspace.
     """
     ensure_domains(conn)
     imp = _Importer(conn, node)
-    stats, _pending = _migrate_memory(conn, Path(ws_dir), imp, None, None, follow)
+    stats, _pending = _migrate_memory(
+        conn, Path(ws_dir), imp, None, None, follow, own_note)
     imp.flush()
     out = {"projected": 0, "dupes": 0}
     for u in imp.units:
@@ -1128,7 +1145,7 @@ def render_memory_projection(conn, ws_dir: Path) -> dict:
     keep: set[Path] = set()
     for e in sorted(rows):
         d = rows[e]
-        rel = str(d.get("mem:file") or "").strip()
+        rel = note_path(d.get("mem:file"))
         if not rel:
             rel = e[len("mem:"):] + ".md"
         dst = (out_dir / rel).resolve()

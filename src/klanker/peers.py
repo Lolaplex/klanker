@@ -325,7 +325,9 @@ def _memory_rows(conn) -> dict[str, dict[str, str]]:
     for entity, attr, value in conn.execute(
             "SELECT e, a, v FROM v_current WHERE e GLOB 'mem:*'"):
         grouped.setdefault(str(entity), {"entity": str(entity)})[str(attr)] = str(value or "")
-    return {row["mem:file"]: row for row in grouped.values()
+    from .migrate import note_path
+
+    return {note_path(row["mem:file"]): row for row in grouped.values()
             if row.get("mem:file") and "mem:text" in row}
 
 
@@ -363,8 +365,8 @@ def _memory_from_disk(ws) -> dict[str, str]:
 def _memory_map(conn, ws, node: str) -> dict[str, str]:
     """The files, and the notes of the person's other devices.
 
-    Files come first: the store skips the folders that held personal memory
-    once, and a changed file reaches it only later. A note of another device
+    Files come first: the store skips notes that may be personal, and a
+    changed file reaches it only later. A note of another device
     is in the store alone.
     """
     root = Path(ws.memory)
@@ -423,13 +425,13 @@ def _repo_rows(ws) -> list[dict]:
 
 def collect_state(host, ws) -> dict:
     """Current local allow-listed state."""
-    from .migrate import project_memory
+    from .usermigrate import project_workspace_memory
 
     conn = None
     try:
         conn = _open_store(ws)
         try:
-            project_memory(conn, ws.dir, node=str(host.host_id()))
+            project_workspace_memory(conn, host, ws, node=str(host.host_id()))
         except Exception:  # noqa: BLE001 - a memory edit must not stop the exchange
             log.exception("memory projection before peer exchange failed")
         state = {
@@ -812,7 +814,7 @@ def apply_result(host, ws, state: dict, *, versions: list[dict] | None = None) -
             pass
     _write_versions(ws, list(versions or []))
 
-    from .migrate import project_memory
+    from .usermigrate import project_workspace_memory
 
     conn = _open_store(ws)
     try:
@@ -822,7 +824,7 @@ def apply_result(host, ws, state: dict, *, versions: list[dict] | None = None) -
             (row["entity"], attr, value, False)
             for row in gone for attr, value in row.items() if attr != "entity"])
         if changed or versions:
-            project_memory(conn, ws.dir, node=str(host.host_id()))
+            project_workspace_memory(conn, host, ws, node=str(host.host_id()))
         node = str(host.host_id())
         current_tasks = _task_rows(conn, str(ws.id))
         for task_id, row in state["tasks"].items():
