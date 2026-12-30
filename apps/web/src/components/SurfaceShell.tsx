@@ -31,6 +31,7 @@ export function SurfaceShell({
   actions,
   toolbar,
   ariaLabel,
+  hideTitle = false,
   children,
 }: {
   /** Uppercase mono kicker above the title. Defaults to the title. */
@@ -42,38 +43,46 @@ export function SurfaceShell({
   /** Optional toolbar row (search input + filter pills) under the header. */
   toolbar?: ReactNode;
   ariaLabel?: string;
+  /** Keep the heading accessible while hiding the visible title block. */
+  hideTitle?: boolean;
   children: ReactNode;
 }) {
   const shownKicker = (kicker || "").trim();
   const duplicateKicker = shownKicker.localeCompare(title.trim(), undefined, { sensitivity: "accent" }) === 0;
+  const bareHeader = hideTitle && !actions && !toolbar;
+  const showTitleRow = !hideTitle || Boolean(actions);
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-main font-mono" aria-label={ariaLabel || title}>
-      <header className="shrink-0 border-b border-subtle">
-        <div
-          className="mx-auto flex w-full max-w-4xl flex-col gap-2 px-5 py-3 md:flex-row md:items-center md:justify-between md:gap-3 md:px-8"
-          data-testid="surface-header-layout"
-        >
-          <div className="min-w-0" data-testid="surface-title-block">
-            {shownKicker && !duplicateKicker ? (
-              <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{shownKicker}</div>
-            ) : null}
-            <h1 className="break-words text-[13px] font-semibold text-ink-primary">{title}</h1>
-            {subtitle ? <p className="mt-0.5 break-words text-[11px] text-ink-muted">{subtitle}</p> : null}
-          </div>
-          {actions ? (
-            <div className="flex flex-wrap items-center gap-1.5 md:w-auto md:shrink-0 md:flex-nowrap" data-testid="surface-action-cluster">
-              {actions}
+      {/* Not a <header>: those get the notch inset, which the app bar above already has. */}
+      <div className={`shrink-0${bareHeader ? "" : " border-b border-subtle"}`}>
+        {hideTitle ? <h1 className="sr-only">{title}</h1> : null}
+        {showTitleRow ? (
+          <div
+            className="mx-auto flex w-full max-w-4xl flex-col gap-2 px-4 py-2 md:flex-row md:items-center md:justify-between md:gap-3 md:px-6"
+            data-testid="surface-header-layout"
+          >
+            <div className="min-w-0" data-testid="surface-title-block">
+              {!hideTitle && shownKicker && !duplicateKicker ? (
+                <div className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{shownKicker}</div>
+              ) : null}
+              {!hideTitle ? <h1 className="break-words text-[13px] font-semibold text-ink-primary">{title}</h1> : null}
+              {!hideTitle && subtitle ? <p className="mt-0.5 break-words text-[11px] text-ink-muted">{subtitle}</p> : null}
             </div>
-          ) : null}
-        </div>
+            {actions ? (
+              <div className="flex flex-wrap items-center gap-1.5 md:w-auto md:shrink-0 md:flex-nowrap" data-testid="surface-action-cluster">
+                {actions}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {toolbar ? (
-          <div className="mx-auto w-full max-w-4xl px-5 pb-3 md:px-8">
+          <div className={`mx-auto w-full max-w-4xl px-4 md:px-6 ${hideTitle ? "py-2" : "pb-2"}`}>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">{toolbar}</div>
           </div>
         ) : null}
-      </header>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-4xl space-y-6 px-5 py-5 md:px-8">{children}</div>
+        <div className="mx-auto w-full max-w-4xl space-y-4 px-4 py-3 md:px-6">{children}</div>
       </div>
     </div>
   );

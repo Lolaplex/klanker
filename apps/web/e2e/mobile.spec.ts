@@ -228,11 +228,7 @@ test("sidebar opens over chat on mobile", async ({ page }) => {
 test("settings panel opens and cancels", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByPlaceholder(/Message .+\.\.\./)).toBeVisible({ timeout: 15_000 });
-  await page.getByRole("button", { name: "More actions" }).tap();
-  await expect(page.getByTestId("mobile-plugin-section")).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId("mobile-plugin-builtin.workshop:workshop")).toBeVisible();
-  await expect(page.getByTestId("mobile-plugin-builtin.probe:probe")).toBeVisible();
-  await page.getByTestId("mobile-action-settings").tap();
+  await page.getByTestId("mobile-settings").tap();
   await page.getByRole("tab", { name: "Host & Desktop" }).tap();
   await expect(page.getByRole("button", { name: "Save" })).toBeVisible({ timeout: 5_000 });
   await page.getByRole("button", { name: "Cancel" }).tap();

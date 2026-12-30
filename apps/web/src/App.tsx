@@ -632,6 +632,8 @@ export function App() {
     setOverlayPos(loadOverlayPos(activeInstance.id, effectiveSelWs));
     setActivePluginTab(null);
     setOpenOverlays([]);
+    // The plugin that was open belongs to the workspace before.
+    setPrimaryView((view) => (view.startsWith("plugin:") ? "overview" : view));
   }, [activeInstance?.id, effectiveSelWs]);
 
   const togglePluginPin = useCallback((entry: RibbonEntry, pinned: boolean) => {
@@ -3698,13 +3700,9 @@ export function App() {
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           mainClientName={mainClient.name}
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onToggleWorkbench={toggleWorkspacePanel}
-          workbenchOpen={workbenchOpen}
-          workspaceName={chatWorkspace?.label || chatWorkspace?.id}
-          workspaceChip={chatWorkspace && !showOverviewSurface ? (compact) => (
+          workspaceChip={chatWorkspace ? (compact) => compact || !showOverviewSurface ? (
             <WorkspaceChip workspace={chatWorkspace} hosts={tree.wsHostsOf(chatWorkspace.id)} open={workbenchOpen} onClick={toggleWorkspacePanel} compact={compact} />
-          ) : undefined}
+          ) : null : undefined}
           pendingApprovals={approvals.pendingCount}
           personaMark={headerMark}
           notificationCenter={activeInstance ? (
@@ -3807,7 +3805,7 @@ export function App() {
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
                   {plugins.host && activePlugin && pluginTabMeta ? (
-                    <PluginTabSurface host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
+                    <PluginTabSurface key={pluginTabMeta.key} host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
                   ) : primaryView === "computer-use" && shellDebugMode ? (
                     <Suspense fallback={null}>
                       <ComputerUsePanel

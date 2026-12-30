@@ -1,6 +1,6 @@
 import React, { Suspense } from "react";
 import type { ChatSidebarViewProps } from "./ChatSidebarView";
-import { Archive, LayoutGrid, MessageSquare, Pencil, Plus, Puzzle, Search, Settings2, Share2 } from "lucide-react";
+import { Archive, FolderPlus, LayoutGrid, MessageSquare, Pencil, Plus, Puzzle, Search, Settings2, Share2 } from "lucide-react";
 import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
@@ -260,6 +260,20 @@ export function PrimaryRail({
     );
   };
 
+  const addWorkspace = (
+    <button
+      type="button"
+      aria-label={t("Add workspace")}
+      title={t("Add workspace")}
+      data-testid="rail-new-workspace"
+      onClick={onNewWorkspace}
+      className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
+    >
+      <FolderPlus className="h-4 w-4 shrink-0" />
+      {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("Add workspace")}</span>}
+    </button>
+  );
+
   const chatTree = collapsed ? (
     <>
       <button
@@ -275,6 +289,7 @@ export function PrimaryRail({
         <Plus className="h-4 w-4 shrink-0" />
       </button>
       {workspaces.map(collapsedWorkspaceChip)}
+      {addWorkspace}
     </>
   ) : (
     <Suspense fallback={null}>
@@ -299,6 +314,7 @@ export function PrimaryRail({
         onWorkspaceMenu={(e, w) => openWorkspaceMenu(e, w)}
         stateOf={stateOf}
         workspaceStateOf={workspaceStateOf}
+        listFooter={addWorkspace}
       />
     </Suspense>
   );
@@ -341,25 +357,14 @@ export function PrimaryRail({
           </button>
         </div>
       ) : null}
-      <div className={`flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-2 ${collapsed ? "items-center px-0" : "px-2"}`} role="list">
+      <div className={`flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pt-2 pb-1 ${collapsed ? "items-center px-0" : "px-2"}`} role="list">
         {chatTree}
       </div>
-      <div className={`flex shrink-0 flex-col gap-1 border-t border-subtle py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="rail-workspace-actions">
-        {syncProgressActive(syncStatus) ? (
+      {syncProgressActive(syncStatus) ? (
+        <div className={`flex shrink-0 flex-col gap-1 py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="rail-workspace-actions">
           <SyncProgressPill syncStatus={syncStatus} onClick={onOpenSyncSettings} />
-        ) : null}
-        <button
-          type="button"
-          aria-label={t("Add workspace")}
-          title={t("Add workspace")}
-          data-testid="rail-new-workspace"
-          onClick={onNewWorkspace}
-          className={`flex items-center rounded-lg text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary ${collapsed ? "h-10 w-10 justify-center" : "w-full gap-2 px-2 py-1.5 text-left"}`}
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          {collapsed ? null : <span className="min-w-0 flex-1 truncate text-[11px] font-medium">{t("Workspace")}</span>}
-        </button>
-      </div>
+        </div>
+      ) : null}
       <div className={`flex shrink-0 flex-col gap-1 border-t border-subtle py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="rail-secondary-entries">
         {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: t(entry.label), navEntry: entry }))}
         {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}

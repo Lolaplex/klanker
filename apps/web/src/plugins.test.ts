@@ -64,6 +64,32 @@ test("pluginAssetUrl: workspace plugins go through the jailed dist mount", () =>
   assert.equal(pluginAssetUrl(builtin, "./index.js", inst, "ws_1"), "/builtin/builtin.probe/index.js");
 });
 
+test("pluginAssetUrl: a mounted device's plugin opens from the serving relay", () => {
+  const inst = { id: "dev-1", via: "channel", endpoint: { base_url: "http://10.0.0.5:8787" } } as any;
+  assert.equal(pluginAssetUrl(WS_PLUGIN, "./dist/index.html", inst, "ws_1"), "/plugins/ws.board@ws_1/dist/index.html");
+});
+
+test("a plugin whose files are missing says so instead of showing a white page", async () => {
+  const before = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window };
+  let removed = false;
+  const iframe = { setAttribute() {}, addEventListener() {}, style: {} as Record<string, string>, remove() { removed = true; } };
+  Object.assign(globalThis as any, {
+    document: { ...(globalThis as any).document, createElement: () => iframe },
+    window: { ...(globalThis as any).window, addEventListener() {}, removeEventListener() {} },
+    fetch: async () => ({ ok: false, status: 404 }),
+  });
+  try {
+    const el = { appendChild() {}, dataset: {} as Record<string, string> };
+    new PluginHost({} as any, "ws_1").mountSurface(WS_PLUGIN, el as any);
+    assert.equal(iframe.style.visibility, "hidden");
+    await waitFor(() => Boolean(el.dataset.pluginError), "the reason");
+    assert.match(el.dataset.pluginError, /404/);
+    assert.equal(removed, true);
+  } finally {
+    Object.assign(globalThis as any, before);
+  }
+});
+
 test("PluginHost contribution views: ribbon defaults + sidebarItems", () => {
   const host = new PluginHost({} as any, "ws_1");
   const ribbon = host.ribbonEntries([WS_PLUGIN, ...BUILTIN_PLUGINS]);
@@ -238,6 +264,8 @@ function mountIframePlugin(manifestExtra: Record<string, unknown> = {}): IframeH
     setAttribute() {},
     className: "",
     src: "",
+    style: {},
+    addEventListener() {},
     remove() {},
     contentWindow: { postMessage: (m: unknown) => { posted.push(m); } },
   };

@@ -348,7 +348,7 @@ test("team overview cards show the last two lines and the count, read along and 
     key: "team-review",
     kind: "team",
     title: "Reviewers",
-    at: "2026-12-30T10:00:00Z",
+    at: new Date().toISOString(),
     session: "ses-team",
     messages: [
       { name: "first", text: "too old" },

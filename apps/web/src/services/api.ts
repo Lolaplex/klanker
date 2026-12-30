@@ -227,6 +227,11 @@ const base = (inst: KlankerInstance): string =>
       ? `http://127.0.0.1:${localServePort}`
       : (inst.endpoint?.base_url || inst.base_url || "").replace(/\/+$/, "");
 
+/** Where the files of a plugin window come from. A mount forwards `/v1/*` only,
+ *  so a mounted device's plugin opens from the copy on the serving relay. */
+export const pluginFilesBase = (inst: KlankerInstance): string =>
+  isMounted(inst) ? (caps.spawn ? localRelayBaseUrl() : "") : base(inst);
+
 function headers(inst: KlankerInstance, json = false): Record<string, string> {
   const h: Record<string, string> = {};
   const secret = (inst.secret || "").trim();

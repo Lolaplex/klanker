@@ -201,8 +201,6 @@ export const deWorkspaceTranslations: Record<string, string> = {
   "The open chat belongs to another workspace.": "Der offene Chat gehört zu einem anderen Workspace.",
   "Switch chat": "Chat wechseln",
   "Workspace {name}: files and settings": "Workspace {name}: Dateien und Einstellungen",
-  "Workspace: {name}": "Workspace: {name}",
-  "files, memory, access, devices": "Dateien, Memory, Zugriff, Geräte",
   "Hide workspace panel": "Workspace-Panel ausblenden",
   "Show workspace panel": "Workspace-Panel einblenden",
   "Toggle workspace panel": "Workspace-Panel umschalten",

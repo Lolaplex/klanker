@@ -116,3 +116,9 @@ main {
 }
 body.no-selection #editor, body.no-selection #statusbar { display: none; }
 body.no-selection #empty { display: flex; }
+
+/* Phone: the list above the note, not beside it. */
+@media (max-width: 600px) {
+  body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  #sidebar { max-height: 38vh; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+}

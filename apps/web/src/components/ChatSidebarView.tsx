@@ -35,6 +35,7 @@ export interface ChatSidebarViewProps {
   stateOf?: (wsId: string, row: SessionRow) => ChatState;
   /** What is known about a workspace whose chats are not loaded yet. */
   workspaceStateOf?: (wsId: string) => ChatState;
+  listFooter?: React.ReactNode;
 }
 
 function readExpandedWsIds(): string[] {
@@ -100,6 +101,7 @@ export function ChatSidebarView({
   onWorkspaceMenu,
   stateOf,
   workspaceStateOf,
+  listFooter,
 }: ChatSidebarViewProps) {
   const { t } = useI18n();
   const { openMenu } = useContextMenu();
@@ -217,6 +219,22 @@ export function ChatSidebarView({
     },
   ];
 
+  const workspaceSettingsButton = (ws: WorkspaceRow) => (
+    <button
+      type="button"
+      data-testid={`ws-section-settings-${ws.id}`}
+      aria-label={t("wsSettings")}
+      title={t("wsSettings")}
+      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-dim opacity-0 max-md:h-11 max-md:w-10 max-md:opacity-100 transition-opacity hover:bg-surface-hover hover:text-ink-primary focus-visible:opacity-100 group-hover:opacity-100"
+      onClick={(e) => {
+        e.stopPropagation();
+        onWorkspaceSettings?.(ws.id);
+      }}
+    >
+      <Settings2 className="h-3 w-3" />
+    </button>
+  );
+
   const renderRow = (row: SessionRow, wsActive?: boolean, wsId?: string) => {
     const key = rowKey(row);
     const team = teamOf(row.team, personasByWorkspace?.[wsId ?? activeWsId ?? ""] ?? []);
@@ -314,6 +332,12 @@ export function ChatSidebarView({
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain" role="list" aria-label={t("Chat")}>
+        {!multiMode && workspaces?.length === 1 && onWorkspaceSettings ? (
+          <div data-testid={`ws-solo-row-${workspaces[0].id}`} className="group flex items-center gap-0.5 rounded-lg px-1 py-0.5 text-ink-secondary">
+            <span className="min-w-0 flex-1 truncate text-[11px] font-semibold max-md:text-[13px]">{workspaces[0].label || workspaces[0].id}</span>
+            {workspaceSettingsButton(workspaces[0])}
+          </div>
+        ) : null}
         {multiMode ? (
           orderedWorkspaces.map((ws) => {
             const isWsActive = ws.id === activeWsId;
@@ -398,21 +422,7 @@ export function ChatSidebarView({
                       <Plus className="h-3 w-3" />
                     </button>
                   ) : null}
-                  {onWorkspaceSettings ? (
-                    <button
-                      type="button"
-                      data-testid={`ws-section-settings-${ws.id}`}
-                      aria-label={t("wsSettings")}
-                      title={t("wsSettings")}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-dim opacity-0 max-md:h-11 max-md:w-10 max-md:opacity-100 transition-opacity hover:bg-surface-hover hover:text-ink-primary focus-visible:opacity-100 group-hover:opacity-100"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onWorkspaceSettings(ws.id);
-                      }}
-                    >
-                      <Settings2 className="h-3 w-3" />
-                    </button>
-                  ) : null}
+                  {onWorkspaceSettings ? workspaceSettingsButton(ws) : null}
                 </div>
                 {isExpanded ? (
                   <div data-testid={`ws-section-body-${ws.id}`} className="ml-2.5 mt-0.5 flex flex-col gap-px border-l border-subtle pl-1.5">
@@ -436,6 +446,7 @@ export function ChatSidebarView({
             </section>
           ))
         )}
+        {listFooter}
       </div>
     </div>
   );

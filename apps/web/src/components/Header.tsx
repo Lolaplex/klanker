@@ -1,7 +1,6 @@
 import React from "react";
-import { ChevronDown, Copy, Download, Minus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, Search, Settings, SlidersHorizontal, Square, WifiOff, X } from "lucide-react";
+import { Copy, Download, Minus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Square, WifiOff, X } from "lucide-react";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
-import { BottomSheet } from "./ui/BottomSheet";
 import type { HostBinding, HostRow } from "../hostPicker";
 import { KlankerInstance, ProcessStatus } from "../types/klanker";
 const HostPicker = React.lazy(() => import("./HostPicker").then((m) => ({ default: m.HostPicker })));
@@ -26,12 +25,8 @@ interface HeaderProps {
   onOpenWorkspace?: () => void;
   /** Legacy compatibility prop retained for older shell tests; no navigation chrome consumes it. */
   onOpenNav?: () => void;
-  onOpenPalette: () => void;
   /** Opens the workspace panel; the chip of the open chat's workspace. */
-  onToggleWorkbench: () => void;
-  workbenchOpen?: boolean;
   workspaceChip?: (compact: boolean) => React.ReactNode;
-  workspaceName?: string;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
   workspaceUnread?: number;
@@ -120,46 +115,14 @@ const ghostBtn =
 const mobileIconBtn =
   "inline-flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary";
 
-const sheetRow =
-  "flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-45";
-
 /** Shared export/copy action table — one source of truth for the desktop
- *  export popover and the mobile overflow sheet so labels, icons, order,
+ *  export popover and the mobile export sheet so labels, icons, order,
  *  and disabled wiring can never drift apart. */
 const EXPORT_ACTIONS = [
   ["download", "md", "Save chat…", Download],
   ["download", "diagnostic", "Diagnostic export…", SlidersHorizontal],
   ["copy", "md", "Copy as Markdown", Copy],
 ] as const;
-
-function SheetRow({
-  icon,
-  label,
-  detail,
-  onClick,
-  expanded,
-  disabled,
-  testId,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  detail?: string;
-  onClick: () => void;
-  expanded?: boolean;
-  disabled?: boolean;
-  testId?: string;
-}) {
-  return (
-    <button type="button" onClick={onClick} disabled={disabled} aria-expanded={expanded} data-testid={testId} className={sheetRow}>
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center text-ink-muted">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium text-ink-primary">{label}</span>
-        {detail ? <span className="block truncate text-[10px] text-ink-dim">{detail}</span> : null}
-      </span>
-      {expanded !== undefined ? <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} /> : null}
-    </button>
-  );
-}
 
 /** Unified shell header (klanker#171). Mobile is a native four-target app
  *  bar; desktop keeps the dense command-row ergonomics unchanged. */
@@ -171,11 +134,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
   hubOffline = false,
   onOpenDevices,
   onOpenSettings,
-  onOpenPalette,
-  onToggleWorkbench,
-  workbenchOpen = false,
   workspaceChip,
-  workspaceName,
   sidebarCollapsed = false,
   onToggleSidebar,
   pendingApprovals = 0,
@@ -232,15 +191,10 @@ const HeaderBase: React.FC<HeaderProps> = ({
   if (hubOffline) degradedReasons.push(tr("Your other devices cannot be reached"));
   const degraded = Boolean(activeInstance) && degradedReasons.length > 0;
   const [exportOpen, setExportOpen] = React.useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [mobileExportOpen, setMobileExportOpen] = React.useState(false);
   const { openMenu } = useContextMenu();
 
   const klankerText = mainClientName || personaLabel || selPersona || "Klanker";
-  const mobileAction = (fn: () => void) => () => {
-    setMobileMenuOpen(false);
-    fn();
-  };
   // A one-row list (self only) carries no choice unless a repo pin makes
   // execution placement material — otherwise the button stays hidden.
   const showMobileHost = Boolean(mobileHost && (mobileHost.rows.length > 1 || mobileHost.repoPinned));
@@ -281,7 +235,7 @@ const HeaderBase: React.FC<HeaderProps> = ({
   const topbarIdentityBorder = sidebarCollapsed && macTrafficInset ? "" : "border-r border-subtle";
 
   // One export/copy item renderer shared by the desktop popover and the
-  // mobile overflow sheet — only the row chrome differs per variant.
+  // mobile export sheet — only the row chrome differs per variant.
   const renderExportItems = (variant: "desktop" | "mobile", onDone: () => void) => {
     if (!exportMenu) return null;
     return EXPORT_ACTIONS.map(([action, fmt, actionLabel, Icon]) => (
@@ -307,8 +261,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
 
   return (
     <header data-tauri-drag-region className="app-header-shell shrink-0 select-none border-b border-subtle bg-main z-30">
-      {/* Mobile native app bar: menu, context title, notifications, host
-       *  switch (when a choice exists), overflow. */}
+      {/* Mobile native app bar: identity, then export, workspace,
+       *  notifications and settings as icons of their own. */}
       <div
         className={`grid h-14 ${showMobileHost ? "grid-cols-[minmax(0,1fr)_auto_44px_44px]" : "grid-cols-[minmax(0,1fr)_auto_44px]"} items-center gap-1 ${macTrafficInset ? "pl-[76px] pr-2" : ""} md:hidden`}
         data-tauri-drag-region
@@ -330,7 +284,34 @@ const HeaderBase: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        <div className="flex h-11 shrink-0 items-center justify-center gap-1" data-testid="mobile-notification-cluster">
+        <div className="flex h-11 shrink-0 items-center justify-center" data-testid="mobile-notification-cluster">
+          {degraded ? (
+            <button
+              type="button"
+              onClick={onOpenDevices}
+              aria-label={tr("Connection problem")}
+              title={degradedReasons.join(" · ")}
+              data-testid="mobile-connection-problem"
+              className={mobileIconBtn}
+            >
+              <WifiOff className="h-5 w-5" />
+            </button>
+          ) : null}
+          {exportMenu ? (
+            <AdaptivePopover
+              open={mobileExportOpen}
+              onOpenChange={setMobileExportOpen}
+              title={tr("Chat export")}
+              widthClass="w-56"
+              trigger={
+                <button type="button" aria-label={tr("Export chat")} disabled={exportMenu.disabled} data-testid="mobile-export" className={`${mobileIconBtn} disabled:opacity-40`}>
+                  <Download className="h-5 w-5" />
+                </button>
+              }
+            >
+              {({ close }) => <div className="py-1" data-testid="mobile-export-menu">{renderExportItems("mobile", close)}</div>}
+            </AdaptivePopover>
+          ) : null}
           {workspaceChip?.(true)}
           {pendingApprovals > 0 && (
             <span
@@ -357,13 +338,8 @@ const HeaderBase: React.FC<HeaderProps> = ({
             </React.Suspense>
           </div>
         ) : null}
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen(true)}
-          className={mobileIconBtn}
-          aria-label={tr("More actions")}
-        >
-          <MoreHorizontal className="h-5 w-5" />
+        <button type="button" onClick={onOpenSettings} aria-label={tr("App settings")} data-testid="mobile-settings" className={mobileIconBtn}>
+          <Settings className="h-5 w-5" />
         </button>
       </div>
 
@@ -463,59 +439,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
           )}
         </div>
       </div>
-
-      <BottomSheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen} title={tr("More actions")}>
-        <div className="px-2 pb-2" data-testid="mobile-overflow-menu">
-          <div className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wider text-ink-muted">{tr("More actions")}</div>
-          {degraded ? (
-            <SheetRow
-              icon={<WifiOff className="h-4 w-4" />}
-              label={tr("Connection problem")}
-              detail={degradedReasons.join(" · ")}
-              onClick={mobileAction(() => onOpenDevices?.())}
-              testId="mobile-action-devices"
-            />
-          ) : null}
-          <SheetRow
-            icon={<Search className="h-4 w-4" />}
-            label={tr("Command palette / Search")}
-            detail={tr("chats, actions, settings")}
-            onClick={mobileAction(onOpenPalette)}
-            testId="mobile-action-search"
-          />
-          {exportMenu && !exportMenu.disabled ? (
-            <div>
-              <SheetRow
-                icon={<Download className="h-4 w-4" />}
-                label={tr("Export chat")}
-                detail={tr("download or copy transcript")}
-                expanded={mobileExportOpen}
-                onClick={() => setMobileExportOpen((v) => !v)}
-                testId="mobile-action-export"
-              />
-              {mobileExportOpen ? (
-                <div className="mx-2 mb-1 overflow-hidden rounded-lg border border-subtle bg-main">
-                  {renderExportItems("mobile", () => setMobileMenuOpen(false))}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-          <SheetRow
-            icon={<PanelRight className="h-4 w-4" />}
-            label={workspaceName ? tr("Workspace: {name}", { name: workspaceName }) : tr("Workspace")}
-            detail={tr(workbenchOpen ? "currently open" : "files, memory, access, devices")}
-            onClick={mobileAction(onToggleWorkbench)}
-            testId="mobile-action-workbench"
-          />
-          <SheetRow
-            icon={<Settings className="h-4 w-4" />}
-            label={tr("App settings")}
-            detail={tr("providers, devices, notifications")}
-            onClick={mobileAction(onOpenSettings)}
-            testId="mobile-action-settings"
-          />
-        </div>
-      </BottomSheet>
     </header>
   );
 };

@@ -89,5 +89,9 @@ def test_a_plugin_window_names_its_own_address_because_safari_matches_self_with_
     script = next(part for part in rule.split("; ") if part.startswith("script-src"))
     assert "https://k.example:8443/plugins/calendar@ws_1/dist/" in script
     assert "connect-src 'none'" in rule
+    # A proxy that adds X-Frame-Options: DENY must not turn the window white.
+    embedders = rule.split("frame-ancestors ", 1)[1].split()
+    assert "https://k.example:8443" in embedders and "tauri://localhost" in embedders
+    assert "*" not in embedders
     odd = _plugin_csp(SimpleNamespace(headers={"Host": "x; script-src *"}), "calendar@ws_1")
-    assert "*" not in odd and "script-src 'self';" in odd
+    assert "*" not in odd.split() and "script-src *" not in odd and "script-src 'self';" in odd

@@ -7,20 +7,23 @@ import { t as tr, useI18n } from "../i18n";
 interface MobileTabBarProps {
   active: PrimaryView;
   onSelect: (view: PrimaryView) => void;
-  /** Pinned plugin entries. Mobile intentionally uses at most one favorite so
+  /** Pinned plugin entries. Mobile intentionally uses at most two favorites so
    *  the bar stays within five thumb-stable slots. */
   pluginEntries?: NavEntry[];
 }
 
-/** Mobile bottom navigation — Overview first, then the chat-list page. Five
- *  slots maximum, never scrolling. */
+/** Maximum number of pinned plugin entries shown in the mobile bottom bar. */
+export const MOBILE_BAR_PLUGINS = 2;
+
+/** Mobile bottom navigation — Chats first, then Overview, up to two pinned
+ *  plugins and the plugin manager last. Five slots maximum, never scrolling. */
 export function MobileTabBar({
   active,
   onSelect,
   pluginEntries = [],
 }: MobileTabBarProps) {
   const { t } = useI18n();
-  const favorite = pluginEntries[0];
+  const favorites = pluginEntries.slice(0, MOBILE_BAR_PLUGINS);
 
   const renderTab = ({ id, label, icon, navEntry }: {
     id: PrimaryView;
@@ -64,9 +67,9 @@ export function MobileTabBar({
       style={{ paddingBottom: "var(--sab, env(safe-area-inset-bottom, 0px))" }}
     >
       <div className="mobile-tab-row flex h-14 w-full items-stretch">
-        {renderTab({ id: "overview", label: t("navOverview"), icon: CORE_ENTRIES[0].icon })}
         {renderTab({ id: "chats", label: tr("Chats"), icon: MessagesSquare })}
-        {favorite ? renderTab({ id: favorite.viewId, label: tr(favorite.label), navEntry: favorite }) : null}
+        {renderTab({ id: "overview", label: t("navOverview"), icon: CORE_ENTRIES[0].icon })}
+        {favorites.map((fav) => renderTab({ id: fav.viewId, label: tr(fav.label), navEntry: fav }))}
         {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navPlugins"), icon: PLUGIN_MANAGER_ENTRY.icon })}
       </div>
     </nav>
