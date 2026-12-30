@@ -1,0 +1,152 @@
+"""File queue for chats the home turn asks to start or continue."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("klanker.chat_orders")
+
+_GIVE_UP_SEC = 24 * 3600.0
+
+
+def mint_session_id() -> str:
+    """Same shape as the web app's freshly minted chat session id."""
+    return f"ses_{uuid.uuid4().hex[:12]}"
+
+
+def _orders_dir(ws) -> Path:
+    return Path(getattr(ws, "relay_state", "") or (Path(ws.dir) / "relay")) / "orders"
+
+
+def add(home_ws, order: dict[str, Any]) -> str:
+    """Queue one order atomically in the home workspace; returns its id."""
+    row = dict(order)
+    row.setdefault("created_at", time.time())
+    order_id = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}"  # sent in the order they were given
+    path = _orders_dir(home_ws) / f"{order_id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(row, ensure_ascii=False), "utf-8")
+    os.replace(tmp, path)
+    return order_id
+
+
+def build_order(home_ws, home_session: str, *, text: str, session: str, workspace: str,
+                user_id: str = "") -> dict[str, Any]:
+    """One chat-stream request inheriting the running home turn's picks."""
+    from .interrupted_turns import _REQUEST_KEYS
+    from .job_results import running_request
+
+    running = running_request(home_ws, home_session)
+    row = {
+        key: running[key]
+        for key in _REQUEST_KEYS
+        # The folder belongs to the workspace, not to the one who asks.
+        if key not in ("workdir", "project") and isinstance(running.get(key), str) and running[key]
+    }
+    row.update({
+        "text": str(text or ""),
+        "session": str(session or ""),
+        "workspace": str(workspace or ""),
+        "persona": str(running.get("persona") or "default"),
+    })
+    if not row.get("user_id") and user_id:
+        row["user_id"] = str(user_id)
+    row["_home_session"] = str(home_session or "")
+    row["_home_user"] = str(running.get("user") or "")
+    row["created_at"] = time.time()
+    return row
+
+
+def queue_chat(home_ws, home_session: str, target_ws, *, text: str, session: str,
+               title: str = "", action: str = "create", user_id: str = "") -> dict[str, Any]:
+    """Queue a chat order and leave only its route card in the home chat."""
+    from agents_relay.workspaces import set_session_title
+
+    from .orchestrator_home import record_route_card
+
+    clean_title = " ".join(str(title or "").split())[:160]
+    if clean_title:
+        set_session_title(target_ws, session, clean_title)
+    order = build_order(
+        home_ws,
+        home_session,
+        text=text,
+        session=session,
+        workspace=str(target_ws.id),
+        user_id=user_id,
+    )
+    add(home_ws, order)
+    record_route_card(
+        home_ws,
+        home_session,
+        {
+            "action": action,
+            "session_id": session,
+            "workspace": str(target_ws.id),
+            "mission_title": clean_title or str(text or "")[:60],
+        },
+        label=str(getattr(target_ws, "label", "") or ""),
+        user=str(order.get("_home_user") or ""),
+        user_id=str(order.get("user_id") or ""),
+    )
+    return order
+
+
+def _record_failed_start(ws, order: dict[str, Any], status: int) -> None:
+    from agents_traces.assemble import record_message
+    from agents_traces.store import TraceStore
+
+    from .orchestrator_home import home_session_id
+
+    session = str(order.get("_home_session") or "") or home_session_id(str(order.get("user_id") or ""))
+    try:
+        record_message(
+            session,
+            "assistant",
+            f"could not be started: HTTP {int(status)}",
+            store=TraceStore(traces_dir=Path(ws.traces)),
+            channel="web",
+            workspace=str(ws.id),
+            user=str(order.get("_home_user") or ""),
+            user_id=str(order.get("user_id") or ""),
+            persona=str(order.get("persona") or ""),
+            producer="klanker.chat_orders",
+        )
+    except Exception:  # noqa: BLE001 - the dropped order is already loud in the log
+        log.exception("failed chat start for %s could not be recorded", order.get("session"))
+
+
+def deliver_due(host, send) -> int:
+    """Deliver queued chat orders once; retryable HTTP states stay queued."""
+    started = 0
+    for ws in host.list_workspaces():
+        for path in sorted(_orders_dir(ws).glob("*.json")):
+            try:
+                order = json.loads(path.read_text("utf-8"))
+                if not isinstance(order, dict):
+                    raise ValueError("order is not an object")
+                text = str(order["text"])
+                str(order["session"])
+                str(order["workspace"])
+            except (OSError, ValueError, KeyError, TypeError):
+                log.warning("unreadable chat order dropped: %s", path)
+                path.unlink(missing_ok=True)
+                continue
+            status = int(send(order, text) or 0)
+            if status == 200:
+                started += 1
+                path.unlink(missing_ok=True)
+                continue
+            age = time.time() - float(order.get("created_at") or 0)
+            if status in (0, 409, 503) and age < _GIVE_UP_SEC:
+                continue
+            log.error("chat order for %s refused: HTTP %s", order.get("session"), status)
+            path.unlink(missing_ok=True)
+            _record_failed_start(ws, order, status)
+    return started

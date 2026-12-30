@@ -263,3 +263,9 @@ class ResultDelivery:
                 continue_due(self._host, self._paced_send)
             except Exception:  # noqa: BLE001
                 log.exception("continuing after a limit failed")
+            try:
+                from .chat_orders import deliver_due
+
+                deliver_due(self._host, self._paced_send)
+            except Exception:  # noqa: BLE001
+                log.exception("chat order delivery failed")
