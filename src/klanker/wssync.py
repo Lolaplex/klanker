@@ -4436,6 +4436,8 @@ class SyncRuntime:
         legs; generated projections never feed back). Artifact payload bytes
         are deliberately outside this path: only their small index rows are
         projected here; bodies remain fetch-on-demand (klanker#278)."""
+        from agents_workspace import Host
+
         from .artifactsync import project_artifacts
         from .inboxsync import project_inbox
         from .migrate import (
@@ -4443,6 +4445,7 @@ class SyncRuntime:
         )
         from .msgsync import project_traces
         from .ufilesync import project_workspace_ufiles, render_workspace_ufiles
+        from .usermigrate import project_workspace_memory
 
         with w._db:
             if getattr(w, "_is_hub", False):
@@ -4454,7 +4457,13 @@ class SyncRuntime:
                 publish_fleet_keys(
                     w.conn, ws_members=members, node=w.local_node)
             project_traces(w.conn, w.ws_dir, node=w.local_node, ws_id=w.ws_id)
-            project_memory(w.conn, w.ws_dir, node=w.local_node)
+            try:
+                host = Host.from_env()
+                ws = host.workspace(w.ws_id)
+            except Exception:  # noqa: BLE001 - without its host only plain notes sync
+                project_memory(w.conn, w.ws_dir, node=w.local_node)
+            else:
+                project_workspace_memory(w.conn, host, ws, node=w.local_node)
             project_personas(w.conn, w.ws_dir, node=w.local_node)
             project_inbox(w.conn, w.ws_dir, node=w.local_node)
             project_workspace_ufiles(w.conn, w.ws_dir, node=w.local_node)

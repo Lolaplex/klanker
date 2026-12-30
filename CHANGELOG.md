@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+- Notes of a workspace in the folders `concepts`, `entities`, `workflows`, `notes` and `projects` reach your other devices. They were taken for personal notes: they never left the device, and in a new workspace they dropped out of the sync at the first restart. Notes that really were personal stay out.
 - A helper you stopped is shown as stopped, not as failed, and helpers no longer appear as chats of their own in the sidebar. A chat stays "at work" on the start page while its helpers run.
 - What you write to a helper counts: its chat hears about it and no longer has it corrected back, and the helper goes on with its model instead of the default one.
 - The bell counts a failed turn once.

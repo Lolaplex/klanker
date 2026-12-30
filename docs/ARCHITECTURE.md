@@ -477,6 +477,10 @@ web bundle). `klanker serve` is where the layers join:
   successful file move records `"scrub": "failed"` and retries next
   boot; the files leg is naturally idempotent. CLI:
   `klanker migrate --user-split [--workspace <id>] [--dry-run]`.
+  Notes a workspace gets in those folders afterwards are its own. They are
+  stored as `mem:workspace-notes/<path>`, a name the resurrection scrub of
+  no release matches, unless the note once moved out or the person has a
+  personal note of that name (`usermigrate.project_workspace_memory`).
 - `store_domains.py` — `ensure_domains` registers the full attr set
   (`MSG_ATTRS + MIGRATE_ATTRS + NOTIF_ATTRS + NOTIF_PREF_ATTRS + MAP_ATTRS
   + BOARD_ATTRS + STATE_ATTRS + INBOX_ATTRS + UFILE_ATTRS + ARTIFACT_ATTRS`) on hub
