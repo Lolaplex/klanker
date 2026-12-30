@@ -32,6 +32,9 @@ describe("orchestration lines", () => {
       ["task-1", "done", "passes\nsecond line"], ["task-2", "failed", "no access"]]);
     assert.equal(orchestrationLine('[route] {"action":"create","mission_id":"m","mission_title":"T","session_id":"s"}').routeCard?.mission_title, "T");
     assert.deepEqual(orchestrationLine("[route] broken"), {});
+    assert.equal(orchestrationLine('[result] {"session_id":"s","title":"T","status":"done","text":"x"}').resultCard?.status, "done");
+    assert.deepEqual(orchestrationLine("[result] broken"), {});
+    assert.deepEqual(eventsToMessages([{ type: "message", ts: "2026-01-01T00:00:00Z", metadata: { role: "user", content: "[chat-results] round 1\nx" } }] as never), []);
     assert.deepEqual(orchestrationLine("hello [job] {}"), {});
     const [message] = eventsToMessages([{ type: "message", ts: "2026-01-01T00:00:00Z", metadata: { role: "user", content: RESULTS } }] as never);
     assert.equal(message.content, "");

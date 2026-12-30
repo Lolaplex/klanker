@@ -63,8 +63,6 @@ export const deTopicsTranslations: Record<string, string> = {
   "choose 2 to 6 members": 'wähle 2 bis 6 Mitglieder',
   "choose a lead": 'wähle einen Lead',
   "how they work is required": 'wie sie zusammenarbeiten fehlt',
-  "the team limit is 12": 'das Team-Limit ist 12',
-  "{count} members · limit {limit}": '{count} Mitglieder · Limit {limit}',
   "Start": 'Starten',
   "Team menu": 'Team-Menü',
   "Team task": 'Team-Aufgabe',

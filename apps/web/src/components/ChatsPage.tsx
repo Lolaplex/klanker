@@ -4,7 +4,7 @@ import { ChatSidebarView } from "./ChatSidebarView";
 import { SurfaceShell } from "./SurfaceShell";
 import { t as tr, useI18n } from "../i18n";
 import type { SessionRow } from "./KlankerList";
-import type { WorkspaceRow } from "../types/klanker";
+import type { TeamManifest, WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
 
 export interface ChatsPageProps {
@@ -19,6 +19,8 @@ export interface ChatsPageProps {
   onSelectWorkspaceSession?: (wsId: string, row: SessionRow) => void;
   onNewChat: () => void;
   onNewChatInWorkspace?: (wsId: string) => void;
+  onNewTeamInWorkspace?: (wsId: string) => void;
+  personasByWorkspace?: Record<string, { id: string; team?: TeamManifest }[]>;
   onSwitchWorkspace: (wsId: string) => void;
   onExpandWorkspace?: (wsId: string) => void;
   onWorkspaceSettings?: (wsId: string) => void;
@@ -39,6 +41,8 @@ export function ChatsPage({
   onSelectWorkspaceSession,
   onNewChat,
   onNewChatInWorkspace,
+  onNewTeamInWorkspace,
+  personasByWorkspace,
   onSwitchWorkspace,
   onExpandWorkspace,
   onWorkspaceSettings,
@@ -84,6 +88,8 @@ export function ChatsPage({
             onSelectWorkspaceSession={onSelectWorkspaceSession}
             onNewChat={onNewChat}
             onNewChatInWorkspace={onNewChatInWorkspace}
+            onNewTeamInWorkspace={onNewTeamInWorkspace}
+            personasByWorkspace={personasByWorkspace}
             onWorkspaceSettings={onWorkspaceSettings}
             onSwitchWorkspace={onSwitchWorkspace}
             onExpandWorkspace={onExpandWorkspace}

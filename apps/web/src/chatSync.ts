@@ -36,12 +36,14 @@ function personaFrom(metadata: Record<string, unknown> | undefined): string | un
   return undefined;
 }
 
-function teamLineFrom(body: string): string | undefined {
+export function teamLineFrom(body: string): string | undefined {
   // The server writes these between two agents, on nobody's behalf.
   if (!body.startsWith("[team] ")) return undefined;
   const line = body.slice("[team] ".length).split("\n", 1)[0].trim();
   const from = /^(.+) spoke to you\./.exec(line);
   if (from) return t("{name} hands over", { name: from[1] });
+  if (line.startsWith("Check: ")) return t("Interim check by the lead");
+  if (line.startsWith("Last word: ")) return t("The lead sums up");
   return line.startsWith("Everybody named") ? t("Everybody has answered") : line || undefined;
 }
 
@@ -111,11 +113,12 @@ function foldReaction(message: ChatMessage, metadata: Record<string, unknown>): 
   message.reactions = rows;
 }
 
-/** `[route]` and `[job-results]` lines are written by the server for the lead
+/** `[route]`, `[result]` and `[job-results]` lines are written by the server for the lead
  *  chat; people see a card instead of the raw text. */
-export function orchestrationLine(body: string): Pick<ChatMessage, "routeCard" | "jobResults"> {
+export function orchestrationLine(body: string): Pick<ChatMessage, "routeCard" | "jobResults" | "resultCard"> {
   try {
     if (body.startsWith("[route] ")) return { routeCard: JSON.parse(body.slice(8)) };
+    if (body.startsWith("[result] ")) return { resultCard: JSON.parse(body.slice(9)) };
     if (!body.startsWith("[job-results]")) return {};
     return {
       jobResults: body.split(/^\[job\] (?=\{)/m).slice(1).map((part) => {
@@ -209,6 +212,8 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
       );
       const raw = sent ? sent.text : String(metadata.content ?? "");
       const body = metadata.role === "system" ? t(raw) : raw;
+      // Wakes the lead after an ordered chat; people already see its result card.
+      if (metadata.role === "user" && body.startsWith("[chat-results]")) continue;
       const teamLine = teamLineFrom(body);
       const interrupted = metadata.role !== "user"
         ? (["stopped", "failed", "restart", "limit"] as const).find((state) => state === metadata.interrupted)
@@ -231,7 +236,7 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
         artifacts: artifacts.length ? artifacts : undefined,
         attachments: sent?.attachments,
       };
-      if (message.routeCard || message.jobResults) message.content = "";
+      if (message.routeCard || message.jobResults || message.resultCard) message.content = "";
       if (platformMessageId) {
         targetIndex.set(`${conversation}\u0000${platformMessageId}`, messages.length);
       }

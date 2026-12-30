@@ -1,3 +1,4 @@
+import { teamLineFrom } from "./chatSync";
 import type { ChatMessage } from "./types/klanker";
 
 type PatchMessages = (fn: (rows: ChatMessage[]) => ChatMessage[]) => void;
@@ -25,7 +26,7 @@ export function createTeamSpeakerSplitter(
       const wire = text.trim();
       if (wire.startsWith("[team] ")) {
         flush();
-        const line = wire.slice("[team] ".length).split("\n", 1)[0].trim();
+        const line = teamLineFrom(wire);
         if (!line) return "";
         const after = id;
         const row: ChatMessage = {

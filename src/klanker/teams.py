@@ -4,6 +4,10 @@ A team is a workspace persona with a ``team`` object. Its role says nothing:
 every start sets the role of all personas to ``specialist``.  The chat itself stays an
 ordinary web session; ``session:team`` binds it to the team and chat orders
 pass the word from one speaker to the next.
+
+A team for one chat needs no persona: then ``session:team`` holds the team
+object itself.  A reader that knows only ids finds no such team and shows an
+ordinary chat.
 """
 from __future__ import annotations
 
@@ -18,7 +22,11 @@ log = logging.getLogger("klanker.teams")
 
 # The answer that ends a team round: the lead closes, nobody speaks after.
 ENOUGH = "Enough"
-_MENTION_RE = re.compile(r"@([A-Za-z0-9][A-Za-z0-9._-]*)")
+DEFAULT_LIMIT = 12
+# After so many checks the lead sums up, however well it goes.
+MAX_CHECKS = 3
+CHECK = "[team] Check: "
+LAST_WORD = "[team] Last word: "
 
 
 def _store_db(ws) -> Path:
@@ -74,6 +82,14 @@ def team_id_for(ws, session: str) -> str:
 def load(ws, team_id: str) -> dict[str, Any] | None:
     """Workspace persona row for ``team_id`` when it really is a team."""
     pid = str(team_id or "").strip()
+    if pid.startswith("{"):
+        try:
+            team = json.loads(pid)
+        except ValueError:
+            return None
+        if not isinstance(team, dict) or not isinstance(team.get("members"), list):
+            return None
+        return {"id": pid, "name": "", "team": team, "system_append": str(team.get("how") or "")}
     if not pid or "/" in pid or "\\" in pid or ".." in pid:
         return None
     row = _persona(ws, pid)
@@ -131,20 +147,49 @@ def valid(manifest: dict[str, Any], ws=None) -> str:
     return ""
 
 
-def start(host, ws, team_id: str, text: str, choice: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Create the team chat and queue its first turn with the lead."""
-    del host  # delivery is host-wide; the order itself belongs to the workspace
+def limit_of(team: dict[str, Any]) -> int:
+    """How many messages a team exchanges before its lead checks the progress."""
+    try:
+        return max(2, int(team.get("limit") or DEFAULT_LIMIT))
+    except (TypeError, ValueError):
+        return DEFAULT_LIMIT
+
+
+def for_chat(ws, people: list[str], *, lead: str = "", limit: Any = None, how: str = "") -> str:
+    """The value that binds one chat to these members, or ``ValueError``."""
+    ids = [str(pid or "").strip() for pid in people]
+    team: dict[str, Any] = {"members": ids, "lead": str(lead or "").strip() or (ids[0] if ids else "")}
+    if limit is not None:
+        team["limit"] = limit
+    if str(how or "").strip():
+        team["how"] = str(how).strip()
+    problem = valid({"team": team}, ws)
+    if problem:
+        raise ValueError(problem)
+    if limit is not None:
+        team["limit"] = int(limit)
+    return json.dumps(team, ensure_ascii=False)
+
+
+def bind(ws, session: str, team_id: str) -> dict[str, Any]:
+    """Make ``session`` a chat of this team; returns the team object."""
     row = load(ws, team_id)
     if row is None:
         raise ValueError(f"unknown team: {team_id}")
     problem = valid(row, ws)
     if problem:
         raise ValueError(problem)
+    _write_attr(ws, session, "session:team", str(team_id))
+    return row["team"]
+
+
+def start(host, ws, team_id: str, text: str, choice: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Create the team chat and queue its first turn with the lead."""
+    del host  # delivery is host-wide; the order itself belongs to the workspace
     from . import chat_orders
 
     session = chat_orders.mint_session_id()
-    _write_attr(ws, session, "session:team", str(team_id))
-    team = row.get("team") or {}
+    team = bind(ws, session, team_id)
     choice = choice or {}
     order = {
         "text": str(text or ""),
@@ -167,29 +212,26 @@ def members(ws, team: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _mention(text: str, members: list[dict[str, Any]], *, last: bool = False) -> str:
-    found = []
-    for token in _MENTION_RE.findall(str(text or "")):
-        low = token.lower()
-        for member in members:
-            if low in (member["id"].lower(), member["name"].lower()):
-                found.append(member["id"])
-                break
-    if not found:
-        return ""
-    return found[-1] if last else found[0]
+def _mentions(text: str, members: list[dict[str, Any]]) -> list[str]:
+    """Ids of the members addressed with ``@``, in the order of the text.
+
+    A member answers to id, name and first name; the longest match wins.
+    """
+    names: dict[str, str] = {}
+    for member in members:
+        first = member["name"].split()[0] if member["name"].split() else ""
+        for key in (member["id"], member["name"], first):
+            if key:
+                names.setdefault(key.lower(), member["id"])
+    if not names:
+        return []
+    known = "|".join(re.escape(key) for key in sorted(names, key=len, reverse=True))
+    return [names[hit.lower()] for hit in re.findall(rf"(?i)(?<!\w)@({known})(?!\w)", str(text or ""))
+            if hit.lower() in names]
 
 
 def _mention_not_self(text: str, members: list[dict[str, Any]], speaker: str) -> str:
-    found = []
-    for token in _MENTION_RE.findall(str(text or "")):
-        low = token.lower()
-        for member in members:
-            if low in (member["id"].lower(), member["name"].lower()):
-                if member["id"] != speaker:
-                    found.append(member["id"])
-                break
-    return found[-1] if found else ""
+    return next((pid for pid in reversed(_mentions(text, members)) if pid != speaker), "")
 
 
 def speaker_for(ws, session: str, text: str) -> str:
@@ -199,7 +241,7 @@ def speaker_for(ws, session: str, text: str) -> str:
     if row is None:
         return ""
     team = row.get("team") or {}
-    return _mention(text, members(ws, row)) or str(team.get("lead") or "")
+    return next(iter(_mentions(text, members(ws, row))), "") or str(team.get("lead") or "")
 
 
 def _orders_dir(ws) -> Path:
@@ -246,29 +288,64 @@ def _trace_messages(ws, session: str) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda row: row["ts"])
 
 
-def _record_limit_question(ws, session: str, speaker: str, n: int) -> None:
-    from agents_traces.assemble import record_message
-    from agents_traces.store import TraceStore
+def _turn_end(meta: dict[str, Any]) -> str:
+    """``question``, ``failed``, ``limit`` or ``""`` for the last answer of a turn."""
+    from agents_relay.turn_end import turn_end
 
-    question = {
-        "question": f"The team has exchanged {n} messages. Shall it go on?",
-        "options": ["Go on", ENOUGH],
-    }
-    record_message(
-        session,
-        "assistant",
-        question["question"],
-        store=TraceStore(traces_dir=Path(ws.traces)),
-        channel="web",
-        workspace=str(ws.id),
-        persona=speaker,
-        metadata_extra={"question": question},
-        producer="klanker.teams",
-    )
+    return str(turn_end(meta).get("kind") or "")
+
+
+def next_step(row: dict[str, Any], people: list[dict[str, Any]], messages: list[dict[str, Any]]) -> dict[str, str]:
+    """What follows the newest answer of a team chat.
+
+    ``state`` is ``go`` (with ``persona`` and ``text`` of the next turn),
+    ``done``, or why it stands still: ``question``, ``failed``, ``limit``,
+    ``empty``.
+    """
+    team = row.get("team") or {}
+    lead = str(team.get("lead") or "")
+    cut = -1
+    for index, item in enumerate(messages):
+        if item["role"] == "user" and not item["content"].startswith(("[team] ", "[resume] ")):
+            cut = index
+    if cut >= 0 and messages[cut]["content"].strip() == ENOUGH:
+        return {"state": "done"}
+    turn = messages[cut + 1:]
+    answers = [item for item in turn if item["role"] == "assistant"]
+    if not answers:
+        return {"state": "empty"}
+    newest = answers[-1]
+    stopped = _turn_end(newest["metadata"])
+    if stopped:
+        return {"state": stopped}
+    told = [item["content"] for item in turn if item["role"] == "user"]
+    if any(text.startswith(LAST_WORD) for text in told):
+        return {"state": "done"}
+    speaker = str(newest["metadata"].get("persona") or "")
+    named = _mention_not_self(newest["content"], people, speaker)
+    if not named and speaker == lead:
+        return {"state": "done"}
+    if not named and not speaker:
+        return {"state": "done"}
+    n, every = len(answers), limit_of(team)
+    if n >= every * MAX_CHECKS:
+        return {"state": "go", "persona": lead, "text": (
+            f"{LAST_WORD}the team has exchanged {n} messages and ends here. Give the user the result "
+            "and say what is still open. Name nobody.")}
+    # The lead who has just passed the word is checked after the next answer.
+    if speaker != lead and n // every > sum(text.startswith(CHECK) for text in told):
+        return {"state": "go", "persona": lead, "text": (
+            f"{CHECK}{n} messages so far. If the last ones brought the task forward, say what is "
+            "missing and name who goes on. If not, give the user the result and what is open, and name nobody.")}
+    if not named:
+        return {"state": "go", "persona": lead,
+                "text": "[team] Everybody named has answered. Go on or give the user the result."}
+    name = next((member["name"] for member in people if member["id"] == speaker), speaker)
+    return {"state": "go", "persona": named, "text": f"[team] {name} spoke to you. Read the chat and answer."}
 
 
 def after_turn(host, ws, session: str, status: str, *, request: dict[str, Any] | None = None) -> None:
-    """Pass the word in a finished team turn, or stop at the person's answer."""
+    """Pass the word in a finished team turn, or let the team end."""
     del host  # orders are workspace-local; delivery belongs to the host loop
     session = str(session or "")
     if str(status or "") != "done" or not session:
@@ -279,54 +356,10 @@ def after_turn(host, ws, session: str, status: str, *, request: dict[str, Any] |
     row = load(ws, tid)
     if row is None:
         return
-    team = row.get("team") or {}
-    people = members(ws, row)
-    messages = _trace_messages(ws, session)
-    cut = -1
-    for index, item in enumerate(messages):
-        if item["role"] == "user" and not item["content"].startswith(("[team] ", "[resume] ")):
-            cut = index
-    if cut >= 0 and messages[cut]["content"].strip() == ENOUGH:
+    step = next_step(row, members(ws, row), _trace_messages(ws, session))
+    if step["state"] != "go":
         return
-    round_messages = messages[cut + 1:]
-    answers = [item for item in round_messages if item["role"] == "assistant"]
-    if not answers:
-        return
-    newest = answers[-1]
-    meta = newest["metadata"]
-    speaker = str(meta.get("persona") or "")
-    try:
-        from agents_relay.turn_end import turn_end
-
-        if turn_end(meta):
-            return
-    except Exception:  # noqa: BLE001 - older relay: question/failure metadata still stops
-        if meta.get("question") or meta.get("interrupted") or meta.get("error"):
-            return
-    named = _mention_not_self(newest["content"], people, speaker)
-    if named and named != speaker and named in ((team.get("members") or [])):
-        nxt = named
-    elif speaker and speaker != str(team.get("lead") or ""):
-        nxt = str(team.get("lead") or "")
-    else:
-        return
-    n = len(answers)
-    try:
-        limit = int(team.get("limit") or 12)
-    except (TypeError, ValueError):
-        limit = 12
-    if n >= limit:
-        _record_limit_question(ws, session, str(team.get("lead") or ""), n)
-        return
-    speaker_name = speaker
-    for member in people:
-        if member["id"] == speaker:
-            speaker_name = member["name"]
-            break
-    if nxt == str(team.get("lead") or "") and not named:
-        text = "[team] Everybody named has answered. Go on or give the user the result."
-    else:
-        text = f"[team] {speaker_name} spoke to you. Read the chat and answer."
+    text = step["text"]
     from . import chat_orders
 
     order = chat_orders.build_order(ws, session, text=text, session=session, workspace=str(ws.id))
@@ -344,7 +377,7 @@ def after_turn(host, ws, session: str, status: str, *, request: dict[str, Any] |
             "_home_session": session,
             "_home_user": str(request.get("user") or ""),
         })
-    order["persona"] = nxt
+    order["persona"] = step["persona"]
     order["_team_order"] = True
     chat_orders.add(ws, order)
 
@@ -379,11 +412,15 @@ def brief(ws, session: str, persona: str) -> str:
         "",
         "Everybody reads the whole chat before answering.",
         "Use @name or @id to give the word to one other member.",
-        "Without need of an answer, name nobody.",
+        "Without need of an answer, name nobody. The team ends when the lead names nobody: "
+        "the last message of the lead is the result for the user, so it says what came out and what is open.",
         "Nobody writes files at the same time. Writing is the task of the lead, "
         "or of the one the lead names.",
     ]
     current = str(persona or "")
+    if current and current == lead:
+        lines.append("You lead. The user wants these members to talk about it, so hear at least one of "
+                     "them before you give the result.")
     if current:
         lines.append(f"You are the current speaker: {current}.")
     return "\n".join(lines)
@@ -444,7 +481,8 @@ def persona_route(h, method: str, path: str, query: dict[str, str]) -> bool:
 def route(h, method: str, path: str, query: dict[str, str]) -> bool:
     """HTTP surface for teams. Wired next to the other additive klanker routes."""
     parts = path.rstrip("/").split("/")
-    if len(parts) != 5 or parts[1] != "v1" or parts[2] != "teams" or parts[4] != "start":
+    # /v1/teams/start takes the members of one chat, /v1/teams/<id>/start a saved team.
+    if parts[1:3] != ["v1", "teams"] or len(parts) not in (4, 5) or parts[-1] != "start":
         return False
     if method != "POST":
         h.send_error(405)
@@ -476,7 +514,13 @@ def route(h, method: str, path: str, query: dict[str, str]) -> bool:
             from agents_workspace import Host
 
             host = Host.from_env()
-        out = start(host, ws, urllib.parse.unquote(parts[3]), text, body)
+        if len(parts) == 4:
+            people = body.get("members")
+            team_id = for_chat(ws, people if isinstance(people, list) else [], lead=str(body.get("lead") or ""),
+                               limit=body.get("limit"), how=str(body.get("how") or ""))
+        else:
+            team_id = urllib.parse.unquote(parts[3])
+        out = start(host, ws, team_id, text, body)
     except ValueError as exc:
         h.send_error(400, str(exc))
         return True

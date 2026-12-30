@@ -16,6 +16,8 @@ you
 - **External agents.** An agent over ACP (Devin, Claude Code) never sees our system prompt. `klanker.turn.prepare` sets its turn up, the relay sends the rules and the role text once per agent session, and the tool server offers `specialist_delegate` to a lead only.
 - **Workspace chat.** A chat belongs to a workspace. The home turn does not sort messages into topics by itself; it uses `workspace.list`, `chat.start` and `chat.continue` (`src/klanker/workspace_tool.py`) to place work explicitly.
 - **Home.** The home session is an ordinary lead session with workspace tools. A started or continued chat leaves a `[route]` card at home and runs in its own workspace chat. There is no second engine.
+- **Team.** Several agents in one ordinary chat (`teams.py`). Started from the app or by the home turn (`team.start`), by a saved team or by its members. A mention hands over; the team ends when its lead names nobody.
+- **Result.** A chat started from home is remembered in `relay/awaits/<session>.json`. When it ends, `chat_results.py` puts a `[result]` card at home without a model call. A home turn follows only for a follow-up step (`then`) or a failure.
 - **Goal and later.** The workspace goal and "later" items are manually created missions (`auto_managed=False`). They are operator curation, not automatic grouping input for chats or jobs.
 - **Job.** One delegated brief: a signed A2A message, a supervisor process, a job manifest `relay/runs/<task_id>/meta.json`, and the session `a2a-<task_id>`.
 
@@ -45,6 +47,7 @@ Refusals are loud and tell the model what to do instead.
 
 - `KLANKER_MAX_CHAT_JOBS` (6): open jobs per ordering chat.
 - `KLANKER_MAX_JOB_ROUNDS` (5): rounds with one specialist in one job conversation.
+- Teams: every `limit` messages (12) the lead checks whether to go on; after the third check it sums up. No question to you, unless a real decision is open.
 - `KLANKER_MAX_LEAD_WAVES` (8): automatic lead turns in a row without a message from you.
 
 ## Staff

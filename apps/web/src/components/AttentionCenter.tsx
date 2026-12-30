@@ -3,7 +3,8 @@ import { t as tr } from "../i18n";
 import { Bell } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
-import { NeedsYouQueue, useNeedsYouQueue, type NeedsYouQueueController } from "./NeedsYouPanel";
+import { useNeedsYouQueue, type NeedsYouQueueController } from "../hooks/useNeedsYouQueue";
+import { NeedsYouQueue } from "./NeedsYouPanel";
 import { NotificationCenterBody, type NotificationCenterProps } from "./NotificationCenter";
 
 const PlannedList = lazy(() => import("./PlannedList"));

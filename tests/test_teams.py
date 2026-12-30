@@ -196,42 +196,82 @@ def test_lead_without_a_name_ends_the_team_round(host, ws):
     assert _orders(ws) == []
 
 
-def test_limit_asks_the_person_and_stops(host, ws):
-    _team(ws, limit=2)
-    session = _start_team_chat(host, ws)
-    _msg(ws, session, "assistant", "@Ben please look", 1, persona="ada")
+def _say(host, ws, session, persona, text):
+    """One answer; returns the order that follows, already spoken into the chat."""
+    _msg(ws, session, "assistant", text, None, persona=persona)
     teams.after_turn(host, ws, session, "done")
-    first = _take_orders(ws)
-    _msg(ws, session, "user", first[0]["text"], 2)
-    _msg(ws, session, "assistant", "Ben is done.", 3, persona="ben")
-    teams.after_turn(host, ws, session, "done")
-    assert _orders(ws) == []
-    events = [ev for ev in TraceStore(ws.traces).iter_events(session_id=session)
-              if ev.type == "message" and (ev.metadata or {}).get("role") == "assistant"]
-    last = sorted(events, key=lambda ev: ev.ts)[-1].metadata
-    assert last["persona"] == "ada"
-    assert last["question"] == {
-        "question": "The team has exchanged 2 messages. Shall it go on?",
-        "options": ["Go on", "Enough"],
-    }
+    rows = _take_orders(ws)
+    for row in rows:
+        _msg(ws, session, "user", row["text"], None)
+    return rows[0] if rows else None
 
 
-def test_go_on_starts_counting_again(host, ws):
+def _last_question(ws, session):
+    rows = [ev for ev in TraceStore(ws.traces).iter_events(session_id=session) if ev.type == "message"]
+    return sorted(rows, key=lambda ev: ev.ts)[-1].metadata.get("question")
+
+
+def test_at_the_limit_the_lead_checks_and_the_team_goes_on_without_the_person(host, ws):
     _team(ws, limit=2)
     session = _start_team_chat(host, ws)
-    _msg(ws, session, "assistant", "@Ben please look", 1, persona="ada")
-    teams.after_turn(host, ws, session, "done")
-    first = _take_orders(ws)
-    _msg(ws, session, "user", first[0]["text"], 2)
-    _msg(ws, session, "assistant", "Ben is done.", 3, persona="ben")
-    teams.after_turn(host, ws, session, "done")
+    assert _say(host, ws, session, "ada", "@Ben please look")["persona"] == "ben"
+    check = _say(host, ws, session, "ben", "Half of it is done. @Ada more?")
+    assert check["persona"] == "ada" and check["text"].startswith(teams.CHECK)
+    assert _last_question(ws, session) is None
+    assert _say(host, ws, session, "ada", "@Ben the other half")["persona"] == "ben"
+
+
+def test_a_lead_who_sees_no_progress_ends_the_team_at_the_check(host, ws):
+    _team(ws, limit=2)
+    session = _start_team_chat(host, ws)
+    _say(host, ws, session, "ada", "@Ben please look")
+    _say(host, ws, session, "ben", "@Ada again?")
+    assert _say(host, ws, session, "ada", "That is it, one thing is open.") is None
+
+
+def test_a_team_that_never_stops_gets_one_last_word(host, ws):
+    _team(ws, limit=2)
+    session = _start_team_chat(host, ws)
+    speaker, said = "ada", 0
+    while True:
+        other = "Ben" if speaker == "ada" else "Ada"
+        order = _say(host, ws, session, speaker, f"@{other} what do you think?")
+        said += 1
+        assert said < 20
+        if order is None:
+            break
+        last = order
+        speaker = order["persona"]
+    assert last["text"].startswith(teams.LAST_WORD) and last["persona"] == "ada"
+    assert said == 2 * teams.MAX_CHECKS + 1
+    # The person can always go on.
     _msg(ws, session, "user", "Go on", None)
-    _msg(ws, session, "assistant", "@Ben one more check", None, persona="ada")
-    teams.after_turn(host, ws, session, "done")
-    orders = _orders(ws)
-    assert len(orders) == 1
-    assert orders[0]["persona"] == "ben"
-    assert "Shall it go on" not in orders[0]["text"]
+    assert _say(host, ws, session, "ada", "@Ben once more")["persona"] == "ben"
+
+
+def test_names_with_umlauts_and_spaces_get_the_word(host, ws):
+    _persona(ws, "joerg", name="Jörg Müller")
+    _persona(ws, "jo", name="Jo")
+    session = teams.start(host, ws, teams.for_chat(ws, ["jo", "joerg"]), "build it")["session"]
+    for text in ("@Jörg Müller look", "well, @jörg, look", "@joerg."):
+        assert teams.speaker_for(ws, session, text) == "joerg", text
+    assert teams.speaker_for(ws, session, "mail a@joerg.test") == "jo"
+
+
+def test_a_team_for_one_chat_needs_no_saved_team(host, ws):
+    for pid in ("ada", "ben", "cora"):
+        _persona(ws, pid)
+    team_id = teams.for_chat(ws, ["ben", "ada"], how="Short answers.")
+    session = teams.start(host, ws, team_id, "build it")["session"]
+    assert _take_orders(ws)[0]["persona"] == "ben"
+    assert teams.speaker_for(ws, session, "@Ada look") == "ada"
+    brief = teams.brief(ws, session, "ben")
+    assert "Ada / ada" in brief and "cora" not in brief and "Short answers." in brief
+    with pytest.raises(ValueError, match="2 to 6"):
+        teams.for_chat(ws, ["ada"])
+    with pytest.raises(ValueError, match="ghost"):
+        teams.for_chat(ws, ["ada", "ghost"])
+    assert teams.load(ws, '{"members": 3}') is None
 
 
 def test_enough_lets_the_lead_close_and_nobody_speaks_after(host, ws):
@@ -286,6 +326,8 @@ def test_brief_names_the_team_and_rules(host, ws):
     assert "@name" in text
     assert "whole chat" in text
     assert "writes files" in text or "writing" in text
+    assert "You lead." in teams.brief(ws, session, "ada")
+    assert "You lead." not in text
 
 
 def test_synced_session_carries_team_and_hides_control_preview(host, ws):

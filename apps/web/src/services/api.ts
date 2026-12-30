@@ -2019,6 +2019,26 @@ export const api = {
     return { ok: r.ok !== false, session };
   },
 
+  /** A team for one chat; nothing is saved but the chat. */
+  async startTeamChat(
+    inst: KlankerInstance,
+    workspace: string,
+    order: { text: string; members: string[]; how?: string; limit?: number; provider?: string; model?: string },
+  ): Promise<{ session: string; lead: string }> {
+    const r = await jsonReq<{ session?: string }>(inst, "/v1/teams/start", {
+      workspace,
+      text: order.text,
+      members: order.members,
+      ...(order.how ? { how: order.how } : {}),
+      ...(order.limit ? { limit: order.limit } : {}),
+      ...(order.provider ? { provider: order.provider } : {}),
+      ...(order.model ? { model: order.model } : {}),
+    });
+    const session = wstr(r.session) || "";
+    if (!session) throw new Error("relay returned no team session");
+    return { session, lead: order.members[0] };
+  },
+
   /** Store the look and the picture on the instance. The relay manifest
    *  is not given these fields. A read-back must show the look. */
   async saveFace(

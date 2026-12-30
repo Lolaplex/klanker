@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, MessageSquare, Pencil, Plus, Settings2, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, MessageSquare, Pencil, Plus, Settings2, Trash2, Users } from "lucide-react";
 import type { SessionRow } from "./KlankerList";
-import type { WorkspaceRow } from "../types/klanker";
+import type { TeamManifest, WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
 import { SyncBadge } from "./WorkspaceSwitcherMenu";
+import { TeamFaces } from "./TeamFaces";
+import { teamOf } from "../teamOf";
 import { loadWorkspaceOrder, resolveWorkspaceOrder } from "../lib/workspaceOrder";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { useI18n, t as tr } from "../i18n";
@@ -26,6 +28,8 @@ export interface ChatSidebarViewProps {
   onExpandWorkspace?: (wsId: string) => void;
   onSelectWorkspaceSession?: (wsId: string, row: SessionRow) => void;
   onNewChatInWorkspace?: (wsId: string) => void;
+  onNewTeamInWorkspace?: (wsId: string) => void;
+  personasByWorkspace?: Record<string, { id: string; team?: TeamManifest }[]>;
   onWorkspaceSettings?: (wsId: string) => void;
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow) => void;
   stateOf?: (wsId: string, row: SessionRow) => ChatState;
@@ -90,6 +94,8 @@ export function ChatSidebarView({
   onExpandWorkspace,
   onSelectWorkspaceSession,
   onNewChatInWorkspace,
+  onNewTeamInWorkspace,
+  personasByWorkspace,
   onWorkspaceSettings,
   onWorkspaceMenu,
   stateOf,
@@ -213,6 +219,7 @@ export function ChatSidebarView({
 
   const renderRow = (row: SessionRow, wsActive?: boolean, wsId?: string) => {
     const key = rowKey(row);
+    const team = teamOf(row.team, personasByWorkspace?.[wsId ?? activeWsId ?? ""] ?? []);
     const matchesActive = key === activeSession || row.session === activeSession || row.chatId === activeSession;
     const active = wsId !== undefined ? Boolean(wsActive) && matchesActive : matchesActive;
     if (editingKey === key) {
@@ -264,7 +271,11 @@ export function ChatSidebarView({
             : "text-ink-dim hover:bg-surface-hover hover:text-ink-primary"
         }`}
       >
-        <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+        {team ? (
+          <TeamFaces workspace={wsId ?? activeWsId ?? ""} members={team.members} size={16} />
+        ) : (
+          <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+        )}
         <span className="min-w-0 flex-1 truncate text-[11px] font-medium max-md:text-[13px]">{row.label || row.session}</span>
         {stateOf ? (
           <ChatStateMark state={stateOf(wsId ?? activeWsId ?? "", row)} />
@@ -278,15 +289,29 @@ export function ChatSidebarView({
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="chat-sidebar-view">
       <div className="shrink-0 pb-2">
-        <button
-          type="button"
-          data-testid="new-chat-btn"
-          onClick={onNewChat}
-          className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-subtle bg-surface px-2 text-left text-[11px] font-medium max-md:min-h-11 max-md:text-[13px] text-ink-primary transition-colors hover:bg-surface-hover"
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span className="truncate">{t("New chat")}</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="new-chat-btn"
+            onClick={onNewChat}
+            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-subtle bg-surface px-2 text-left text-[11px] font-medium max-md:min-h-11 max-md:text-[13px] text-ink-primary transition-colors hover:bg-surface-hover"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span className="truncate">{t("New chat")}</span>
+          </button>
+          {onNewTeamInWorkspace && activeWsId ? (
+            <button
+              type="button"
+              data-testid="new-team-btn"
+              aria-label={t("New team chat")}
+              title={t("New team chat")}
+              onClick={() => onNewTeamInWorkspace(activeWsId)}
+              className="flex min-h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-subtle bg-surface text-ink-primary transition-colors hover:bg-surface-hover max-md:min-h-11 max-md:w-11"
+            >
+              <Users className="h-4 w-4 shrink-0" />
+            </button>
+          ) : null}
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain" role="list" aria-label={t("Chat")}>
         {multiMode ? (
@@ -350,7 +375,24 @@ export function ChatSidebarView({
                       className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-dim opacity-0 max-md:h-11 max-md:w-10 max-md:opacity-100 transition-opacity hover:bg-surface-hover hover:text-ink-primary focus-visible:opacity-100 group-hover:opacity-100"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onNewChatInWorkspace(ws.id);
+                        if (!onNewTeamInWorkspace) {
+                          onNewChatInWorkspace(ws.id);
+                          return;
+                        }
+                        openMenu(e, [
+                          {
+                            id: "new-chat",
+                            label: t("New chat"),
+                            icon: <MessageSquare className="h-3.5 w-3.5" />,
+                            onSelect: () => onNewChatInWorkspace(ws.id),
+                          },
+                          {
+                            id: "new-team-chat",
+                            label: t("New team chat"),
+                            icon: <Users className="h-3.5 w-3.5" />,
+                            onSelect: () => onNewTeamInWorkspace(ws.id),
+                          },
+                        ]);
                       }}
                     >
                       <Plus className="h-3 w-3" />

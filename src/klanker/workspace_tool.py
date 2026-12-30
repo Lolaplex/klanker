@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from typing import Any
 
@@ -14,6 +15,9 @@ from .chat_orders import mint_session_id, queue_chat
 from .later import create_later, dismiss_later, later_items
 from .orchestrator_home import home_workspace, is_home_session
 from .store_domains import ensure_domains
+
+
+_UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
 
 
 class WorkspaceToolError(Exception):
@@ -105,6 +109,26 @@ def _current_goal(ws) -> str:
         return ""
 
 
+def _people(ws) -> dict[str, list[dict]]:
+    """Agents and saved teams of a workspace, as far as there are any."""
+    from agents_relay.workspaces import list_personas
+
+    agents, saved = [], []
+    try:
+        personas = list_personas(ws)
+    except Exception:  # noqa: BLE001 - an unreadable roster never hides the chats
+        return {}
+    for persona in personas:
+        row = {"id": str(persona.get("id") or ""), "name": str(persona.get("name") or "")}
+        team = persona.get("team")
+        if isinstance(team, dict):
+            saved.append({**row, "members": list(team.get("members") or [])})
+        elif persona.get("accepts_messages") is not False:
+            about = str(persona.get("role_description") or persona.get("system_append") or "")
+            agents.append({**row, "does": " ".join(about.split())[:120]})
+    return {**({"agents": agents[:20]} if agents else {}), **({"teams": saved[:10]} if saved else {})}
+
+
 def _workspace_rows(host) -> list[dict]:
     rows = []
     for ws in host.list_workspaces():
@@ -116,6 +140,7 @@ def _workspace_rows(host) -> list[dict]:
             "chats": _chat_rows(ws),
             "later": [],
         }
+        row.update(_people(ws))
         goal = _current_goal(ws)
         if goal:
             row["current_goal"] = goal
@@ -176,8 +201,73 @@ def _start_chat(host, args: dict) -> dict:
         session=session,
         title=str(args.get("title") or ""),
         action="create",
+        then=str(args.get("then") or ""),
     )
     return {"ok": True, "workspace": str(ws.id), "session": session}
+
+
+def _agent_id(ws, line: str, known: dict[str, dict]) -> str:
+    """The agent one line names; ``Name: what they do`` makes a new one."""
+    from agents_relay import events as relay_events
+    from agents_relay.workspaces import create_persona
+
+    name, _, does = (part.strip() for part in line.partition(":"))
+    low = name.lower()
+    for pid, row in known.items():
+        if not isinstance(row.get("team"), dict) and low in (pid.lower(), str(row.get("name") or "").lower()):
+            return pid
+    if not does:
+        raise WorkspaceToolError(f"unknown agent: {name}. Write 'Name: what they do' to add one")
+    slug = re.sub(r"[^a-z0-9]+", "-", low.translate(_UMLAUTS)).strip("-")[:40]
+    if not slug:
+        raise WorkspaceToolError(f"an agent needs a name with letters: {line}")
+    pid, n = slug, 2
+    while pid in known:
+        pid, n = f"{slug}-{n}", n + 1
+    try:
+        row = create_persona(ws, pid, {
+            "name": name, "role": "specialist", "system_append": does, "accepts_messages": True})
+    except ValueError as exc:
+        raise WorkspaceToolError(str(exc)) from exc
+    known[pid] = row
+    relay_events.emit_event("persona.changed", {"action": "create", "persona": pid}, workspace=str(ws.id))
+    return pid
+
+
+def _start_team(host, args: dict) -> dict:
+    from agents_relay.workspaces import list_personas
+
+    from . import teams
+
+    ws = _workspace(host, args.get("workspace"))
+    text = str(args.get("text") or "")
+    if not text.strip():
+        raise WorkspaceToolError("text is required")
+    lines = [line.strip().lstrip("-").strip() for line in str(args.get("members") or "").splitlines()]
+    lines = [line for line in lines if line]
+    known = {str(row.get("id") or ""): row for row in list_personas(ws)}
+    saved = {key.lower(): pid for pid, row in known.items() if isinstance(row.get("team"), dict)
+             for key in (pid, str(row.get("name") or "")) if key}
+    if len(lines) != 1 and not 2 <= len(lines) <= 6:
+        raise WorkspaceToolError("a team needs 2 to 6 members, one per line")
+    home, parent = _home_parts(host)
+    session = mint_session_id()
+    try:
+        if len(lines) == 1:
+            team_id = saved.get(lines[0].lower())
+            if not team_id:
+                raise WorkspaceToolError(f"no saved team {lines[0]}; give 2 to 6 members, one per line")
+        else:
+            team_id = teams.for_chat(ws, [_agent_id(ws, line, known) for line in lines])
+        team = teams.bind(ws, session, team_id)
+    except ValueError as exc:
+        raise WorkspaceToolError(str(exc)) from exc
+    queue_chat(
+        home, parent, ws, text=text, session=session, title=str(args.get("title") or ""),
+        action="create", choice={"persona": str(team["lead"])}, members=list(team["members"]),
+        then=str(args.get("then") or ""),
+    )
+    return {"ok": True, "workspace": str(ws.id), "session": session, "members": list(team["members"])}
 
 
 def _find_session(host, session: str):
@@ -238,6 +328,7 @@ def _continue_chat(host, args: dict) -> dict:
         session=session,
         title=str(meta.get("title") or ""),
         action="attach",
+        then=str(args.get("then") or ""),
     )
     return {"ok": True, "workspace": str(ws.id), "session": session}
 
@@ -290,6 +381,8 @@ def run(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _create_workspace(args)
     if name == "chat.start":
         return _start_chat(host, args)
+    if name == "team.start":
+        return _start_team(host, args)
     if name == "chat.continue":
         return _continue_chat(host, args)
     if name == "later.add":

@@ -1,4 +1,5 @@
 import { optionLabel, serverText } from "../serverText";
+import { teamEnd } from "../teamOf";
 import { Bot, Copy, GitFork, Info, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { focusWithoutScroll, shouldSubmitOnEnter } from "../chatUi";
@@ -16,6 +17,7 @@ import { ChatMessage, ExecutionOptions, KlankerInstance, ModelPick, PendingAppro
 const LazyApprovalReview = React.lazy(() => import("./ApprovalReview").then((m) => ({ default: m.ApprovalReview })));
 const LazyArtifactStrip = React.lazy(() => import("./ArtifactStrip").then((m) => ({ default: m.ArtifactStrip })));
 import type { CheckpointAction } from "./CheckpointCard";
+const LazyTeamResult = React.lazy(() => import("./TeamResult").then((m) => ({ default: m.TeamResult })));
 const LazyChatCard = React.lazy(() => import("./ChatCards").then((m) => ({ default: m.ChatCard })));
 const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
 import { CopyButton } from "./CopyButton";
@@ -420,6 +422,14 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
   // The composer owns the live draft locally; command handlers read the DOM
   // value because the root prop intentionally lags until blur/submit.
+  const teamEnded = useMemo(() => isLoading || remoteActive || openQuestion ? undefined : teamEnd(messages, team), [isLoading, remoteActive, openQuestion, messages, team]);
+  const teamBox = (id: string, bubble: React.ReactElement) => team && teamEnded?.id === id && teamEnded.count > 1 ? (
+    <React.Suspense fallback={bubble}>
+      <LazyTeamResult team={team} workspace={wsId} count={teamEnded.count} onContinue={() => focusWithoutScroll(textareaRef.current)}>
+        {bubble}
+      </LazyTeamResult>
+    </React.Suspense>
+  ) : bubble;
   const composerText = () => textareaRef.current?.value ?? input;
   const composerInput = (v: string) => onInput(v, chatId || undefined);
 
@@ -782,12 +792,12 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
               ) : null}
               {m.teamLine ? (
                 <TeamBit kind="line" line={m.teamLine} />
-              ) : m.routeCard || m.jobResults ? (
+              ) : m.routeCard || m.jobResults || m.resultCard ? (
                 <React.Suspense fallback={null}>
                   <LazyChatCard message={m} workspace={wsId} onOpen={onOpenRoutedSession} />
                 </React.Suspense>
               ) : (
-              <MessageBubble
+              teamBox(m.id, <MessageBubble
                 instance={instance}
                 message={m}
                 name={displaySpeaker}
@@ -811,7 +821,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                 } : undefined}
                 team={team}
                 workspace={wsId}
-              />
+              />)
               )}
             </React.Fragment>
             );

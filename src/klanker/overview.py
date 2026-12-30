@@ -234,7 +234,7 @@ def _starting_chat(ws, run_id: str, session: str) -> dict:
 
 
 def _team_bits(ws, session: str, meta: dict) -> dict:
-    """What a team said last and how far it is from its limit, or nothing."""
+    """Who is in a team and what it said last, or nothing."""
     from . import teams
 
     row = teams.load(ws, str(meta.get("team") or "")) if meta.get("team") else None
@@ -253,7 +253,8 @@ def _team_bits(ws, session: str, meta: dict) -> dict:
         "kind": "team",
         "messages": said[-2:],
         "count": len(said),
-        "limit": int((row.get("team") or {}).get("limit") or 12),
+        "limit": teams.limit_of(row.get("team") or {}),
+        "members": list(names),
     }
 
 

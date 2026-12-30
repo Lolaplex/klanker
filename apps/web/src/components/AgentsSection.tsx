@@ -8,7 +8,7 @@ import { specialistRosterKey, swrKey, useSWR } from "../hooks/useSWR";
 import { personaVisibleLabel } from "../firstPersona";
 import type { MainClientProfile } from "../mainClient";
 import type { StartPick } from "../services/overviewApi";
-import type { BlockLook, PersonaPicture } from "../activity/appearance";
+import { lookOf, type BlockLook, type PersonaPicture } from "../activity/appearance";
 import { PersonaActivityAvatar } from "./PersonaActivityAvatar";
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
@@ -94,12 +94,6 @@ function capabilityLabels(row: AgentRow): string[] {
   return Array.from(new Set([...stringList(row.capabilities), ...stringList(row.skills), ...stringList(row.tools)])).slice(0, 4);
 }
 
-function fallbackLook(id: string): BlockLook {
-  let hash = 0;
-  for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  return { seed: hash % 997, hue: hash % 360, eye: 1 };
-}
-
 function liveJob(job: MissionJob | undefined): boolean {
   return !!job && ["queued", "running", "waiting", "waiting_input", "blocked"].includes((job.status || "").toLowerCase());
 }
@@ -116,7 +110,7 @@ function AgentFace({ workspace, row, size = 34, job }: { workspace: string; row:
       personaName={labelOf(row)}
       session={String(job?.session_id || job?.run_id || job?.id || `agent:${row.id}`)}
       forceLive={liveJob(job)}
-      fallbackLook={row.appearance || fallbackLook(row.id)}
+      fallbackLook={row.appearance || lookOf(row.id)}
       fallbackAvatar={row.avatar ?? null}
       size={size}
       slot="sidebar"
@@ -163,7 +157,7 @@ function TeamEditor({
     if (members.length < 2 || members.length > 6) return setError(tr("choose 2 to 6 members"));
     if (!members.includes(lead)) return setError(tr("choose a lead"));
     if (!cleanWork) return setError(tr("how they work is required"));
-    if (max < 1 || max > 12) return setError(tr("the team limit is 12"));
+    if (max < 2 || max > 50) return setError(tr("Choose a number from 2 to 50."));
     onSave({
       id: team?.id || slugify(cleanName),
       name: cleanName,
@@ -222,8 +216,8 @@ function TeamEditor({
           <textarea data-testid="team-work-input" value={work} onChange={(event) => setWork(event.target.value)} className={`${surfaceInputClass} min-h-20`} aria-label={tr("How the team works")} />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("limit")}</span>
-          <input data-testid="team-limit-input" type="number" min={1} max={12} value={limit} onChange={(event) => setLimit(event.target.value)} className={surfaceInputClass} aria-label={tr("Team limit")} />
+          <span className="text-[10px] uppercase tracking-[0.12em] text-ink-dim">{tr("The lead checks the progress after so many messages")}</span>
+          <input data-testid="team-limit-input" type="number" min={2} max={50} value={limit} onChange={(event) => setLimit(event.target.value)} className={surfaceInputClass} aria-label={tr("Team limit")} />
         </label>
         {error ? <div role="alert" className="text-[11px] text-red-500">{error}</div> : null}
         <div className="flex items-center justify-end gap-2">
@@ -743,7 +737,7 @@ export function AgentsSection({
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="min-w-0 truncate text-[13px] font-semibold text-ink-primary">{labelOf(row)}</span>
-                  <span className="min-w-0 truncate text-[12px] text-ink-muted">{tr("{count} members · limit {limit}", { count: members.length, limit: row.team?.limit || 12 })}</span>
+                  <span className="min-w-0 truncate text-[12px] text-ink-muted">{tr("{count} members", { count: members.length })}</span>
                 </span>
                 <button
                   type="button"

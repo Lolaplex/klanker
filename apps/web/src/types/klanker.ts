@@ -295,6 +295,18 @@ export interface ChatMessage {
     status?: "running" | "done" | "error";
     workspace?: string;
     workspace_label?: string;
+    /** Who talks there, when it is a team. */
+    members?: string[];
+  };
+  /** What a chat ordered here came to. */
+  resultCard?: {
+    session_id: string;
+    title: string;
+    status: "done" | "failed";
+    text: string;
+    workspace?: string;
+    workspace_label?: string;
+    members?: string[];
   };
   /** Finished jobs reporting back; the lead's turn follows this line. */
   jobResults?: { task_id: string; specialist: string; status: string; title: string; text: string }[];

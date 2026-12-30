@@ -341,7 +341,7 @@ test("an open workspace mounts the agents section below its cards", async () => 
   }
 });
 
-test("team overview cards show the last two lines, count and limit, read along and stop", async () => {
+test("team overview cards show the last two lines and the count, read along and stop", async () => {
   const opened: string[] = [];
   const stopped: string[] = [];
   const card = {
@@ -369,7 +369,8 @@ test("team overview cards show the last two lines, count and limit, read along a
     assert.ok(node.textContent?.includes("Writer"));
     assert.ok(node.textContent?.includes("shipping it"));
     assert.ok(!node.textContent?.includes("too old"), "older team lines must stay out");
-    assert.ok(node.textContent?.includes("7 of 12"), "count/limit missing");
+    assert.ok(node.textContent?.includes("7"), "count missing");
+    assert.ok(!node.textContent?.includes("12"), "a check point is no limit to show");
     await click((await until(() => document.querySelector('[data-testid="team-card-read-team-review"]'), "read along"))!);
     await click((await until(() => document.querySelector('[data-testid="team-card-stop-team-review"]'), "stop"))!);
     assert.deepEqual(opened, ["alpha:ses-team"]);

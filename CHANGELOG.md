@@ -11,7 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One start page: a stack of cards for every workspace, with what waits for you, what runs and what is done. Only workspaces with something open have a stack; an × hides one, and a click on its name below brings it back. A tap opens the workspace there, with its goal, "later", chats and agents. The sidebar and the chat bar stay.
 - "Needs you" collects questions, approvals, failed and limited turns of all workspaces and devices in one place, with one number.
 - The chat on the start page works across workspaces: it lists and creates workspaces, starts chats in them and puts tasks into "later".
-- Teams: several agents answer in one chat, a lead hands over, and a limit ends the round. Helpers of a chat are shown inside that chat; you can look in, write to them and stop them.
+- Teams: several agents talk in one chat and hand over to each other until the lead has the result. Start one from the + of a workspace: write the task and tap who takes part, or tap nobody and Klanker puts the team together. Klanker also starts a team by itself when talking it over helps. Every 12 messages the lead checks whether going on is worth it, and at 36 it sums up; "Keep talking" goes on from there.
+- What Klanker starts in another workspace comes back: the result stands as a card in the main chat without a model call. Klanker only takes a turn of its own when something is left to do, when you wanted the answer there, or when something failed.
+- Teams show their members with the figures of the app in the chat list, on the start page and on the cards. Agents without a look of their own get a figure that stays theirs.
+- Helpers of a chat are shown inside that chat; you can look in, write to them and stop them.
 - Share a workspace with another person by user id. Memory, goal and "later" go both ways and work offline; chats and personal notes stay private. Changes to the same note are merged, and both versions are kept.
 
 ### Removed
