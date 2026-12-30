@@ -184,6 +184,9 @@ def _serve_relay_process(
     those keep the historical blocking boot path instead of failing closed.
     """
     try:
+        # Loaded before any thread runs: two first requests that import the
+        # package at the same time block each other.
+        import agents_traces  # noqa: F401
         from agents_relay.config import RelayConfig
         from agents_relay.__main__ import (
             serve_http,
@@ -437,7 +440,7 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
     init_error: list[BaseException] = []
     relay_init_error: list[str] = []
     init_done = threading.Event()
-    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None, "delegation_watcher": None, "job_results": None, "mission_watcher": None, "mission_sweeper": None}
+    cleanup_state: dict[str, object] = {"sync_rt": None, "user_rt": None, "ticker_stop": None, "hub_clients": [], "a2a_dispatcher": None, "delegation_watcher": None, "job_results": None, "mission_watcher": None}
 
     def _cleanup_init() -> None:
         try:
@@ -547,14 +550,6 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             except Exception:
                 log.exception("mission watcher shutdown failed")
             cleanup_state["mission_watcher"] = None
-        mission_sweeper = cleanup_state.get("mission_sweeper")
-        if mission_sweeper is not None:
-            try:
-                mission_sweeper.stop()  # type: ignore[attr-defined]
-            except Exception:
-                log.exception("mission sweeper shutdown failed")
-            cleanup_state["mission_sweeper"] = None
-
     def _background_init() -> None:
         try:
             try:
@@ -809,25 +804,15 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 log.warning("delegation event watcher unavailable: %s", exc)
 
             # Mission projection visibility has the same cross-process gap:
-            # detached supervisors distill into SQLite, but only this serve
-            # process owns the in-memory SSE bus. Scan all host workspaces
-            # dynamically so post-boot workspaces join without a restart.
+            # detached processes can write mission rows into SQLite, but only
+            # this serve process owns the in-memory SSE bus. Scan all host
+            # workspaces dynamically so post-boot workspaces join.
             try:
                 from .mission_watch import start_mission_event_watcher
 
                 cleanup_state["mission_watcher"] = start_mission_event_watcher(Workspace.list_all)
             except Exception as exc:  # noqa: BLE001 - SSE visibility never blocks serve
                 log.warning("mission event watcher unavailable: %s", exc)
-
-            # Mission lifecycle automation is periodic but independent of the
-            # harness schedule ticker: auto-archive must also run when routines
-            # are disabled. The provider is dynamic so post-boot workspaces join.
-            try:
-                from .mission_distiller import start_mission_sweeper
-
-                cleanup_state["mission_sweeper"] = start_mission_sweeper(Workspace.list_all)
-            except Exception as exc:  # noqa: BLE001 - lifecycle sweeping never blocks serve
-                log.warning("mission sweeper unavailable: %s", exc)
 
             # Backfill owner-fleet user sync for devices paired before the
             # relay-side first-pairing activation existed. This is metadata
@@ -956,6 +941,12 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             waiting.set_local_api(**local)
             recover_on_boot(host, **local)
             cleanup_state["job_results"] = ResultDelivery(host, **local).start()
+            try:
+                from . import peers
+
+                cleanup_state["peer_sync"] = peers.start_sync_loop(host)
+            except Exception as exc:  # noqa: BLE001 - peer sharing must never kill serve
+                log.warning("peer sync loop unavailable: %s", exc)
         except BaseException as exc:  # noqa: BLE001 - loud warming failure
             init_error.append(exc)
             log.exception("klanker serve background init failed; relay stays warming")

@@ -409,7 +409,6 @@ def add_routine(
     chat_target: str = "",
     ws: "Workspace | None" = None,
     scope: str = "workspace",
-    mission_id: str = "",
     specialist_id: str = "",
     watch: str = "",
     session: str = "",
@@ -461,8 +460,6 @@ def add_routine(
         manifest["workspace"] = ws.id
     elif (workspace or "").strip():
         manifest["workspace"] = workspace.strip()
-    if (mission_id or "").strip():
-        manifest["mission_id"] = str(mission_id).strip()
     if (specialist_id or "").strip():
         manifest["specialist_id"] = str(specialist_id).strip()
     for key, value in (("provider", provider), ("model", model)):
@@ -1509,81 +1506,35 @@ def _routine_job_ids(job: dict[str, Any], minute: str) -> tuple[str, str]:
     return f"routine-{slug}-{_safe_minute(minute)}", trigger_id
 
 
-def _routine_mission_link(ws: "Workspace | None", job: dict[str, Any], job_run_id: str) -> str:
-    """Attach one concrete routine-fire job to its mission and return the id."""
-    if ws is None:
-        return ""
-    conn = None
-    try:
-        from agents_store import mission_store
-        from agents_store.db import connect
-
-        from . import mission_router
-        from .store_domains import ensure_domains
-
-        store_db = getattr(ws, "store_db", "")
-        if not store_db:
-            ws_dir = getattr(ws, "dir", "")
-            if not ws_dir:
-                return ""
-            store_db = Path(ws_dir) / "store.db"
-        conn = connect(Path(store_db), check_same_thread=False)
-        ensure_domains(conn)
-        explicit = str(job.get("mission_id") or "").strip()
-        if explicit:
-            mission = mission_store.get_mission(conn, explicit)
-            if mission is None:
-                raise ValueError(f"mission not found: {explicit}")
-            mission_router.attach_ref(conn, explicit, job_run_id, kind="task", actor="routine")
-            mission_id = explicit
-        else:
-            routed = mission_router.route_event(
-                conn, ws, text=str(job.get("prompt") or job.get("name") or "routine"),
-                task_ref=job_run_id, record=False, actor="routine")
-            mission_id = str(routed.get("mission_id") or "")
-        specialist_id = _routine_specialist_id(job)
-        if mission_id and specialist_id:
-            mission_store.add_participant(conn, mission_id, specialist_id, actor="routine")
-        return mission_id
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:  # noqa: BLE001
-                pass
-
-
 def _routine_open_job(
     ws: "Workspace | None",
     job: dict[str, Any],
     minute: str,
-) -> tuple[str, str, str]:
+) -> tuple[str, str]:
     """Register one concrete visible job for this trigger fire."""
     if ws is None:
-        return "", "", ""
+        return "", ""
     job_run_id, trigger_id = _routine_job_ids(job, minute)
-    mission_id = _routine_mission_link(ws, job, job_run_id)
     try:
         from .jobs import current_pid, job_title, register_job
 
         specialist_id = _routine_specialist_id(job)
         register_job(
-            ws, job_run_id, mission_id=mission_id, specialist_id=specialist_id,
+            ws, job_run_id, specialist_id=specialist_id,
             title=job_title(str(job.get("prompt") or job.get("name") or "routine"),
                             fallback=f"routine {job.get('name') or job_run_id}"),
             trigger_id=trigger_id, persona=specialist_id,
             session_id=str(job.get("session") or job_run_id),
             mode="background", status="running", pid=current_pid())
-    except Exception as exc:  # noqa: BLE001 - mission link exists; visibility failure is logged inside jobs.py
+    except Exception as exc:  # noqa: BLE001 - visibility failure is logged inside jobs.py
         log.warning("routine job registration failed for %s: %s", job_run_id, exc)
-    return job_run_id, mission_id, trigger_id
+    return job_run_id, trigger_id
 
 
 def _routine_close_job(
     ws: "Workspace | None",
     *,
     job_run_id: str,
-    mission_id: str,
     trigger_id: str,
     minute: str,
     status: str,
@@ -1591,7 +1542,7 @@ def _routine_close_job(
     error: str = "",
     exit_code: int | None = 0,
 ) -> None:
-    """Terminal job projection plus best-effort mission distillation."""
+    """Terminal job projection for one routine fire."""
     if not job_run_id or ws is None:
         return
     terminal = "done" if status == "done" else "failed"
@@ -1607,29 +1558,6 @@ def _routine_close_job(
             })
     except Exception:  # noqa: BLE001 - visibility never masks the routine result
         pass
-    if not mission_id:
-        return
-    conn = None
-    try:
-        from agents_store.db import connect
-
-        from . import mission_distiller
-        from .store_domains import ensure_domains
-
-        conn = connect(Path(getattr(ws, "store_db", None) or Path(getattr(ws, "dir", ".")) / "store.db"), check_same_thread=False)
-        ensure_domains(conn)
-        mission_distiller.distill_task_transition(
-            conn, ws, mission_id=mission_id, task_id=job_run_id,
-            status=terminal, summary=summary[:200], actor="routine",
-            auto_close=False)
-    except Exception:  # noqa: BLE001 - distillation never masks the routine result
-        log.debug("routine mission distillation failed for %s", job_run_id, exc_info=True)
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:  # noqa: BLE001
-                pass
 
 
 def perform_routine(
@@ -1805,20 +1733,19 @@ def perform_routine(
         release_minute(path, minute)
 
     try:
-        job_run_id, job_mission_id, job_trigger_id = _routine_open_job(ws, job, minute)
+        job_run_id, job_trigger_id = _routine_open_job(ws, job, minute)
     except Exception:
         _release()
         raise
     job_context = {
         "job_id": job_run_id,
-        "mission_id": job_mission_id,
         "trigger_id": job_trigger_id,
     }
 
     def _close_visible_job(status: str, summary: str, *, error: str = "",
                            exit_code: int | None = 0) -> None:
         _routine_close_job(
-            ws, job_run_id=job_run_id, mission_id=job_mission_id,
+            ws, job_run_id=job_run_id,
             trigger_id=job_trigger_id, minute=minute, status=status,
             summary=summary, error=error, exit_code=exit_code)
 
@@ -2174,7 +2101,6 @@ def dispatch(args: argparse.Namespace) -> int:
                 workspace=getattr(args, "workspace", "") or "",
                 chat_target=getattr(args, "chat_target", "") or "",
                 scope=getattr(args, "scope", "workspace") or "workspace",
-                mission_id=getattr(args, "mission_id", "") or "",
                 specialist_id=getattr(args, "specialist_id", "") or "",
             )
             print(json.dumps(row, indent=2, ensure_ascii=False))

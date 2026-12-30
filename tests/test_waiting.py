@@ -71,14 +71,10 @@ def call(h, method):
 def quiet_runtime(monkeypatch):
     import agents_relay.notifications as notifications
     import agents_relay.web as relay_web
-    from klanker import mission_router
-
-    mission_router.reset_turn_chains()
     monkeypatch.setattr(notifications, "emit_notification", lambda *a, **k: {})
     monkeypatch.setattr(notifications, "resolve_by_ref", lambda *a, **k: None)
     monkeypatch.setattr(relay_web, "active_sessions", lambda: [], raising=False)
     yield
-    mission_router.reset_turn_chains()
 
 
 def _line(ts, role, content, session="s1", **metadata):

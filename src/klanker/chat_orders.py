@@ -12,6 +12,7 @@ from typing import Any
 log = logging.getLogger("klanker.chat_orders")
 
 _GIVE_UP_SEC = 24 * 3600.0
+_SERVER_ERROR_SEC = 120.0
 
 
 def mint_session_id() -> str:
@@ -92,7 +93,8 @@ def build_order(home_ws, home_session: str, *, text: str, session: str, workspac
 
 
 def queue_chat(home_ws, home_session: str, target_ws, *, text: str, session: str,
-               title: str = "", action: str = "create", user_id: str = "") -> dict[str, Any]:
+               title: str = "", action: str = "create", user_id: str = "",
+               mission_id: str = "") -> dict[str, Any]:
     """Queue a chat order and leave only its route card in the home chat."""
     from agents_relay.workspaces import set_session_title
 
@@ -109,6 +111,8 @@ def queue_chat(home_ws, home_session: str, target_ws, *, text: str, session: str
         workspace=str(target_ws.id),
         user_id=user_id,
     )
+    if mission_id:
+        order["mission_id"] = str(mission_id)
     add(home_ws, order)
     record_route_card(
         home_ws,
@@ -130,9 +134,8 @@ def _record_failed_start(ws, order: dict[str, Any], status: int) -> None:
     from agents_traces.assemble import record_message
     from agents_traces.store import TraceStore
 
-    from .orchestrator_home import home_session_id
-
-    session = str(order.get("_home_session") or "") or home_session_id(str(order.get("user_id") or ""))
+    # Ordered in Klanker's chat: it is told there. Else the chat itself says it.
+    session = str(order.get("_home_session") or order.get("session") or "")
     try:
         record_message(
             session,
@@ -148,6 +151,30 @@ def _record_failed_start(ws, order: dict[str, Any], status: int) -> None:
         )
     except Exception:  # noqa: BLE001 - the dropped order is already loud in the log
         log.exception("failed chat start for %s could not be recorded", order.get("session"))
+
+
+def _note_mission_started(host, order: dict[str, Any]) -> None:
+    mission_id = str(order.get("mission_id") or "").strip()
+    workspace = str(order.get("workspace") or "").strip()
+    if not mission_id or not workspace:
+        return
+    try:
+        from agents_store.db import connect
+
+        from .peers import note_mission_person
+        from .store_domains import ensure_domains
+
+        matches = [ws for ws in host.list_workspaces() if str(ws.id) == workspace]
+        if not matches:
+            return
+        conn = connect(matches[0].dir / "store.db", check_same_thread=False)
+        try:
+            ensure_domains(conn)
+            note_mission_person(host, conn, mission_id)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - a delivered chat must not fail on this note
+        log.debug("mission owner note failed", exc_info=True)
 
 
 def deliver_due(host, send) -> int:
@@ -169,10 +196,13 @@ def deliver_due(host, send) -> int:
             status = int(send(order, text) or 0)
             if status == 200:
                 started += 1
+                _note_mission_started(host, order)
                 path.unlink(missing_ok=True)
                 continue
             age = time.time() - float(order.get("created_at") or 0)
             if status in (0, 409, 503) and age < _GIVE_UP_SEC:
+                continue
+            if status >= 500 and age < _SERVER_ERROR_SEC:
                 continue
             log.error("chat order for %s refused: HTTP %s", order.get("session"), status)
             path.unlink(missing_ok=True)

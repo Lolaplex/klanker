@@ -45,7 +45,7 @@ def _team(ws, members=("ada", "ben"), *, lead="ada", limit=12, tid="crew"):
     (pdir / "persona.json").write_text(json.dumps({
         "id": tid,
         "name": "Crew",
-        "role": "team",
+        "role": "specialist",
         "system_append": "Answer together, briefly.",
         "team": {"members": list(members), "lead": lead, "limit": limit},
     }), encoding="utf-8")
@@ -319,7 +319,7 @@ def test_team_persona_post_route_validates_and_keeps_team_object(host, ws, monke
     h = _FakeHandler({
         "id": "crew2",
         "name": "Crew Two",
-        "role": "team",
+        "role": "specialist",
         "system_append": "Work as one.",
         "team": {"members": ["ada", "ben"], "lead": "ada", "limit": 3},
     })
@@ -343,7 +343,7 @@ def test_team_persona_post_route_refuses_a_bad_limit(host, ws, monkeypatch):
     monkeypatch.setattr(mgmt, "_resolve_ws", lambda ref: ws)
     h = _FakeHandler({
         "id": "badcrew",
-        "role": "team",
+        "role": "specialist",
         "team": {"members": ["ada", "ben"], "lead": "ada", "limit": 99},
     })
     assert teams.persona_route(h, "POST", "/v1/workspaces/w1/personas", {}) is True
@@ -378,3 +378,22 @@ def test_builtin_rows_are_marked_and_teams_are_not_specialists(host, ws):
     helper = next(row for row in rows if row["id"] == "helper")
     assert helper["builtin"] is True
     assert all(row["id"] != "crew" for row in rows)
+
+
+def test_a_team_stays_a_team_when_the_start_cleans_up_agent_roles(host):
+    from agents_workspace.userplane import ensure_specialist_roles
+
+    ws = host.workspace("w1")
+    tid = _team(ws)
+    ensure_specialist_roles(ws)
+    row = teams.load(ws, tid)
+    assert row and teams.valid(row, ws) == ""
+    assert teams.load(ws, "ada") is None
+
+
+def test_a_team_that_can_not_start_says_so_in_its_own_chat(host, ws):
+    session = teams.start(host, ws, _team(ws), "build it")["session"]
+    assert chat_orders.deliver_due(host, lambda *_a: 400) == 0
+    said = [event for event in TraceStore(traces_dir=ws.traces).iter_events()
+            if "could not be started" in str((event.metadata or {}).get("content"))]
+    assert [event.session for event in said] == [session]

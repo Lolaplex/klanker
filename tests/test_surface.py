@@ -15,7 +15,6 @@ from klanker.surface import (
     _HARD_RULES_MAX_CHARS,
     apply_patch,
     check_surface,
-    parse_check_md,
     parse_skill_frontmatter,
     quarantined_paths,
     read_surface,
@@ -241,7 +240,7 @@ def test_blocked_symlink_is_error_not_content(tmp_path):
 
 
 def topic_context() -> str:
-    return "## Inputs\n\nx\n\n## Process\n\nx\n\n## Outputs\n\nx\n\n## Check\n\nx\n"
+    return "# topic note\n"
 
 
 def topics_spec():
@@ -276,71 +275,6 @@ def test_topics_domain_is_workspace_only_and_md_depth_limited(tmp_path):
     assert validate_write(
         "topics/alpha/01_capture/note.txt", "plain", WORKSPACE_SURFACE
     )[0].code == "unsupported_domain_path"
-
-
-def test_topic_context_required_sections_pass_and_fail(tmp_path):
-    rel = "topics/alpha/01_capture/CONTEXT.md"
-    write(tmp_path / rel, topic_context())
-    assert not [
-        issue for issue in validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
-        if issue.code == "topic_context_missing_sections"
-    ]
-
-    write(tmp_path / rel, "## Inputs\n\n## Process\n")
-    issues = validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
-    missing = [issue for issue in issues if issue.code == "topic_context_missing_sections"]
-    assert len(missing) == 1
-    assert "outputs" in missing[0].message
-    assert "check" in missing[0].message
-
-    write(tmp_path / rel, "## Inputs:\n\n## Process ##\n\n## Outputs\n\n## Check\n")
-    assert not [
-        issue for issue in validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
-        if issue.code == "topic_context_missing_sections"
-    ]
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("pass\n", ("pass", "")),
-        ("\n  PASS  \n", ("pass", "")),
-        ("fail: oracle mismatch\n", ("fail", "oracle mismatch")),
-        ("FAIL:   oracle mismatch  \n", ("fail", "oracle mismatch")),
-        ("", ("invalid", "check.md is empty")),
-        ("fail:\n", ("invalid", "fail: requires a non-empty reason")),
-        ("unknown\n", ("invalid", "check.md must be 'pass' or 'fail: <reason>'")),
-    ],
-)
-def test_parse_check_md_formats(text, expected):
-    assert parse_check_md(text) == expected
-
-
-def test_topic_check_validation_and_stage_names(tmp_path):
-    rel = "topics/alpha/01_capture/check.md"
-    write(tmp_path / rel, "pass\n")
-    assert not [
-        issue for issue in validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
-        if issue.code == "topic_check_invalid"
-    ]
-
-    write(tmp_path / rel, "fail: measured mismatch\n")
-    assert not [
-        issue for issue in validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE)
-        if issue.code == "topic_check_invalid"
-    ]
-
-    write(tmp_path / rel, "sometimes\n")
-    assert "topic_check_invalid" in codes(
-        validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE))
-
-    write(tmp_path / "topics" / "alpha" / "badstage" / "check.md", "pass\n")
-    assert "topic_invalid_stage_name" in codes(
-        validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE))
-
-    write(tmp_path / "topics" / "root.md", "pass\n")
-    assert "topic_invalid_path" in codes(
-        validate_surface(read_surface(tmp_path, WORKSPACE_SURFACE), WORKSPACE_SURFACE))
 
 
 def test_apply_patch_omitted_entries_are_inherited(tmp_path):
@@ -400,19 +334,19 @@ def test_apply_patch_privacy_wall_rejection_writes_nothing(tmp_path):
 
 
 def test_apply_patch_invalid_file_rolls_back_entire_batch(tmp_path):
-    valid_rel = "topics/alpha/01_capture/CONTEXT.md"
-    invalid_rel = "topics/alpha/01_capture/check.md"
+    valid_rel = "rules/HARD.md"
+    invalid_rel = "schedules/bad.json"
     result = apply_patch(
         tmp_path,
         WORKSPACE_SURFACE,
         {
-            valid_rel: topic_context(),
-            invalid_rel: "not-a-valid-check\n",
+            valid_rel: "- one\n",
+            invalid_rel: "{bad\n",
         },
     )
 
     assert result.ok is False
-    assert "topic_check_invalid" in codes(result.issues)
+    assert "invalid_json" in codes(result.issues)
     assert result.applied == ()
     assert result.deleted == ()
     assert result.hash_after == result.hash_before

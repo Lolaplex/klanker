@@ -1,4 +1,4 @@
-"""Operator HTTP surface for the mission project layer (klanker MISSION-2).
+"""Operator HTTP surface for user-curated missions.
 
 Routes:
 
@@ -7,9 +7,6 @@ Routes:
 - ``GET  /v1/missions/home`` — the home chat: ``{"workspace", "session_id"}``
 - ``GET  /v1/missions/<id>`` — one mission projection
 - ``PATCH /v1/missions/<id>`` — manual meta edit (+ optional lock flips)
-- ``POST /v1/missions/<id>/merge`` — ``{"target_id": "..."}``
-- ``POST /v1/missions/<id>/split`` — ``{"link_ids": [...], "title": "..."}``
-- ``POST /v1/missions/<id>/move-link`` — ``{"link_id": "...", "target_id": "..."}``
 - ``POST /v1/missions/<id>/dismiss``
 
 Missions live in the per-workspace store; the id lookup scans host
@@ -17,18 +14,6 @@ workspaces, so a mission id is resolvable without knowing its workspace.
 Every mutation emits ``mission.updated`` best-effort. Auth is the shared
 operator edge: device tokens never reach this surface, and no client-
 supplied identity claim is ever trusted.
-
-``POST /v1/missions/route`` normally resolves one explicit workspace id.
-The reserved value ``workspace="auto"`` first runs the workspace-spanning
-picker: exact private names, quick-reply context, mission-topic evidence,
-single-private workspace, then strict-JSON LLM triage. Shared workspaces
-are catalogued for the operator but never opened or auto-selected; when
-routing evidence is insufficient the route answers ``action="ask"`` with
-workspace candidates instead of guessing. A real workspace whose id is
-literally ``auto`` is not supported. If the selected workspace differs
-from the caller's ``current`` workspace and the per-workspace router would
-keep a non-empty input inline, the input is promoted to a fresh mission in
-the target workspace (``cross-workspace-create``) rather than dropped.
 """
 from __future__ import annotations
 
@@ -39,17 +24,10 @@ from typing import Any
 from agents_store import mission_store
 from agents_store.db import connect
 
-from .mission_distiller import emit_current_mission_changed
-from .orchestrator_home import home_session_id, home_workspace, record_route
+from .mission_watch import emit_current_mission_changed
+from .orchestrator_home import home_session_id, home_workspace
 from .ownership import owner_uid
-from .mission_router import (
-    _create_orchestrator_mission,
-    _orch_result,
-    primary_session_for_mission,
-    route_orchestrator_input,
-)
 from .store_domains import ensure_domains
-from .workspace_router import pick_workspace, workspace_index
 
 log = logging.getLogger(__name__)
 
@@ -98,8 +76,18 @@ def _workspaces(host, wanted: str = "") -> list:
 def _with_workspace(ws, mission: dict) -> dict:
     row = dict(mission)
     row["workspace"] = str(ws.id)
-    row["primary_session"] = primary_session_for_mission(mission)
+    row["primary_session"] = _primary_session(mission)
     return row
+
+
+def _primary_session(mission: dict) -> str:
+    """First linked ``thread`` ref for one mission, or ``""``."""
+    for link in (mission or {}).get("links") or []:
+        if str(link.get("kind") or "") == "thread":
+            ref = str(link.get("ref") or "").strip()
+            if ref:
+                return ref
+    return ""
 
 
 def _find_mission(host, mission_id: str):
@@ -288,145 +276,22 @@ def _post_action(h: Any, mission_id: str, action: str) -> None:
         h.send_error(404, f"mission not found: {mission_id}")
         return
     try:
+        if action != "dismiss":
+            h.send_error(404, "unknown mission action")
+            return
         try:
-            if action == "merge":
-                target = str(body.get("target_id") or body.get("target") or "").strip()
-                if not target:
-                    h.send_error(400, "target_id is required")
-                    return
-                result = mission_store.merge_missions(conn, mission_id, target, actor="mission-http")
-            elif action == "split":
-                link_ids = body.get("link_ids")
-                title = str(body.get("title") or "").strip()
-                if not isinstance(link_ids, list) or not link_ids:
-                    h.send_error(400, "link_ids must be a non-empty list")
-                    return
-                if not title:
-                    h.send_error(400, "title is required")
-                    return
-                result = mission_store.split_mission(conn, mission_id, link_ids, title, actor="mission-http")
-            elif action == "move-link":
-                link_id = str(body.get("link_id") or "").strip()
-                target = str(body.get("target_id") or body.get("target") or "").strip()
-                if not link_id:
-                    h.send_error(400, "link_id is required")
-                    return
-                if not target:
-                    h.send_error(400, "target_id is required")
-                    return
-                result = mission_store.move_link(conn, link_id, mission_id, target, actor="mission-http")
-            elif action == "dismiss":
-                result = mission_store.dismiss_mission(conn, mission_id, actor="mission-http")
-            else:
-                h.send_error(404, "unknown mission action")
-                return
+            result = mission_store.dismiss_mission(conn, mission_id, actor="mission-http")
         except (mission_store.MissionError, ValueError) as exc:
             _error(h, exc)
             return
         emit_current_mission_changed(conn, str(ws.id), mission["mission_id"], reason=action)
-        affected = {
-            "merge": str(result.get("target") or ""),
-            "split": str(result.get("mission_id") or ""),
-            "move-link": str(result.get("to") or ""),
-        }
-        other = affected.get(action) or ""
-        if other:
-            emit_current_mission_changed(conn, str(ws.id), other, reason=action)
         h._write_json({"ok": True, "result": result}, 200)
     finally:
         conn.close()
 
 
-def _route_input(h: Any) -> None:
-    """Route one pre-turn input, optionally across the workspace catalog."""
-    body = _read_required_json(h)
-    if body is None:
-        return
-    if "text" not in body:
-        h.send_error(400, "text is required")
-        return
-    text = str(body.get("text") or "")
-    current = str(body.get("current") or "")
-    workspace_id = str(body.get("workspace") or "default").strip() or "default"
-    host = _host()
-    if workspace_id == "auto":
-        rows = _workspaces(host)
-        index = workspace_index(host, rows, _open_store)
-        picked = pick_workspace(
-            index,
-            text=text,
-            current=current,
-            has_attachments=bool(body.get("has_attachments", False)),
-            provider=str(body.get("provider") or ""),
-            model=str(body.get("model") or ""),
-            use_llm=bool(body.get("use_llm", True)),
-            open_store=_open_store,
-        )
-        picked_id = str(picked.get("workspace") or "")
-        if not picked_id:
-            h._write_json({
-                "action": "ask",
-                "mission_id": None,
-                "mission_title": "",
-                "session_id": "",
-                "workspace": "",
-                "reason": str(picked.get("reason") or "unclear"),
-                "via": "heuristic",
-                "candidates": [
-                    {"id": str(row.get("id") or ""),
-                     "label": str(row.get("label") or ""),
-                     "shared": bool(row.get("shared"))}
-                    for row in index
-                ],
-            }, 200)
-            return
-        matches = [row["ws"] for row in index if str(row.get("id") or "") == picked_id]
-        if not matches:
-            h.send_error(404, f"workspace not found: {picked_id}")
-            return
-    else:
-        matches = _workspaces(host, workspace_id)
-        if not matches:
-            h.send_error(404, f"workspace not found: {workspace_id}")
-            return
-    ws = matches[0]
-    conn = None
-    try:
-        conn = _open_store(ws)
-        result = route_orchestrator_input(
-            conn,
-            ws,
-            text=text,
-            has_attachments=bool(body.get("has_attachments", False)),
-            provider=str(body.get("provider") or ""),
-            model=str(body.get("model") or ""),
-            use_llm=bool(body.get("use_llm", True)),
-            actor="orchestrator",
-        )
-        if str(result.get("action") or "") == "inline" and current \
-                and str(ws.id) != current and text.strip():
-            created = _create_orchestrator_mission(conn, str(ws.id), text, actor="orchestrator")
-            result = _orch_result(
-                "create", created["mission_id"], created["mission_title"],
-                created["session_id"], "cross-workspace-create", str(result.get("via") or "fallback"),
-            )
-        result["workspace"] = str(ws.id)
-        if body.get("from_home") and str(result.get("action") or "") in ("attach", "create"):
-            home = home_workspace(host)
-            uid = str(owner_uid(host, create=False) or "")
-            record_route(home, home_session_id(uid), text, result,
-                         label=str(getattr(ws, "label", "") or ""), user_id=uid)
-        h._write_json(result, 200)
-    finally:
-        if conn is not None:
-            conn.close()
-
-
 def _dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
     parts = _parts(path)
-    if method == "POST" and parts[-3:] == ["v1", "missions", "route"]:
-        _route_input(h)
-        return True
     if len(parts) == 3:
         if method == "GET":
             _list(h, query)
@@ -456,7 +321,7 @@ def _dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
         else:
             h.send_error(405, "method not allowed")
         return True
-    if len(parts) == 5 and method == "POST" and parts[4] in ("merge", "split", "move-link", "dismiss"):
+    if len(parts) == 5 and method == "POST" and parts[4] == "dismiss":
         _post_action(h, mission_id, parts[4])
         return True
     h.send_error(404, "unknown mission route")

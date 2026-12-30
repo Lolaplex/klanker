@@ -1,33 +1,34 @@
 # Orchestration
 
-One lead per topic, workers below it, one entry layer above it. Code is the truth; this page says what belongs where and why.
+One lead per chat, workers below it, one entry layer above it. Code is the truth; this page says what belongs where and why.
 
 ## Shape
 
 ```
 you
- └─ Orchestrator (home session)     router first, then the same lead engine
-     └─ Topic main chat = lead      one per topic, keeps the context
+ └─ Orchestrator (home session)     starts and continues workspace chats explicitly
+     └─ workspace chat = lead       one chat belongs to one workspace
          ├─ job → specialist        own session, only its brief
          └─ job → specialist  ──ask──▶ another specialist (short question)
 ```
 
 - **Lead.** Every ordinary chat turn is a lead turn (`AGENTS_ORCHESTRATOR_MODE=lead`). It has all tools, does small work itself and hands out the rest.
 - **External agents.** An agent over ACP (Devin, Claude Code) never sees our system prompt. `klanker.turn.prepare` sets its turn up, the relay sends the rules and the role text once per agent session, and the tool server offers `specialist_delegate` to a lead only.
-- **Topic.** A topic has one main chat: the first `thread` link of the mission. More chats are possible, never needed.
-- **Home.** The home session is an ordinary lead session with the router in front. A routed message leaves a `[route]` line at home and runs in the topic's main chat. There is no second engine.
+- **Workspace chat.** A chat belongs to a workspace. The home turn does not sort messages into topics by itself; it uses `workspace.list`, `chat.start` and `chat.continue` (`src/klanker/workspace_tool.py`) to place work explicitly.
+- **Home.** The home session is an ordinary lead session with workspace tools. A started or continued chat leaves a `[route]` card at home and runs in its own workspace chat. There is no second engine.
+- **Goal and later.** The workspace goal and "later" items are manually created missions (`auto_managed=False`). They are operator curation, not automatic grouping input for chats or jobs.
 - **Job.** One delegated brief: a signed A2A message, a supervisor process, a job manifest `relay/runs/<task_id>/meta.json`, and the session `a2a-<task_id>`.
 
 ## Loop
 
 1. The lead calls `specialist.delegate` (or `job.dispatch` without a role) and ends its turn. Nobody waits.
 2. The specialist works in its own session. Model and effort come from the call, else from the specialist, else from the lead's turn.
-3. When no job of that chat is open any more, the host that dispatched them starts one lead turn with all results (`[job-results]`, `job_results.py`).
+3. When no job of that ordering chat is open any more, the host that dispatched them starts one lead turn with all results (`[job-results]`, `job_results.py`).
 4. The lead checks the results against the request. If something is missing it continues the **same** job (`continue_task`): same session, same memory. Otherwise it answers.
 
-A topic with its own chat is never closed by finished jobs. The lead or you decide when it is done.
+`relay/runs/<task_id>/origin.json` marks a result that is not delivered yet. It is host-local, so exactly one computer wakes the lead, and it survives a restart. The wave count rides in that origin card, so automatic rounds are counted per ordering chat.
 
-`relay/runs/<task_id>/origin.json` marks a result that is not delivered yet. It is host-local, so exactly one computer wakes the lead, and it survives a restart.
+A job needs no mission. Old job manifests may still carry `mission_id`; they remain readable and listable, but new delegation does not create missions or use them for grouping. Delegation lifecycle events keep the `mission_id` key; it is empty unless the job was explicitly linked to an existing mission or continues a legacy mission job.
 
 ## Who may talk to whom
 
@@ -42,7 +43,7 @@ Work and results go through the lead only, so one place owns the plan, the cost 
 
 Refusals are loud and tell the model what to do instead.
 
-- `KLANKER_MAX_TOPIC_JOBS` (6): open jobs per topic.
+- `KLANKER_MAX_CHAT_JOBS` (6): open jobs per ordering chat.
 - `KLANKER_MAX_JOB_ROUNDS` (5): rounds with one specialist in one job conversation.
 - `KLANKER_MAX_LEAD_WAVES` (8): automatic lead turns in a row without a message from you.
 
@@ -52,7 +53,7 @@ Refusals are loud and tell the model what to do instead.
 
 Built in are `helper` (one-off work), `researcher` (finds things out, changes nothing) and `reviewer` (checks results). They are introduced once per workspace; a deleted one stays deleted.
 
-A role gets better with use. A report may end with up to three `LEARNED: ...` lines. They go into the role's `learned.md` in that workspace and into its next brief. Every first brief also carries the topic: its goal, what is already done and who else is working on it.
+A role gets better with use. A report may end with up to three `LEARNED: ...` lines. They go into the role's `learned.md` in that workspace and into its next brief.
 
 ## Approval
 

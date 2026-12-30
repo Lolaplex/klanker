@@ -1,6 +1,7 @@
 """Team personas in one ordinary chat.
 
-A team is a workspace persona with ``role: team``.  The chat itself stays an
+A team is a workspace persona with a ``team`` object. Its role says nothing:
+every start sets the role of all personas to ``specialist``.  The chat itself stays an
 ordinary web session; ``session:team`` binds it to the team and chat orders
 pass the word from one speaker to the next.
 """
@@ -74,7 +75,7 @@ def load(ws, team_id: str) -> dict[str, Any] | None:
     if not pid or "/" in pid or "\\" in pid or ".." in pid:
         return None
     row = _persona(ws, pid)
-    if not isinstance(row, dict) or str(row.get("role") or "") != "team":
+    if not isinstance(row, dict) or not isinstance(row.get("team"), dict):
         return None
     return row
 
@@ -97,9 +98,7 @@ def _persona(ws, pid: str) -> dict[str, Any] | None:
 
 def valid(manifest: dict[str, Any], ws=None) -> str:
     """Error text for a bad team manifest, ``""`` for a valid one."""
-    if not isinstance(manifest, dict) or str(manifest.get("role") or "") != "team":
-        return 'a team manifest needs role "team"'
-    team = manifest.get("team")
+    team = manifest.get("team") if isinstance(manifest, dict) else None
     if not isinstance(team, dict):
         return 'a team manifest needs a "team" object'
     members = team.get("members")
@@ -420,7 +419,7 @@ def persona_route(h, method: str, path: str, query: dict[str, str]) -> bool:
     final = dict(existing or {})
     final.update(body)
     final["id"] = pid
-    if str(final.get("role") or "") != "team":
+    if final.get("team") is None:
         return False
     try:
         from agents_relay.http_adapter import _check_secret

@@ -63,6 +63,7 @@ KLANKER_ATTRS = {
     "user_ws:deleted_at": ("text", "one"),
     "user_ws:lifecycle_epoch": ("int", "one"),
     "user_ws:origin_host_id": ("text", "one"),
+    "mission:who": ("text", "one"),
 }
 ALL_ATTRS = {**_impl.ALL_ATTRS, **MAIN_CLIENT_ATTRS, **KLANKER_ATTRS}
 

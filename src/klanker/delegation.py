@@ -9,7 +9,9 @@ background run and emits the delegation lifecycle:
   or the privacy gate refused the dispatch (nothing was ever started)
 - ``delegation.done`` / ``delegation.failed`` — terminal run state
 
-Every event carries ``{mission_id, task_id, specialist, summary}``.
+Every event carries ``{mission_id, task_id, specialist, summary}``;
+``mission_id`` is empty unless the job was explicitly linked to an existing
+mission or continues a legacy mission job.
 
 Strict privacy invariant: a specialist run in a shared workspace receives
 only the explicit brief plus workspace context — the spawned environment
@@ -83,7 +85,7 @@ def _emit(kind: str, ws_id: str, *, mission_id: str, task_id: str,
     try:
         from agents_relay import events as relay_events
 
-        relay_events.emit_delegation_event(
+        relay_events.emit_event(
             kind,
             {"mission_id": str(mission_id), "task_id": str(task_id),
              "specialist": str(specialist), "summary": str(summary), **extra},
@@ -174,11 +176,11 @@ def _coerce_result(res: Any) -> tuple[str, int]:
 def finalize_delegation(conn, ws, *, mission_id: str, task_id: str,
                         specialist: str, state: str, reply: str = "",
                         message_id: str = "", tokens: int = 0) -> dict:
-    """Emit and distill one terminal delegation outcome exactly here.
+    """Emit one terminal delegation outcome exactly here.
 
     HTTP/in-process supervision and the detached supervisor share this final
-    step so their observable lifecycle cannot diverge. Both operations are
-    deliberately best-effort: the signed claim row remains the authority.
+    step so their observable lifecycle cannot diverge. The signed claim row
+    remains the authority; job visibility is deliberately best-effort.
     """
     ws_id = str(getattr(ws, "id", "") or "")
     status = str(state or "") if str(state or "") in ("done", "canceled") else "failed"
@@ -204,15 +206,6 @@ def finalize_delegation(conn, ws, *, mission_id: str, task_id: str,
             })
     except Exception:  # noqa: BLE001 - job visibility never masks the outcome
         pass
-    try:
-        from . import mission_distiller
-
-        mission_distiller.distill_task_transition(
-            conn, ws, mission_id=mission_id, task_id=task_id,
-            status=status, summary=summary, actor="delegation")
-    except Exception:  # noqa: BLE001 - distillation never fails the run
-        pass
-    # Last, so whoever reacts to it finds the topic already up to date.
     _emit(kind, ws_id, mission_id=mission_id, task_id=task_id,
           specialist=specialist, summary=summary, message_id=message_id)
     return {"status": status, "summary": summary,
@@ -462,15 +455,13 @@ def delegate_task(
     """
     from agents_store import mission_store
 
-    from . import mission_router
-
     ws_id = str(getattr(ws, "id", "") or "")
     specialist = str(specialist or "").strip()
     brief = str(task_brief or "").strip()
     task_id = str(task_id or "").strip() or f"task-{uuid.uuid4().hex[:16]}"
     if not brief:
         raise DelegationError(400, "task_brief is required")
-    from . import job_results, orchestrator_home, staff
+    from . import job_results, staff
     from .jobs import TERMINAL_JOB_STATUSES, job_title, progress_job, register_job, supervisor_for
 
     supervisor = supervisor_for(ws)
@@ -498,40 +489,30 @@ def delegate_task(
         raise DelegationError(400, "specialist is required")
     staff.ensure_builtin(ws, specialist)
     request = job_results.running_request(origin_ws or ws, origin_session)
+    if not request and origin_session:
+        # Direct dispatch API callers still get return-to-chat delivery: the
+        # origin card only needs the ordering chat and workspace. Live-turn
+        # requests contribute provider/model/persona when they exist.
+        request = {
+            "session": origin_session,
+            "workspace": str(getattr(origin_ws or ws, "id", "") or ""),
+        }
     if job_results.wave_of(request) >= job_results.max_waves():
         raise DelegationError(
             429, "no more automatic rounds without the user; report where things stand and ask")
 
-    # Mission grouping comes first so even a blocked delegation event
-    # carries a real mission context (the contract requires non-empty ids).
-    # Explicit id wins; otherwise deterministic routing auto-creates one
-    # for the background task (never a throwaway).
+    # Jobs are grouped by the chat that ordered them. A mission id is only an
+    # optional explicit curation tag; delegation never creates missions.
     if mission_id:
         mission = mission_store.get_mission(conn, mission_id)
         if mission is None:
             raise DelegationError(404, f"mission not found: {mission_id}")
-    else:
-        # The chat that orders the work owns the topic; its main chat is the
-        # lead. The home session only routes, so it never becomes a topic.
-        thread = "" if orchestrator_home.is_home_session(origin_session) or (
-            origin_ws is not None and str(origin_ws.id) != ws_id) else origin_session
-        asked = str(request.get("text") or "")
-        routed = mission_router.route_event(
-            conn, ws, text=("" if asked.startswith("[") else asked) or title or brief,
-            thread_id=thread, task_ref=task_id, delegation=True, now=now)
-        mission_id = str(routed.get("mission_id") or "")
-        if not mission_id:
-            raise DelegationError(500, "mission routing failed for delegation")
 
-    open_jobs = [
-        row for row in supervisor.list_runs(ws_id=ws_id)
-        if str(row.get("mission_id") or "") == mission_id and row.get("specialist_id")
-        and str(row.get("status") or "") not in TERMINAL_JOB_STATUSES
-    ]
-    most = job_results.limit("KLANKER_MAX_TOPIC_JOBS", 6)
-    if len(open_jobs) >= most:
+    open_jobs = job_results.open_jobs_for_origin_session(ws, origin_session)
+    most = job_results.limit("KLANKER_MAX_CHAT_JOBS", 6)
+    if origin_session and len(open_jobs) >= most:
         raise DelegationError(
-            429, f"{most} jobs of this topic are already open; end your turn, their results come by themselves")
+            429, f"{most} jobs of this chat are already open; end your turn, their results come by themselves")
     # One conversation per job line: a later round lands in the same session.
     conversation = str((earlier or {}).get("session_id") or "").removeprefix("a2a-") or task_id
     register_job(
@@ -576,8 +557,15 @@ def delegate_task(
               task_id=task_id, specialist=specialist,
               summary=summary)
         raise DelegationError(409, f"specialist {specialist} is paused")
-    mission_router.attach_ref(conn, mission_id, task_id, kind="task")
-    mission_store.add_participant(conn, mission_id, specialist, actor="delegation")
+    if mission_id:
+        existing = mission_store.get_mission(conn, mission_id) or {}
+        linked = any(
+            str(link.get("kind") or "") == "task" and str(link.get("ref") or "") == task_id
+            for link in existing.get("links") or []
+        )
+        if not linked:
+            mission_store.add_link(conn, mission_id, kind="task", ref=task_id, actor="delegation")
+        mission_store.add_participant(conn, mission_id, specialist, actor="delegation")
 
     # Scoped brief over the canonical signed a2a_msg lane. The payload
     # metadata carries the scoping ids; the body is the entire brief.
@@ -588,7 +576,7 @@ def delegate_task(
             from_persona=main_client_persona_id(ws),
             body=scoped_brief_text(
                 brief, mission_id=mission_id, task_id=task_id,
-                context="" if earlier else staff.topic_context(
+                context="" if earlier or not mission_id else staff.topic_context(
                     conn, mission_id, task_id=task_id, jobs=open_jobs),
                 learned=[] if earlier else staff.learned(ws, specialist)),
             kind="request",
@@ -621,7 +609,7 @@ def delegate_task(
         "job_id": task_id,
         "round": rounds,
     }
-    if request:
+    if origin_session:
         job_results.remember_origin(ws, task_id, request)
     _emit("delegation.started", ws_id, mission_id=mission_id, task_id=task_id,
           specialist=specialist, summary=brief[:200], message_id=receipt["message_id"])

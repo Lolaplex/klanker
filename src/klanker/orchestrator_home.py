@@ -1,9 +1,9 @@
-"""The home chat: the layer above all topics.
+"""The home chat: the layer above the workspaces.
 
-It is one ordinary lead session per user in the home workspace. In front of it
-sits the router: a message for a topic runs in that topic's main chat and only
-leaves a ``[route]`` line here, so the home chat shows and remembers what went
-where. Everything else is answered here by the same engine.
+It is one ordinary lead session per user in the home workspace. Its workspace
+tools start or continue chats explicitly; only a ``[route]`` card stays here,
+so the home chat shows and remembers what was ordered where. Everything else
+is answered here by the same engine.
 """
 from __future__ import annotations
 
@@ -62,12 +62,3 @@ def record_route_card(ws, session: str, result: dict[str, Any], *, label: str = 
         f"{ROUTE_MARK} {json.dumps(_card(result, label), ensure_ascii=False)}",
         **_common(ws, user=user, user_id=user_id),
     )
-
-
-def record_route(ws, session: str, text: str, result: dict[str, Any], *, label: str = "",
-                 user: str = "", user_id: str = "") -> None:
-    """Keep what was asked and where it went in the home chat."""
-    from agents_traces.assemble import record_message
-
-    record_message(session, "user", text, **_common(ws, user=user, user_id=user_id))
-    record_route_card(ws, session, result, label=label, user=user, user_id=user_id)

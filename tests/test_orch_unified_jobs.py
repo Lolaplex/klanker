@@ -9,7 +9,7 @@ from agents_store import mission_store
 from agents_store.db import connect
 from agents_workspace import Host
 
-from klanker import delegation, mgmt, mission_router, routine, turn
+from klanker import delegation, mgmt, routine, turn
 from klanker.jobs import register_job, supervisor_for
 from klanker.store_domains import ensure_domains
 
@@ -51,7 +51,7 @@ def _wait_event(kind: str, workspace="w1", timeout=5.0):
     return []
 
 
-def test_delegated_specialist_is_visible_unified_job_and_distills(ws, conn):
+def test_delegated_specialist_is_visible_unified_job(ws, conn):
     from agents_relay import events as relay_events
 
     relay_events.reset_bus()
@@ -70,7 +70,7 @@ def test_delegated_specialist_is_visible_unified_job_and_distills(ws, conn):
     job_id = receipt["job_id"]
     job = supervisor_for(ws).get_run(job_id)
     assert job is not None
-    assert job["mission_id"] == receipt["mission_id"]
+    assert job["mission_id"] == receipt["mission_id"] == ""
     assert job["specialist_id"] == "coder"
     assert job["mode"] == "background"
     assert job["status"] == "done"
@@ -82,9 +82,7 @@ def test_delegated_specialist_is_visible_unified_job_and_distills(ws, conn):
     assert "job.progress" in events
     assert "job.done" in events
 
-    mission = mission_store.get_mission(conn, receipt["mission_id"])
-    assert any(str(m.get("evidence_ref") or "") == receipt["task_id"]
-               for m in mission["milestones"])
+    assert mission_store.list_missions(conn) == []
     relay_events.reset_bus()
 
 
@@ -136,7 +134,7 @@ def test_post_v1_missions_creates_cleanly(ws, monkeypatch):
         conn.close()
 
 
-def test_recurring_routine_fire_spawns_mission_linked_trigger_job(ws):
+def test_recurring_routine_fire_spawns_trigger_job(ws):
     from agents_relay import events as relay_events
 
     relay_events.reset_bus()
@@ -150,10 +148,10 @@ def test_recurring_routine_fire_spawns_mission_linked_trigger_job(ws):
     assert out["status"] == "delivered"
     assert out["job_id"].startswith("routine-standing-ops-")
     assert out["trigger_id"] == "routine:standing-ops"
-    assert out["mission_id"]
+    assert "mission_id" not in out
     row = supervisor_for(ws).get_run(out["job_id"])
     assert row is not None
-    assert row["mission_id"] == out["mission_id"]
+    assert row["mission_id"] == ""
     assert row["specialist_id"] == "coder"
     assert row["trigger_id"] == "routine:standing-ops"
     assert row["status"] == "done"
@@ -161,10 +159,7 @@ def test_recurring_routine_fire_spawns_mission_linked_trigger_job(ws):
     conn = connect(ws.dir / "store.db", check_same_thread=False)
     try:
         ensure_domains(conn)
-        mission = mission_store.get_mission(conn, out["mission_id"])
-        assert any(l["kind"] == "task" and l["ref"] == out["job_id"] for l in mission["links"])
-        assert "coder" in mission["participants"]
-        assert mission["meta"]["status"] == "active"
+        assert mission_store.list_missions(conn) == []
     finally:
         conn.close()
     kinds = [r["kind"] for r in relay_events.replay_after(0, workspace="w1")]
@@ -211,23 +206,3 @@ def test_foreign_agent_turn_is_set_up_like_a_built_in_one(ws, monkeypatch):
     monkeypatch.setenv("AGENTS_JOB_TASK_ID", "task-1")
     turn.prepare(["acp-run", "--message", "work", "--session", "a2a-task-1", "--persona", "coder"])
     assert os.environ["AGENTS_ORCHESTRATOR_MODE"] == "worker"
-
-
-def test_turn_completion_routes_only_after_throwaway_threshold(ws, conn, monkeypatch):
-    monkeypatch.delenv("KLANKER_RUN_MODE", raising=False)
-    monkeypatch.delenv("KLANKER_SPECIALIST_ID", raising=False)
-    mission_router.reset_turn_chains()
-    args = ["--message", "what time is it?", "--session", "ses_chat"]
-
-    first = turn.route_completed_turn(ws, args, 0)
-    second = turn.route_completed_turn(ws, args, 0)
-    assert first["mission_id"] is None
-    assert second["mission_id"] is None
-    assert mission_store.list_missions(conn) == []
-
-    third = turn.route_completed_turn(ws, args, 0)
-    assert third["mission_id"]
-    mission = mission_store.get_mission(conn, third["mission_id"])
-    assert mission is not None
-    assert any(l["kind"] == "thread" and l["ref"] == "ses_chat" for l in mission["links"])
-    mission_router.reset_turn_chains()

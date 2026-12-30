@@ -691,8 +691,6 @@ def _project_traces(conn, ws_dir, traces_dir=None, *,
         offsets = {}
     changed = False
     touched: set[str] = set()
-    user_turns: list[tuple[str, str]] = []
-    compactions: list[tuple[str, str]] = []
     end_rows: list[tuple[str, str, str, dict]] = []
     for path in sorted(tdir.glob("*.jsonl")):
         try:
@@ -726,15 +724,9 @@ def _project_traces(conn, ws_dir, traces_dir=None, *,
             if ws_id and projected == "projected" and getattr(ev, "type", "") == "message":
                 meta = getattr(ev, "metadata", None) or {}
                 role = str(meta.get("role") or "").lower()
-                if role == "user":
-                    user_turns.append((sid, str(meta.get("content") or "")))
                 if role in ("user", "assistant"):
                     end_rows.append((sid, str(getattr(ev, "ts", "") or ""), role,
                                      _turn_end(meta) if role == "assistant" else {}))
-            if ws_id and projected == "projected" and getattr(ev, "type", "") == "frame":
-                meta = getattr(ev, "metadata", None) or {}
-                if str(meta.get("kind") or "") == "compaction":
-                    compactions.append((sid, str(_body(ev, tdir) or "")))
         offsets[path.name] = off + end + 1
         changed = True
     for sid in touched:
@@ -742,10 +734,6 @@ def _project_traces(conn, ws_dir, traces_dir=None, *,
     if changed:
         cursors["files"] = offsets
         _save_cursors(ws_dir, cursors)
-    if ws_id and user_turns:
-        _mission_wire_user_turns(conn, ws_id, user_turns)
-    if ws_id and compactions:
-        _mission_wire_compactions(conn, ws_id, compactions)
     if ws_id:
         _waiting_announce(ws_id, end_rows)
     return stats
@@ -758,50 +746,6 @@ def _waiting_announce(ws_id: str, rows: list[tuple[str, str, str, dict]]) -> Non
 
         waiting.announce(ws_id, rows)
     except Exception:  # noqa: BLE001 - waiting layer absent means unwired
-        pass
-
-
-def _mission_wire_user_turns(conn, ws_id: str, user_turns: list[tuple[str, str]]) -> None:
-    """Best-effort mission grouping for user turns; never raises."""
-    try:
-        from types import SimpleNamespace
-
-        from . import mission_router
-
-        ws = SimpleNamespace(id=str(ws_id))
-        for session_id, text in user_turns:
-            if not text.strip():
-                continue
-            try:
-                mission_router.route_event(conn, ws, text=text, session_id=session_id)
-            except Exception:  # noqa: BLE001 - one turn never blocks the rest
-                pass
-    except Exception:  # noqa: BLE001 - mission layer absent means unwired
-        pass
-
-
-def _mission_wire_compactions(conn, ws_id: str, compactions: list[tuple[str, str]]) -> None:
-    """Best-effort mission grouping + distillation for compactions."""
-    try:
-        from types import SimpleNamespace
-
-        from . import mission_distiller, mission_router
-
-        ws = SimpleNamespace(id=str(ws_id))
-        for session_id, text in compactions:
-            if not text.strip():
-                continue
-            try:
-                routed = mission_router.route_event(
-                    conn, ws, text=text, session_id=session_id, compaction=True)
-                mission_id = str(routed.get("mission_id") or "")
-                if mission_id:
-                    mission_distiller.distill_compaction(
-                        conn, ws, mission_id=mission_id,
-                        session_id=session_id, summary=text)
-            except Exception:  # noqa: BLE001 - one compaction never blocks the rest
-                pass
-    except Exception:  # noqa: BLE001 - mission layer absent means unwired
         pass
 
 

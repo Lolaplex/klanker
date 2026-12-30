@@ -241,11 +241,14 @@ def test_chat_orders_retry_then_fail_loudly_in_home(ws, home_session):
         "workspace": "w1",
         "persona": "default",
         "user_id": "u1",
+        "_home_session": home_session,
     }
     chat_orders.add(ws, order)
     path = next((ws.relay_state / "orders").glob("*.json"))
     assert chat_orders.deliver_due(ws.host, lambda _o, _t: 409) == 0
     assert path.exists()
+    assert chat_orders.deliver_due(ws.host, lambda _o, _t: 500) == 0
+    assert path.exists()  # the server may still be starting
     assert chat_orders.deliver_due(ws.host, lambda _o, _t: 200) == 1
     assert not path.exists()
 

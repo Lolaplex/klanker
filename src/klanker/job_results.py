@@ -18,7 +18,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .jobs import TERMINAL_JOB_STATUSES, finish_job, supervisor_for
+from .jobs import TERMINAL_JOB_STATUSES, finish_job, origin_session_for, supervisor_for
 
 log = logging.getLogger("klanker.job_results")
 
@@ -84,6 +84,45 @@ def remember_origin(ws, task_id: str, request: dict[str, Any]) -> None:
 
 def forget_origin(ws, task_id: str) -> None:
     (_runs_dir(ws) / str(task_id) / _ORIGIN_FILE).unlink(missing_ok=True)
+
+
+def origin_session_for_job(ws, job: dict[str, Any]) -> str:
+    """Ordering chat of one job, preferring its durable origin card."""
+    task_id = str(job.get("run_id") or "")
+    if task_id:
+        origin = _read(_runs_dir(ws) / task_id / _ORIGIN_FILE)
+        session = str(origin.get("session") or "").strip()
+        if session:
+            return session
+    return str(origin_session_for(job) or "").strip()
+
+
+def open_jobs_for_origin_session(ws, session: str) -> list[dict[str, Any]]:
+    """Open helper jobs ordered by one chat across this host's workspaces."""
+    session = str(session or "").strip()
+    if not session:
+        return []
+    host = getattr(ws, "host", None)
+    try:
+        workspaces = list(host.list_workspaces()) if host is not None else [ws]
+    except Exception:  # noqa: BLE001 - enumeration failure falls back to the target room
+        workspaces = [ws]
+    if not any(str(getattr(row, "id", "") or "") == str(getattr(ws, "id", "") or "") for row in workspaces):
+        workspaces.append(ws)
+    rows: list[dict[str, Any]] = []
+    for room in workspaces:
+        try:
+            jobs = supervisor_for(room).list_runs()
+        except Exception:  # noqa: BLE001 - one unreadable room never hides the rest
+            continue
+        for job in jobs:
+            if not str(job.get("specialist_id") or "").strip():
+                continue
+            if str(job.get("status") or "") in TERMINAL_JOB_STATUSES:
+                continue
+            if origin_session_for_job(room, job) == session:
+                rows.append(job)
+    return rows
 
 
 def result_text(job: dict[str, Any]) -> str:

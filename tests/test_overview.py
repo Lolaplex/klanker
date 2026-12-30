@@ -499,3 +499,25 @@ def test_a_talking_team_is_shown_with_its_last_two_messages(host, ws, monkeypatc
         "kind": "team", "count": 3, "limit": 6,
         "messages": [{"name": "Ben", "text": "Two"}, {"name": "Ada", "text": "Three"}]}
     assert overview._team_bits(ws, "s1", {}) == {}
+
+
+def test_a_card_names_the_agent_its_chat_belongs_to(host, ws, conn, authed):
+    ts = iso_at(-60)
+    project(ws, conn, [
+        line(ts, "user", "check it", session="ses_nora", persona="nora"),
+        line(iso_at(-50), "assistant", "done", session="ses_nora", persona="nora"),
+    ])
+    card = next(c for w in overview_mod.overview_payload(host)["workspaces"]
+                for c in w["cards"] if c.get("session") == "ses_nora")
+    assert card["persona"] == "nora"
+
+
+def test_a_run_whose_first_message_is_not_stored_yet_is_known(host, ws, conn, authed):
+    _entry, journal = activate_run(ws, session="ses_new", run_id="run_new")
+    _entry["meta"]["persona"] = "nora"
+    path = ws.relay_state / "runs" / "run_new" / "request.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"text": "**Write** two lines", "persona": "nora"}), encoding="utf-8")
+    card = next(c for w in overview_mod.overview_payload(host)["workspaces"]
+                for c in w["cards"] if c.get("session") == "ses_new")
+    assert (card["title"], card["persona"]) == ("Write two lines", "nora")

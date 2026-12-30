@@ -40,8 +40,6 @@ _FORBIDDEN_FILENAMES = frozenset({
 })
 _RESERVED_SPECIALIST_IDS = frozenset({"main_client", "main_id"})
 _WEAK_SKILL_DESCRIPTIONS = frozenset({"skill", "helper", "todo", "misc", "utility"})
-_REQUIRED_CONTEXT_SECTIONS = ("inputs", "process", "outputs", "check")
-_STAGE_DIR_RE = re.compile(r"^[0-9]{2}[a-z]?_[a-z0-9][a-z0-9_-]*$")
 
 
 @dataclass(frozen=True)
@@ -234,36 +232,6 @@ def _json_object(content: str) -> tuple[dict[str, Any] | None, str]:
     return data, ""
 
 
-def parse_check_md(text: str) -> tuple[str, str]:
-    """Parse the staged-topic check oracle file."""
-
-    line = ""
-    for raw in (text or "").splitlines():
-        line = raw.strip()
-        if line:
-            break
-    if not line:
-        return "invalid", "check.md is empty"
-    lowered = line.lower()
-    if lowered == "pass":
-        return "pass", ""
-    if lowered.startswith("fail:"):
-        reason = line[5:].strip()
-        if reason:
-            return "fail", reason
-        return "invalid", "fail: requires a non-empty reason"
-    return "invalid", "check.md must be 'pass' or 'fail: <reason>'"
-
-
-def _missing_context_sections(text: str) -> list[str]:
-    found: set[str] = set()
-    for raw in (text or "").splitlines():
-        match = re.match(r"^#{1,6}\s+(.+?)\s*#*$", raw)
-        if match:
-            found.add(match.group(1).strip().rstrip(":").lower())
-    return [section for section in _REQUIRED_CONTEXT_SECTIONS if section not in found]
-
-
 def _validate_entry(
     domain: str,
     sub_rel: str,
@@ -354,33 +322,6 @@ def _validate_entry(
                 "rendered memory rules exceed the hard fast-turn truncation budget",
                 domain=domain, source=source))
 
-    elif domain == "topics":
-        parts = PurePosixPath(sub_rel).parts
-        if len(parts) < 2:
-            issues.append(_issue(
-                "topic_invalid_path", "error", path,
-                "topic files must live under topics/<topic_id>/...",
-                domain=domain, source=source))
-        elif len(parts) >= 3:
-            if not _STAGE_DIR_RE.match(parts[1]):
-                issues.append(_issue(
-                    "topic_invalid_stage_name", "error", path,
-                    f"stage directory {parts[1]!r} must match NN_name",
-                    domain=domain, source=source))
-            if len(parts) == 3 and parts[2] == "CONTEXT.md":
-                missing = _missing_context_sections(content)
-                if missing:
-                    issues.append(_issue(
-                        "topic_context_missing_sections", "error", path,
-                        f"CONTEXT.md missing required sections: {', '.join(missing)}",
-                        domain=domain, source=source))
-            if len(parts) == 3 and parts[2] == "check.md":
-                status, detail = parse_check_md(content)
-                if status == "invalid":
-                    issues.append(_issue(
-                        "topic_check_invalid", "error", path,
-                        detail,
-                        domain=domain, source=source))
     return issues
 
 

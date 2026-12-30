@@ -218,6 +218,21 @@ def _ingest_work_rows(state: dict, rows: list[dict]) -> None:
                 state["steps"] = steps
 
 
+def _starting_chat(ws, run_id: str, session: str) -> dict:
+    """A chat whose first message has not reached the store yet, from its run."""
+    from . import teams
+
+    try:
+        order = json.loads((ws.relay_state / "runs" / run_id / "request.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {
+        "title": _plain(order.get("text"))[:80],
+        "persona": str(order.get("persona") or ""),
+        "team": teams.team_id_for(ws, session),
+    }
+
+
 def _team_bits(ws, session: str, meta: dict) -> dict:
     """What a team said last and how far it is from its limit, or nothing."""
     from . import teams
@@ -304,7 +319,7 @@ def _work_cards(host, ws, sessions: dict[str, dict], active: set[tuple[str, str]
         except Exception:  # noqa: BLE001 - a broken journal must not break polling
             log.exception("run journal unreadable for %s", run_id)
         steps = list(state.get("steps") or [])
-        meta = sessions.get(session) or {}
+        meta = sessions.get(session) or _starting_chat(ws, run_id, session)
         started = _parse_time(info.get("started_at")) or datetime.now(timezone.utc)
         cards.append({
             "key": f"work:{session}",
@@ -312,6 +327,7 @@ def _work_cards(host, ws, sessions: dict[str, dict], active: set[tuple[str, str]
             "title": str(meta.get("title") or "Chat"),
             "at": _iso(started),
             "session": session,
+            "persona": str(meta.get("persona") or ""),
             "steps": _plan_window(steps),
             "done": sum(1 for row in steps if row.get("state") == "done"),
             "total": len(steps),
@@ -563,6 +579,9 @@ def workspace_cards(host, ws, planned_rows: list[dict] | None = None) -> list[di
     waiting = _waiting_cards(host, ws, sessions)
     work = _work_cards(host, ws, sessions, active)
     results = _result_cards(ws, sessions, active, waiting)
+    for card in waiting + results:
+        if card.get("session"):
+            card["persona"] = str((sessions.get(card["session"]) or {}).get("persona") or "")
     tail: list[dict] = []
     date = _date_card(ws, planned_rows)
     if date is not None:

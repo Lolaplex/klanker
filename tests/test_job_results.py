@@ -36,7 +36,7 @@ def conn(ws):
 
 
 def _turn(ws, session="ses_lead", text="build the importer", **extra):
-    path = ws.relay_state / "runs" / "run_lead" / "request.json"
+    path = ws.relay_state / "runs" / f"run_{session}" / "request.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"session": session, "text": text, "workspace": "w1",
                                 "provider": "p1", "model": "m1", "reasoning": "high",
@@ -93,22 +93,24 @@ def test_stopped_jobs_do_not_wake_the_lead_and_dead_ones_do(host, ws, conn, monk
     assert supervisor_for(ws).get_run(dead["task_id"])["status"] == "failed"
 
 
-def test_both_jobs_of_one_chat_share_its_topic(ws, conn):
+def test_both_jobs_of_one_chat_share_its_ordering_chat(ws, conn):
+    from klanker.jobs import origin_request_for
+
     _turn(ws)
     one, two = _order(ws, conn), _order(ws, conn, brief="something else entirely")
-    assert one["mission_id"] == two["mission_id"]
-    mission = mission_store.get_mission(conn, one["mission_id"])
-    assert {"kind": "thread", "ref": "ses_lead"}.items() <= {
-        k: v for link in mission["links"] if link["kind"] == "thread" for k, v in link.items()}.items()
+    assert one["mission_id"] == two["mission_id"] == ""
+    assert mission_store.list_missions(conn) == []
+    assert origin_request_for(ws, one["task_id"])["session"] == "ses_lead"
+    assert origin_request_for(ws, two["task_id"])["session"] == "ses_lead"
 
 
-def test_home_chat_never_becomes_a_topic(ws, conn):
+def test_home_chat_job_never_creates_a_topic(ws, conn):
     home = orchestrator_home.home_session_id("u1")
     _turn(ws, session=home)
     job = delegation.delegate_task(ws, conn, specialist="helper", task_brief="x", supervise=False,
                                    origin_session=home)
-    links = mission_store.get_mission(conn, job["mission_id"])["links"]
-    assert home not in [link["ref"] for link in links]
+    assert job["mission_id"] == ""
+    assert mission_store.list_missions(conn) == []
 
 
 def test_model_comes_from_call_then_role_then_lead(ws, conn):
@@ -141,9 +143,9 @@ def test_next_round_keeps_the_conversation_and_is_limited(ws, conn, monkeypatch)
         _order(ws, conn, "reviewer", continue_task=first["task_id"])
 
 
-def test_topic_and_round_limits_refuse_loudly(ws, conn, monkeypatch):
+def test_chat_and_round_limits_refuse_loudly(ws, conn, monkeypatch):
     _turn(ws)
-    monkeypatch.setenv("KLANKER_MAX_TOPIC_JOBS", "1")
+    monkeypatch.setenv("KLANKER_MAX_CHAT_JOBS", "1")
     _order(ws, conn)
     with pytest.raises(delegation.DelegationError, match="already open"):
         _order(ws, conn)
@@ -152,7 +154,20 @@ def test_topic_and_round_limits_refuse_loudly(ws, conn, monkeypatch):
         _order(ws, conn)
 
 
-def test_role_learns_and_gets_topic_context(ws, conn):
+def test_open_job_limit_counts_each_ordering_chat(ws, conn, monkeypatch):
+    monkeypatch.setenv("KLANKER_MAX_CHAT_JOBS", "1")
+    _turn(ws, session="ses_one")
+    delegation.delegate_task(ws, conn, specialist="helper", task_brief="first",
+                             supervise=False, origin_session="ses_one")
+    _turn(ws, session="ses_two")
+    delegation.delegate_task(ws, conn, specialist="helper", task_brief="other chat",
+                             supervise=False, origin_session="ses_two")
+    with pytest.raises(delegation.DelegationError, match="jobs of this chat"):
+        delegation.delegate_task(ws, conn, specialist="helper", task_brief="too much",
+                                 supervise=False, origin_session="ses_one")
+
+
+def test_role_learns_without_topic_context(ws, conn):
     _turn(ws)
     job = _order(ws, conn, title="Importer")
     delegation.finalize_delegation(conn, ws, mission_id=job["mission_id"], task_id=job["task_id"],
@@ -162,7 +177,7 @@ def test_role_learns_and_gets_topic_context(ws, conn):
     assert job_results.result_text(row) == "done"
     assert staff.learned(ws, "helper") == ["tests run with make check"]
     text = _metadata(conn, _order(ws, conn))["text"]
-    assert "Topic: build the importer" in text, text
+    assert "[topic]" not in text, text
     assert "tests run with make check" in text, text
 
 
@@ -181,19 +196,6 @@ def test_job_command_lists_shows_and_cancels(ws, conn):
     assert job_cmd.run(ws, ["cancel", job])["status"] == "canceled"
     with pytest.raises(SystemExit, match="already canceled"):
         job_cmd.run(ws, ["cancel", job])
-
-
-def test_routed_message_stays_visible_at_home(ws):
-    from agents_traces.assemble import assemble_messages
-    from agents_traces.store import TraceStore
-
-    home = orchestrator_home.home_session_id("u1")
-    orchestrator_home.record_route(ws, home, "fix the login", {
-        "action": "create", "mission_id": "m1", "mission_title": "Login", "session_id": "ses_x",
-        "workspace": "w1"}, label="Alpha")
-    rows = assemble_messages(home, store=TraceStore(traces_dir=ws.traces))
-    assert [row["role"] for row in rows] == ["user", "assistant"]
-    assert "[route] {" in rows[1]["content"] and '"ses_x"' in rows[1]["content"]
 
 
 def test_running_job_shows_its_step_question_and_tokens(ws, conn):

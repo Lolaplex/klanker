@@ -40,7 +40,7 @@ def list_specialist_rows(ws) -> list[dict]:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        if _persona_row_role(row) != "specialist":
+        if _persona_row_role(row) != "specialist" or row.get("team"):
             continue
         pid = str(row.get("id") or "").strip()
         if not pid:

@@ -2736,7 +2736,6 @@ def _post(h: Any, path: str, q: dict[str, str]) -> None:
                 if str(body.get("workspace") or "").strip()
                 else None,
                 scope=str(body.get("scope") or "workspace"),
-                mission_id=str(body.get("mission_id") or ""),
                 specialist_id=str(body.get("specialist_id") or ""),
             )
         except ValueError as exc:
@@ -5043,6 +5042,15 @@ def _dispatch(h: Any, method: str) -> bool:
         _check_secret, _parse_query, _ws_member_gate)
 
     path, query = _parse_query(h.path)
+    try:
+        from . import peers
+
+        if peers.peer_route(path.rstrip("/")):
+            return peers.dispatch_peer(h, method, path.rstrip("/"))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("peer exchange surface import failed: %s", exc)
+        _write_controlled_error(h, 503, "peer exchange unavailable", str(exc))
+        return True
     if path.startswith("/v1/abi"):
         from . import abi_http
 
@@ -5341,6 +5349,17 @@ def _dispatch(h: Any, method: str) -> bool:
             _write_controlled_error(h, 503, "overview surface unavailable", str(exc))
             return True
         return overview.dispatch(h, method, path.rstrip("/"), query)
+    try:
+        from . import peers
+
+        if peers.local_route(path.rstrip("/")):
+            if not _operator_edge_allowed(h, query, "workspace people"):
+                return True
+            return peers.dispatch_local(h, method, path.rstrip("/"))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("people surface import failed: %s", exc)
+        _write_controlled_error(h, 503, "people surface unavailable", str(exc))
+        return True
     later_parts = path.rstrip("/").split("/")
     if len(later_parts) >= 3 and later_parts[1] == "v1" and later_parts[2] == "later":
         if not _operator_edge_allowed(h, query, "later"):

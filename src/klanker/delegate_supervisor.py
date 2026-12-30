@@ -59,8 +59,8 @@ def supervise_message(workspace_id: str, message_id: str) -> dict:
     metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
     mission_id = str(metadata.get("mission_id") or "").strip()
     task_id = str(metadata.get("task_id") or "").strip()
-    if not mission_id or not task_id:
-        raise KeyError(f"a2a message {mid} lacks delegation mission/task metadata")
+    if not task_id:
+        raise KeyError(f"a2a message {mid} lacks delegation task metadata")
     specialist = str((envelope.get("to") or {}).get("persona") or "").strip()
     if not specialist:
         raise KeyError(f"a2a message {mid} lacks a target specialist")

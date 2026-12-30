@@ -6,8 +6,12 @@ from agents_store import mission_store
 from agents_store.db import connect
 from agents_workspace import Host
 
-from klanker import mission_distiller
-from klanker.mission_watch import MissionWatchState, scan_mission_events
+from klanker.mission_watch import (
+    MissionWatchState,
+    emit_current_mission_changed,
+    mission_projection_signature,
+    scan_mission_events,
+)
 from klanker.store_domains import ensure_domains
 
 
@@ -74,7 +78,7 @@ def test_watcher_bridges_new_mission_created_detached(conn, ws):
     assert rows[0]["payload"]["mission_id"] == mid
 
 
-def test_watcher_does_not_duplicate_direct_distiller_emission(conn, ws):
+def test_watcher_does_not_duplicate_direct_manual_emission(conn, ws):
     from agents_relay import events as relay_events
 
     mid = _mission(conn)
@@ -83,8 +87,8 @@ def test_watcher_does_not_duplicate_direct_distiller_emission(conn, ws):
     assert scan_mission_events("w1", ws.dir, state) == 1
     relay_events.reset_bus()
 
-    mission_distiller.distill_task_transition(
-        conn, ws, mission_id=mid, task_id="task-1", status="running", summary="half way")
+    mission_store.add_milestone(conn, mid, kind="note", text="half way", ts=time.time())
+    emit_current_mission_changed(conn, "w1", mid, reason="task-transition")
     assert scan_mission_events("w1", ws.dir, state) == 1
 
     rows = [r for r in relay_events.replay_after(0, workspace="w1") if r["kind"] == "mission.updated"]
@@ -100,4 +104,4 @@ def test_projection_signature_ignores_cardinality_row_order(conn):
     mission = mission_store.get_mission(conn, mid)
     reordered = dict(mission)
     reordered["links"] = list(reversed(mission["links"]))
-    assert mission_distiller.mission_projection_signature(mission) == mission_distiller.mission_projection_signature(reordered)
+    assert mission_projection_signature(mission) == mission_projection_signature(reordered)

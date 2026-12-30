@@ -8,7 +8,7 @@ from typing import Any
 from agents_store import mission_store
 from agents_store.db import connect
 
-from .mission_distiller import emit_current_mission_changed
+from .mission_watch import emit_current_mission_changed
 from .store_domains import ensure_domains
 
 log = logging.getLogger(__name__)
@@ -51,6 +51,12 @@ def create_later(conn, workspace_id: str, text: str) -> dict:
 
 def dismiss_later(conn, workspace_id: str, mission_id: str) -> dict:
     result = mission_store.dismiss_mission(conn, mission_id, actor="klanker")
+    try:
+        from . import peers
+
+        peers.note_mission_person(_host(), conn, mission_id)
+    except Exception:  # noqa: BLE001 - lifecycle writes stay authoritative
+        log.debug("mission owner note failed", exc_info=True)
     emit_current_mission_changed(conn, str(workspace_id or ""), mission_id, reason="dismiss")
     return result
 
@@ -225,8 +231,15 @@ def _start(h: Any, mission_id: str) -> None:
             title=str(meta.get("title") or ""),
             action="create",
             user_id=uid,
+            mission_id=mission_id,
         )
         mission_store.add_link(conn, mission_id, kind="thread", ref=session, actor="klanker")
+        try:
+            from . import peers
+
+            peers.note_mission_person(host, conn, mission_id)
+        except Exception:  # noqa: BLE001 - the started thread stays authoritative
+            log.debug("mission owner note failed", exc_info=True)
         emit_current_mission_changed(conn, str(ws.id), mission_id, reason="start")
         h._write_json({"ok": True, "workspace": str(ws.id), "session": session}, 200)
     except mission_store.MissionError as exc:
