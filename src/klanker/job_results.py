@@ -321,6 +321,12 @@ class ResultDelivery:
             except Exception:  # noqa: BLE001
                 log.exception("chat order delivery failed")
             try:
+                from .chat_results import deliver_finished
+
+                deliver_finished(self._host)
+            except Exception:  # noqa: BLE001
+                log.exception("chat result delivery failed")
+            try:
                 from .msgsync import project_uncovered
 
                 project_uncovered(self._host)

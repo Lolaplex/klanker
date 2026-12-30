@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useMemo, useRef, useState } from "react";
+import { TeamFaces } from "./TeamFaces";
 import type { KlankerInstance, WorkspaceRow } from "../types/klanker";
 import type { NeedsYouAction, NeedsYouItem } from "../services/needsYouApi";
 import type {
@@ -359,6 +360,7 @@ function CardBody({ ws, card, deck, goalEdit, props }: {
     const row = card as OverviewTeamCard;
     return (
       <>
+        {row.members?.length ? <TeamFaces workspace={ws} members={row.members} size={24} /> : null}
         <div className="ov-title">{row.title}</div>
         <div className="ov-rowslist">
           {(row.messages || []).slice(-2).map((message, index) => (
@@ -366,7 +368,7 @@ function CardBody({ ws, card, deck, goalEdit, props }: {
           ))}
         </div>
         <div className="ov-foot">
-          <span className="ov-chip">{t("{count} of {limit}", { count: row.count, limit: row.limit })}</span>
+          <span className="ov-chip">{t("{count} messages", { count: row.count })}</span>
           <button type="button" className="ov-btn ov-btn-primary" data-testid={`team-card-read-${card.key}`} onClick={(event) => { stop(event); if (row.session) props.onOpenChat(ws, row.session, row.persona); }}>{t("Read along")}</button>
           <button type="button" className="ov-btn" data-testid={`team-card-stop-${card.key}`} onClick={(event) => { stop(event); setTeamError(""); void stopTeamCard(props, ws, row).catch((error) => setTeamError(error instanceof Error ? error.message : String(error))); }}>{t("Stop")}</button>
         </div>

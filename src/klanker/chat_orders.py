@@ -94,8 +94,10 @@ def build_order(home_ws, home_session: str, *, text: str, session: str, workspac
 
 def queue_chat(home_ws, home_session: str, target_ws, *, text: str, session: str,
                title: str = "", action: str = "create", user_id: str = "",
-               mission_id: str = "", choice: dict[str, str] | None = None) -> dict[str, Any]:
-    """Queue a chat order and leave only its route card in the home chat."""
+               mission_id: str = "", choice: dict[str, str] | None = None,
+               members: list[str] | None = None, then: str = "") -> dict[str, Any]:
+    """Queue a chat order, leave its route card in the home chat and await its result."""
+    from .chat_results import remember
     from agents_relay.workspaces import set_session_title
 
     from .orchestrator_home import record_route_card
@@ -114,6 +116,8 @@ def queue_chat(home_ws, home_session: str, target_ws, *, text: str, session: str
     order.update(choice or {})
     if mission_id:
         order["mission_id"] = str(mission_id)
+    # First the await: a chat that ends quickly must find it.
+    remember(home_ws, home_session, order, title=clean_title or str(text or "")[:60], then=then)
     add(home_ws, order)
     record_route_card(
         home_ws,
@@ -123,6 +127,7 @@ def queue_chat(home_ws, home_session: str, target_ws, *, text: str, session: str
             "session_id": session,
             "workspace": str(target_ws.id),
             "mission_title": clean_title or str(text or "")[:60],
+            "members": members or [],
         },
         label=str(getattr(target_ws, "label", "") or ""),
         user=str(order.get("_home_user") or ""),
@@ -180,6 +185,8 @@ def _note_mission_started(host, order: dict[str, Any]) -> None:
 
 def deliver_due(host, send) -> int:
     """Deliver queued chat orders once; retryable HTTP states stay queued."""
+    from .chat_results import forget
+
     started = 0
     for ws in host.list_workspaces():
         for path in sorted(_orders_dir(ws).glob("*.json")):
@@ -207,5 +214,6 @@ def deliver_due(host, send) -> int:
                 continue
             log.error("chat order for %s refused: HTTP %s", order.get("session"), status)
             path.unlink(missing_ok=True)
+            forget(ws, str(order.get("session") or ""))
             _record_failed_start(ws, order, status)
     return started

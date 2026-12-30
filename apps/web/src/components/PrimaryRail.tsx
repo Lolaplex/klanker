@@ -1,4 +1,5 @@
 import React, { Suspense } from "react";
+import type { ChatSidebarViewProps } from "./ChatSidebarView";
 import { Archive, LayoutGrid, MessageSquare, Pencil, Plus, Puzzle, Search, Settings2, Share2 } from "lucide-react";
 import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { NavEntry } from "../plugins/host";
@@ -61,6 +62,8 @@ export interface PrimaryRailProps {
   onExpandWorkspace?: (wsId: string) => void;
   onSelectWorkspaceSession?: (wsId: string, row: SessionRow) => void;
   onNewChatInWorkspace?: (wsId: string) => void;
+  onNewTeamInWorkspace?: (wsId: string) => void;
+  personasByWorkspace?: ChatSidebarViewProps["personasByWorkspace"];
   stateOf?: (wsId: string, row: SessionRow) => ChatState;
   workspaceStateOf?: (wsId: string) => ChatState;
 }
@@ -132,6 +135,8 @@ export function PrimaryRail({
   onExpandWorkspace,
   onSelectWorkspaceSession,
   onNewChatInWorkspace,
+  onNewTeamInWorkspace,
+  personasByWorkspace,
   stateOf,
   workspaceStateOf,
 }: PrimaryRailProps) {
@@ -288,6 +293,8 @@ export function PrimaryRail({
         onExpandWorkspace={onExpandWorkspace}
         onSelectWorkspaceSession={onSelectWorkspaceSession}
         onNewChatInWorkspace={onNewChatInWorkspace}
+        onNewTeamInWorkspace={onNewTeamInWorkspace}
+        personasByWorkspace={personasByWorkspace}
         onWorkspaceSettings={onWorkspaceSettings}
         onWorkspaceMenu={(e, w) => openWorkspaceMenu(e, w)}
         stateOf={stateOf}

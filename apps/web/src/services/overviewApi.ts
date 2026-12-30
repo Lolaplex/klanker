@@ -89,6 +89,7 @@ export interface OverviewTeamMessage {
 
 export interface OverviewTeamCard extends OverviewCardBase {
   kind: "team";
+  members?: string[];
   messages: OverviewTeamMessage[];
   count: number;
   limit: number;

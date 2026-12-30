@@ -496,7 +496,7 @@ def test_a_talking_team_is_shown_with_its_last_two_messages(host, ws, monkeypatc
         said(0, "assistant", "old", "ada"), said(1, "user", "build it"), said(2, "assistant", "**One**", "ada"),
         said(3, "user", "[team] Ada spoke to you."), said(4, "assistant", "Two", "ben"), said(5, "assistant", "Three", "ada")])
     assert overview._team_bits(ws, "s1", {"team": "crew"}) == {
-        "kind": "team", "count": 3, "limit": 6,
+        "kind": "team", "count": 3, "limit": 6, "members": ["ada", "ben"],
         "messages": [{"name": "Ben", "text": "Two"}, {"name": "Ada", "text": "Three"}]}
     assert overview._team_bits(ws, "s1", {}) == {}
 

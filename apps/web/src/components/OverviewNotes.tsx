@@ -19,6 +19,7 @@ type RouteNote = {
   label: string;
   session: string;
   action: "attach" | "create";
+  ended?: "done" | "failed";
 };
 
 function workspaceLabel(rows: WorkspaceRow[], id: string): string {
@@ -44,6 +45,7 @@ export function newestTurnRouteNotes(messages: ChatMessage[], workspaces: Worksp
       label: card.workspace_label || workspaceLabel(workspaces, workspace),
       session: card.session_id,
       action: card.action,
+      ended: turn.find((row) => row.resultCard?.session_id === card.session_id)?.resultCard?.status,
     }];
   });
 }
@@ -51,7 +53,7 @@ export function newestTurnRouteNotes(messages: ChatMessage[], workspaces: Worksp
 export function latestAnswer(messages: ChatMessage[]): string {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
-    if (message.role !== "klanker" || message.routeCard || !message.content?.trim()) continue;
+    if (message.role !== "klanker" || message.routeCard || message.resultCard || !message.content?.trim()) continue;
     return message.content.replace(/\*\*|`+/g, "").trim();
   }
   return "";
@@ -91,7 +93,7 @@ export function OverviewNotes({ messages, workspaces, homeWorkspace, onOpenChat,
                 data-testid={`overview-note-open-${note.session}`}
                 onClick={() => onOpenChat(note.workspace, note.session)}
               >
-                → <b>{note.label}</b> {note.action === "create" ? t("started") : t("noted")}
+                → <b>{note.label}</b> {t(note.ended === "done" ? "finished" : note.ended ? "broke off" : note.action === "create" ? "started" : "noted")}
               </button>
               <span className="ov-move-wrap">
                 <button

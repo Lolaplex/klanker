@@ -1,9 +1,10 @@
 """The home chat: the layer above the workspaces.
 
 It is one ordinary lead session per user in the home workspace. Its workspace
-tools start or continue chats explicitly; only a ``[route]`` card stays here,
-so the home chat shows and remembers what was ordered where. Everything else
-is answered here by the same engine.
+tools start or continue chats explicitly; a ``[route]`` card stays here, and a
+``[result]`` card follows when the chat is finished, so the home chat shows and
+remembers what was ordered where. Everything else is answered here by the same
+engine.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import json
 from typing import Any
 
 ROUTE_MARK = "[route]"
+RESULT_MARK = "[result]"
 _PREFIX = "ses_home_"
 
 
@@ -40,8 +42,9 @@ def _common(ws, *, user: str = "", user_id: str = "") -> dict[str, Any]:
     }
 
 
-def _card(result: dict[str, Any], label: str = "") -> dict[str, str]:
+def _card(result: dict[str, Any], label: str = "") -> dict[str, Any]:
     return {
+        **({"members": result["members"]} if result.get("members") else {}),
         "action": str(result.get("action") or ""),
         "mission_id": str(result.get("mission_id") or ""),
         "mission_title": str(result.get("mission_title") or ""),
@@ -60,5 +63,17 @@ def record_route_card(ws, session: str, result: dict[str, Any], *, label: str = 
         session,
         "assistant",
         f"{ROUTE_MARK} {json.dumps(_card(result, label), ensure_ascii=False)}",
+        **_common(ws, user=user, user_id=user_id),
+    )
+
+
+def record_result_card(ws, session: str, card: dict[str, Any], *, user: str = "", user_id: str = "") -> None:
+    """Write what a chat ordered here came to."""
+    from agents_traces.assemble import record_message
+
+    record_message(
+        session,
+        "assistant",
+        f"{RESULT_MARK} {json.dumps(card, ensure_ascii=False)}",
         **_common(ws, user=user, user_id=user_id),
     )

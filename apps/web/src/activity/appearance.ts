@@ -85,6 +85,19 @@ export function rollLook(rng: () => number = Math.random): BlockLook {
   };
 }
 
+/** Two agents with the same shape still lean differently. */
+function lean(hash: number, turn: number): number {
+  return (turn + [248, 0, 8][hash % 3] + 256) % 256;
+}
+
+/** Look of an agent nobody has given one: its id always picks the same shape. */
+export function lookOf(id: string): BlockLook {
+  let hash = 0;
+  for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const body = id === "default" ? BODY_PRESETS.square : PRESET_LIST[hash % PRESET_LIST.length] ?? BODY_PRESETS.square;
+  return { seed: hash % 997 || 1, hue: hash % 360, eye: 1, body: { ...body, turn: lean(id === "default" ? 1 : hash >>> 8, body.turn) } };
+}
+
 export function parseLook(value: unknown): BlockLook | null {
   if (!value || typeof value !== "object") return null;
   const row = value as { seed?: unknown; hue?: unknown; eye?: unknown; shape?: unknown; body?: unknown };

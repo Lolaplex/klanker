@@ -1,4 +1,6 @@
 import { randomUuid } from "./lib/uuid";
+import { teamOf } from "./teamOf";
+import type { TeamOrder } from "./components/TeamStartSheet";
 import { useState, useRef, useCallback, useEffect, useMemo, useSyncExternalStore, lazy, Suspense } from "react";
 import { t as tr } from "./i18n";
 import { Header } from "./components/Header";
@@ -44,7 +46,7 @@ import { useHelperPick } from "./hooks/useHelperPick";
 import { upsertDelegationChip, upsertJobChip, type DelegationChip } from "./services/delegationChips";
 import { actOnNeedsYou } from "./services/needsYouApi";
 import { settleAgent } from "./leadAgent";
-import { useNeedsYouQueue } from "./components/NeedsYouPanel";
+import { useNeedsYouQueue } from "./hooks/useNeedsYouQueue";
 import { chatState, waitingKeys } from "./chatState";
 import {
   ChatBucket,
@@ -104,6 +106,7 @@ const OverviewNotes = lazy(() =>
 const ChatsPage = lazy(() =>
   import("./components/ChatsPage").then((mod) => ({ default: mod.ChatsPage })),
 );
+const TeamStartSheet = lazy(() => import("./components/TeamStartSheet").then((m) => ({ default: m.TeamStartSheet })));
 const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })));
 const OnboardingFrame = lazy(() => import("./components/OnboardingFrame").then((m) => ({ default: m.OnboardingFrame })));
 const OnboardingEmpty = lazy(() => import("./components/OnboardingEmpty").then((m) => ({ default: m.OnboardingEmpty })));
@@ -151,7 +154,7 @@ import {
   type StartAnswers,
   type StartRecord,
 } from "./onboarding";
-import { currentFace, DRAFT_PERSONA_ID, rememberFace, rollLook, subscribeLooks } from "./activity/appearance";
+import { currentFace, DRAFT_PERSONA_ID, lookOf, rememberFace, rollLook, subscribeLooks } from "./activity/appearance";
 import { personaFaceToSvg, rasterizeFaceToRgba, updateDocumentFavicon } from "./activity/favicon";
 import { isDesktopRuntime, setTrayIcon } from "./services/desktopApi";
 import { startupMark } from "./startupTrace";
@@ -247,6 +250,8 @@ interface PendingWorkspaceSend {
   text: string;
   attachments?: TurnAttachments;
   pick?: ChatPick;
+  /** An existing chat instead of a new draft. */
+  session?: string;
 }
 
 export function App() {
@@ -255,6 +260,9 @@ export function App() {
   // Text typed over an open workspace deck is sent once that workspace's
   // new draft exists.
   const [pendingWorkspaceSend, setPendingWorkspaceSend] = useState<PendingWorkspaceSend | null>(null);
+  const [teamSheetWs, setTeamSheetWs] = useState("");
+  /** Teams started here, until the chat list knows them. */
+  const [startedTeams, setStartedTeams] = useState<Record<string, string>>({});
   // Canonical user-plane id used to partition server-side model picks. Empty
   // means "owner" on the relay; once the profile resolves the explicit id is
   // sent so the same user does not depend on each remote host's owner default.
@@ -742,6 +750,44 @@ export function App() {
     selectChat(ws, persona || defaultPersonaOf(ws), session, true);
   };
 
+  const openTeamSheet = (ws: string) => {
+    tree.expandWs(ws);
+    setTeamSheetWs(ws);
+  };
+
+  const startTeamFromSheet = async (order: TeamOrder) => {
+    const ws = teamSheetWs;
+    if (!activeInstance || !ws) return;
+    const { askForTeam, launchTeam } = await import("./teamLaunch");
+    if (!order.teamId && !order.members.length) {
+      // Nobody picked: the start page chat puts the team together.
+      if (!home) throw new Error(tr("Klanker cannot do this here. Pick the agents yourself."));
+      const text = askForTeam(order, tree.workspaces.find((row) => row.id === ws)?.label || ws);
+      openOverview();
+      setPendingWorkspaceSend({
+        ws: home.workspace,
+        persona: defaultPersonaOf(home.workspace),
+        session: home.session_id,
+        text,
+      });
+      setTeamSheetWs("");
+      return;
+    }
+    const started = await launchTeam(activeInstance, ws, order, tree.treePersonas[ws] || [], startPickRef.current);
+    if (started.saved) tree.refreshPersonas(ws, { force: true });
+    setStartedTeams((cur) => ({ ...cur, [started.session]: started.team }));
+    setTeamSheetWs("");
+    // The task stands there at once; the first answer takes some seconds.
+    const key = `${ws} ${started.lead}`;
+    setChats((prev) => {
+      const bucket = normBucket(prev[key] ?? loadBucket(key) ?? EMPTY_BUCKET);
+      const first: ChatMessage = { id: randomUuid(), role: "user", content: order.text, timestamp: new Date().toISOString() };
+      return { ...prev, [key]: { ...bucket, items: [...bucket.items, { id: randomUuid(), session: started.session, messages: [first] }] } };
+    });
+    openOverviewChat(ws, started.session, started.lead);
+    tree.refreshSessions(ws, started.lead);
+  };
+
   const newChatFromOverview = (ws: string) => {
     if (!ws) return;
     setActivePluginTab(null);
@@ -1131,22 +1177,23 @@ export function App() {
     return openChat.session || undefined;
   })();
   const openTeamId = openChat?.session
-    ? tree.serverSessions[selKey]?.find((row) => row.id === openChat.session)?.team || ""
+    ? Object.entries(tree.serverSessions).flatMap(([key, rows]) => key.startsWith(`${selWs} `) ? rows : [])
+      .find((row) => row.id === openChat.session && row.team)?.team || startedTeams[openChat.session] || ""
     : "";
   const teamChat = useMemo(() => {
     if (!openTeamId) return undefined;
     const personas = tree.treePersonas[selWs] || [];
-    const row = personas.find((persona) => persona.id === openTeamId && persona.team);
-    if (!row?.team) return undefined;
-    const members = row.team.members;
+    const team = teamOf(openTeamId, personas);
+    if (!team) return undefined;
+    const members = team.members;
     return {
-      id: row.id,
+      id: openTeamId,
       members,
-      lead: row.team.lead,
-      limit: row.team.limit,
+      lead: team.lead,
+      limit: team.limit,
       speakers: members.map((id) => {
         const speaker = personas.find((persona) => persona.id === id);
-        return { id, name: personaVisibleLabel(speaker, id), appearance: speaker?.appearance, avatar: speaker?.avatar };
+        return { id, name: personaVisibleLabel(speaker, id), appearance: speaker?.appearance || lookOf(id), avatar: speaker?.avatar };
       }),
     };
   }, [openTeamId, selWs, tree.treePersonas]);
@@ -3107,7 +3154,7 @@ export function App() {
   // draft is live; the turn pipeline reads the already switched context.
   const workspaceSendReady = Boolean(
     pendingWorkspaceSend && pendingWorkspaceSend.ws === selWs && pendingWorkspaceSend.persona === (selPersona || "default")
-    && openChat?.draft && (wsHosts || tree.workspaces.length <= 1)
+    && (pendingWorkspaceSend.session ? openChat?.session === pendingWorkspaceSend.session : openChat?.draft) && (wsHosts || tree.workspaces.length <= 1)
   );
   useEffect(() => {
     if (!workspaceSendReady || !pendingWorkspaceSend) return;
@@ -3713,6 +3760,8 @@ export function App() {
           onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
           onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
           onNewChatInWorkspace={handleRailNewChatInWorkspace}
+          onNewTeamInWorkspace={openTeamSheet}
+          personasByWorkspace={tree.treePersonas}
           stateOf={chatStateOf}
           workspaceStateOf={workspaceStateOf}
           onOpenWorkspaceOverview={openWorkspaceInOverview}
@@ -3800,6 +3849,8 @@ export function App() {
                           if (selWs) newChat(selWs, defaultPersonaOf(selWs));
                         }}
                         onNewChatInWorkspace={handleRailNewChatInWorkspace}
+                        onNewTeamInWorkspace={openTeamSheet}
+                        personasByWorkspace={tree.treePersonas}
                         onSwitchWorkspace={switchWorkspaceContext}
                         onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
                         onWorkspaceSettings={(wsId) => openWorkspacePanel(wsId)}
@@ -4213,6 +4264,18 @@ export function App() {
             items={paletteItems}
             instance={activeInstance}
             workspace={effectiveSelWs}
+          />
+        </Suspense>
+      )}
+      {teamSheetWs && (
+        <Suspense fallback={null}>
+          <TeamStartSheet
+            workspace={teamSheetWs}
+            workspaceLabel={tree.workspaces.find((row) => row.id === teamSheetWs)?.label || teamSheetWs}
+            agents={(tree.treePersonas[teamSheetWs] || []).map((row) => ({ ...row, name: personaVisibleLabel(row, row.id) }))}
+            onClose={() => setTeamSheetWs("")}
+            onNewAgent={() => { const ws = teamSheetWs; setTeamSheetWs(""); openPersonaNameStep(ws); }}
+            onStart={startTeamFromSheet}
           />
         </Suspense>
       )}
