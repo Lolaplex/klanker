@@ -4,13 +4,17 @@ area: wire
 needs: []
 accept: invite/join roundtrip on two hosts where a forged grant (wrong signature, wrong ws_id, expired) is refused loud and a legitimate join converges after one sync tick — verified by member-set inspection on both ends, not self-report
 surface: any
-status: landed
+status: waived
 evidence: M
 board: klanker#246
 provenance: klanker@5615c52 wire scan 2026-12-10 (epic board klanker#244, card #246)
 ---
 
 # ws-invite-signed-grants
+
+Waived 2026-12-30: guests in a workspace and links to join it are gone. A workspace
+is shared from person to person (`src/klanker/peers.py`), and the code and tests
+of this entry were removed with the guests.
 
 `klanker workspace invite` mints a ws-scoped pair code on the hub
 (`src/klanker/wshare.py::cmd_ws_invite`; `mgmt.py` notes "the ws id

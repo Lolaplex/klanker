@@ -46,7 +46,7 @@ export interface RibbonEntry {
 
 export interface NavEntry extends RibbonEntry {
   /** Stable primary-navigation route id. The `plugin:` namespace prevents
-   *  collisions with fixed core surfaces (chat/missions/specialists/plugins). */
+   *  collisions with fixed core surfaces (chat/overview/plugins). */
   viewId: `plugin:${string}`;
 }
 

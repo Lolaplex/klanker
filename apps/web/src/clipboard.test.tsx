@@ -6,7 +6,6 @@ import { createRoot } from "react-dom/client";
 import { copyText, copyTextSync } from "./lib/clipboard.ts";
 import { CopyButton } from "./components/CopyButton.tsx";
 import { ConnectDeviceModal } from "./components/ConnectDeviceModal.tsx";
-import { WsInviteCard } from "./components/WsInviteCard.tsx";
 import { clearSWRCache } from "./services/swrCache.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
 
@@ -168,7 +167,7 @@ describe("browser clipboard copy", () => {
     }
   });
 
-  it("WsInviteCard copy buttons and CopyButton report real state without faking success", async () => {
+  it("CopyButton reports real state without faking success", async () => {
     Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
     Object.defineProperty(window.navigator, "clipboard", { value: undefined, configurable: true });
 
@@ -194,30 +193,5 @@ describe("browser clipboard copy", () => {
       r.unmount();
     }
 
-    (globalThis as { fetch: unknown }).fetch = async () =>
-      new Response(JSON.stringify({
-        ok: true,
-        code: "INV1-2345",
-        pair_url: "https://klanker.example.com/#kind=ws&ws=alpha&pair=INV1-2345",
-        expires_in: 300,
-      }), { status: 200, headers: { "Content-Type": "application/json" } });
-
-    copied.length = 0;
-    allowCopy = true;
-    const w = await renderInDom(React.createElement(WsInviteCard, { ws: "alpha" }));
-    try {
-      const inviteBtn = [...document.querySelectorAll("button")].find((b) => (b.textContent || "").includes("invite")) as HTMLButtonElement | undefined;
-      assert.ok(inviteBtn, "invite button missing");
-      await act(async () => { inviteBtn.click(); });
-      await flush(80);
-      const copyCode = [...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "copy") as HTMLButtonElement | undefined;
-      const copyLink = [...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "copy link") as HTMLButtonElement | undefined;
-      assert.ok(copyCode && copyLink, "WsInviteCard copy buttons missing");
-      await act(async () => { copyCode.click(); });
-      await act(async () => { copyLink.click(); });
-      assert.deepEqual(copied, ["INV1-2345", "https://klanker.example.com/#kind=ws&ws=alpha&pair=INV1-2345"]);
-    } finally {
-      w.unmount();
-    }
   });
 });

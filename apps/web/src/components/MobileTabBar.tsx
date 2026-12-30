@@ -66,7 +66,6 @@ export function MobileTabBar({
       <div className="mobile-tab-row flex h-14 w-full items-stretch">
         {renderTab({ id: "overview", label: t("navOverview"), icon: CORE_ENTRIES[0].icon })}
         {renderTab({ id: "chats", label: tr("Chats"), icon: MessagesSquare })}
-        {renderTab({ id: "specialists", label: t("navSpecialists"), icon: CORE_ENTRIES[1].icon })}
         {favorite ? renderTab({ id: favorite.viewId, label: tr(favorite.label), navEntry: favorite }) : null}
         {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navPlugins"), icon: PLUGIN_MANAGER_ENTRY.icon })}
       </div>

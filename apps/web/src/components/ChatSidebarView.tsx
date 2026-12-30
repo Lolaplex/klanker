@@ -143,6 +143,17 @@ export function ChatSidebarView({
     }
   }, [multiMode, expandedIds]);
 
+  // A section can be open from last time before anybody asked for its chats.
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!multiMode) return;
+    for (const ws of orderedWorkspaces) {
+      if (ws.id === activeWsId || !expandedIds.includes(ws.id) || sessionsByWorkspace?.[ws.id] || asked.current.has(ws.id)) continue;
+      asked.current.add(ws.id);
+      onExpandWorkspace?.(ws.id);
+    }
+  }, [multiMode, expandedIds, orderedWorkspaces, activeWsId, sessionsByWorkspace, onExpandWorkspace]);
+
   const groups = useMemo(() => {
     const rows = sessions
       .filter(isVisibleSession)
@@ -363,7 +374,7 @@ export function ChatSidebarView({
                 </div>
                 {isExpanded ? (
                   <div data-testid={`ws-section-body-${ws.id}`} className="ml-2.5 mt-0.5 flex flex-col gap-px border-l border-subtle pl-1.5">
-                    {rows.length === 0 ? (
+                    {rows.length === 0 ? (!isWsActive && !sessionsByWorkspace?.[ws.id] ? null :
                       <p className="px-2 py-1 text-[10px] text-ink-dim">{t("No chats yet")}</p>
                     ) : (
                       rows.map((row) => renderRow(row, isWsActive, ws.id))

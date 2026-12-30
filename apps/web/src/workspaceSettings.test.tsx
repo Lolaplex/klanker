@@ -23,7 +23,7 @@ const ws = (over: Record<string, unknown> = {}): WorkspaceRow =>
     sync_hosts: [],
     default_host: "",
     repos: [{ slug: "org/app", url: "git@example:org/app.git", checkout_mode: "worktree" }],
-    execution: { failover: "none", guest_mode: "sync_only" },
+    execution: { failover: "none" },
     folders: [],
     ...over,
   }) as unknown as WorkspaceRow;

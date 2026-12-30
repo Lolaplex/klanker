@@ -366,63 +366,6 @@ def test_inject_steers_abi_turn_and_abi_steer_reaches_legacy_turn(kernel_server,
     assert steer_row["actor"]["subject"] == "web"
 
 
-def test_ws_member_allowed_turn_reaches_kernel_with_scoped_caller(kernel_server, monkeypatch):
-    from agents_relay.devices import mint_device
-
-    host = kernel_server["host"]
-    ws = host.create("wmember", "wmember", execution={
-        "owner": "", "failover": "none", "lease_sec": 45,
-        "allow_guest_local": True,
-    })
-    ws.config.write_text(json.dumps({"approval": {"mode": "strict"}}), encoding="utf-8")
-    device = mint_device(label="guest", role="ws_member", allowlist=["wmember"])
-    from agents_workspace.members import write_members
-
-    guest = host.user("u_guest123456").init()
-    write_members(ws, [{"id": device["device_id"], "role": "member", "user_id": guest.id}])
-    import klanker.abi_http as abi_http
-
-    original_caller = abi_http._caller_from_transport
-    seen_callers: list[dict] = []
-
-    def capture_caller(handler):
-        row = original_caller(handler)
-        seen_callers.append(dict(row))
-        return row
-
-    monkeypatch.setattr(abi_http, "_caller_from_transport", capture_caller)
-
-    def fake_iter(params, config=None, **kwargs):
-        yield StreamEvent(type="delta", text="guest answer")
-        yield StreamEvent(type="trailer", session=params.session, returncode=0)
-
-    monkeypatch.setattr(turn_mod, "iter_loop_stream_live", fake_iter)
-    response = _open(
-        kernel_server,
-        "POST",
-        "/v1/chat/stream",
-        obj={
-            "text": "guest hello",
-            "workspace": "wmember",
-            "session": "ses-member",
-            "run": "r-member",
-        },
-        headers={
-            "Authorization": f"Bearer {device['device_token']}",
-            "X-Device-Id": device["device_id"],
-        },
-    )
-    body = response.read().decode("utf-8")
-    assert response.status == 200, body
-    assert '"text": "guest answer"' in body
-    rows = kernel_for_host(host).turns.list()
-    assert len(rows) == 1
-    assert rows[0]["workspace_id"] == "wmember"
-    assert seen_callers and seen_callers[0]["class"] == "remote-device"
-    assert "ws:wmember" in seen_callers[0]["grants"]
-    assert "ws:*" not in seen_callers[0]["grants"]
-
-
 def test_legacy_stream_disconnect_cancels_kernel_turn(kernel_server, monkeypatch):
     started = threading.Event()
     finished = threading.Event()

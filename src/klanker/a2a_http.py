@@ -37,7 +37,7 @@ def route_match(path: str) -> bool:
 
 def _authorize(h: Any, method: str, path: str, query: dict[str, str]) -> str:
     """Authenticate and authorize; return the decoded workspace id or ''."""
-    from agents_relay.http_adapter import _check_secret, _ws_member_gate
+    from agents_relay.http_adapter import _check_secret
 
     if not _check_secret(h, getattr(h, "relay_secret", ""), query):
         h.send_error(401, "unauthorized")
@@ -49,14 +49,8 @@ def _authorize(h: Any, method: str, path: str, query: dict[str, str]) -> str:
         return ""
     ctx = h._auth_ctx() if hasattr(h, "_auth_ctx") else {}
     if ctx.get("kind") == "device":
-        role = str(ctx.get("role") or "")
-        if role == "ws_member":
-            reason = _ws_member_gate(ctx, method, path, parts, query)
-            if reason:
-                h.send_error(403, reason)
-                return ""
-        elif role != "host":
-            h.send_error(403, "a2a requires operator, host-device, or workspace-member authority")
+        if str(ctx.get("role") or "") != "host":
+            h.send_error(403, "a2a requires operator or host-device authority")
             return ""
     return ws_id
 

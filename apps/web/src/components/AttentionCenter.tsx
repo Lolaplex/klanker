@@ -68,7 +68,7 @@ function AttentionCenterSurface({ instance, queue, onOpenChat, ...notifications 
             <span
               data-testid="attention-badge"
               aria-label={`${totalCount} attention items`}
-              className="absolute right-0.5 top-0.5 min-w-4 rounded-full border border-strong bg-accent px-1 py-px text-center text-[9px] leading-3 text-accent-ink"
+              className={`absolute right-0.5 top-0.5 min-w-4 rounded-full border border-strong px-1 py-px text-center text-[9px] leading-3 text-accent-ink ${urgentCount > 0 ? "bg-warn" : "bg-accent"}`}
             >
               {totalCount > 99 ? "99+" : totalCount}
             </span>
@@ -77,7 +77,7 @@ function AttentionCenterSurface({ instance, queue, onOpenChat, ...notifications 
             <span
               data-testid="attention-urgent-count"
               aria-label={`${urgentCount} items need you`}
-              className="absolute left-0.5 top-0.5 min-w-4 rounded-full border border-strong bg-warn px-1 py-px text-center text-[9px] leading-3 text-accent-ink"
+              className="sr-only"
             >
               {urgentCount > 99 ? "99+" : urgentCount}
             </span>

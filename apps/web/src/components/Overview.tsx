@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from "react";
-import type { WorkspaceRow } from "../types/klanker";
+import React, { Suspense, lazy, useMemo, useRef, useState } from "react";
+import type { KlankerInstance, WorkspaceRow } from "../types/klanker";
 import type { NeedsYouAction, NeedsYouItem } from "../services/needsYouApi";
 import type {
   OverviewCard,
@@ -9,6 +9,7 @@ import type {
   OverviewImagesCard,
   OverviewLaterCard,
   OverviewResultCard,
+  OverviewTeamCard,
   OverviewWaitingCard,
   OverviewWorkCard,
   OverviewWorkspace,
@@ -17,18 +18,31 @@ import { FINISHED, gridRows, orderCards } from "../overview";
 import { isSessionUnread } from "../readState";
 import { t as tr, useI18n } from "../i18n";
 import "./overview.css";
+import type { MainClientProfile } from "../mainClient";
+import type { SpecialistScope } from "../services/api";
+import { api } from "../services/api";
+import { AssigneeBadge } from "./AssigneeBadge";
+
+const AgentsSection = lazy(() => import("./AgentsSection").then((m) => ({ default: m.AgentsSection })));
 
 export interface OverviewProps {
   workspaces: WorkspaceRow[];
   data: OverviewWorkspace[];
   openWorkspace: string | null;
   onOpenWorkspace: (id: string | null) => void;
-  onOpenChat: (ws: string, session: string) => void;
+  onOpenChat: (ws: string, session: string, persona?: string) => void;
   onNeedsYouAction: (item: NeedsYouItem, action: NeedsYouAction, body?: Record<string, unknown>) => void | Promise<void>;
   onLaterStart: (ws: string, id: string) => void | Promise<void>;
   onLaterRemove: (ws: string, id: string) => void | Promise<void>;
   onSetGoal: (ws: string, text: string) => void | Promise<void>;
   onNewChat: (ws: string) => void;
+  onStopTeam?: (ws: string, session: string) => void | Promise<void>;
+  instance?: KlankerInstance | null;
+  mainClient?: MainClientProfile;
+  onOpenAgent?: (ws: string, persona: string) => void;
+  onEditAgent?: (id: string, scope?: SpecialistScope) => void;
+  onNewAgent?: () => void;
+  onOpenTeam?: (ws: string, session: string, lead: string) => void;
 }
 
 function relTime(iso: string): string {
@@ -200,12 +214,13 @@ function GoalBody({ ws, card, edit, onSetGoal }: {
   );
 }
 
-function LaterRows({ ws, card, all, onStart, onRemove }: {
+function LaterRows({ ws, card, all, onStart, onRemove, instance }: {
   ws: string;
   card: OverviewLaterCard;
   all: boolean;
   onStart: OverviewProps["onLaterStart"];
   onRemove: OverviewProps["onLaterRemove"];
+  instance: OverviewProps["instance"];
 }) {
   const rows = all ? card.items : card.items.slice(0, 3);
   return (
@@ -213,6 +228,7 @@ function LaterRows({ ws, card, all, onStart, onRemove }: {
       {rows.map((item) => (
         <div className="ov-later-row" key={item.id}>
           <span>{item.title}</span>
+          <AssigneeBadge instance={instance} who={item.who} className="border-white/20 text-white/70" />
           <span className="ov-later-actions">
             <button type="button" className="ov-mini-btn" data-testid={`overview-later-start-${item.id}`} onClick={(event) => { stop(event); void onStart(ws, item.id); }}>▷</button>
             {all ? <button type="button" className="ov-mini-btn" data-testid={`overview-later-remove-${item.id}`} onClick={(event) => { stop(event); void onRemove(ws, item.id); }}>×</button> : null}
@@ -223,14 +239,26 @@ function LaterRows({ ws, card, all, onStart, onRemove }: {
   );
 }
 
+async function stopTeamCard(props: Pick<OverviewProps, "instance" | "onStopTeam">, ws: string, card: OverviewTeamCard): Promise<void> {
+  if (!card.session) return;
+  if (props.onStopTeam) {
+    await props.onStopTeam(ws, card.session);
+    return;
+  }
+  if (!props.instance) return;
+  const run = (await api.getActiveRun(props.instance, { workspace: ws, session: card.session }))?.run;
+  if (run) await api.stopRun(props.instance, run);
+}
+
 function CardBody({ ws, card, deck, goalEdit, props }: {
   ws: string;
   card: OverviewCard;
   deck: boolean;
   goalEdit: boolean;
-  props: Pick<OverviewProps, "onNeedsYouAction" | "onLaterStart" | "onLaterRemove" | "onSetGoal">;
+  props: Pick<OverviewProps, "onNeedsYouAction" | "onLaterStart" | "onLaterRemove" | "onSetGoal" | "onOpenChat" | "onStopTeam" | "instance">;
 }) {
   const { t } = useI18n();
+  const [teamError, setTeamError] = useState("");
   if (card.kind === "waiting") {
     const item = card.item;
     return (
@@ -301,7 +329,26 @@ function CardBody({ ws, card, deck, goalEdit, props }: {
     return (
       <>
         <div className="ov-title">{card.count === 1 ? t("1 idea ready") : t("{count} ideas ready", { count: card.count })}</div>
-        <LaterRows ws={ws} card={card} all={deck} onStart={props.onLaterStart} onRemove={props.onLaterRemove} />
+        <LaterRows ws={ws} card={card} all={deck} onStart={props.onLaterStart} onRemove={props.onLaterRemove} instance={props.instance} />
+      </>
+    );
+  }
+  if (card.kind === "team") {
+    const row = card as OverviewTeamCard;
+    return (
+      <>
+        <div className="ov-title">{row.title}</div>
+        <div className="ov-rowslist">
+          {(row.messages || []).slice(-2).map((message, index) => (
+            <div className="ov-sub" key={`${message.name}-${index}`}><b>{message.name}</b> {message.text}</div>
+          ))}
+        </div>
+        <div className="ov-foot">
+          <span className="ov-chip">{t("{count} of {limit}", { count: row.count, limit: row.limit })}</span>
+          <button type="button" className="ov-btn ov-btn-primary" data-testid={`team-card-read-${card.key}`} onClick={(event) => { stop(event); if (row.session) props.onOpenChat(ws, row.session, row.persona); }}>{t("Read along")}</button>
+          <button type="button" className="ov-btn" data-testid={`team-card-stop-${card.key}`} onClick={(event) => { stop(event); setTeamError(""); void stopTeamCard(props, ws, row).catch((error) => setTeamError(error instanceof Error ? error.message : String(error))); }}>{t("Stop")}</button>
+        </div>
+        {teamError ? <div className="ov-sub" role="alert">{teamError}</div> : null}
       </>
     );
   }
@@ -317,6 +364,7 @@ function cardLabel(card: OverviewCard, t: (key: string) => string): string {
   if (card.kind === "goal") return t("Goal");
   if (card.kind === "date") return t("Date");
   if (card.kind === "later") return t("Later");
+  if (card.kind === "team") return t("Team");
   return (card as OverviewCardBase).kind;
 }
 
@@ -336,7 +384,7 @@ function CardView({ ws, card, deck, slide, props }: {
       return;
     }
     if (card.kind === "goal" || card.kind === "later" || !card.session) props.onOpenWorkspace(ws);
-    else props.onOpenChat(ws, card.session);
+    else props.onOpenChat(ws, card.session, card.persona);
   };
   return (
     <div
@@ -449,6 +497,18 @@ function OpenWorkspace({ ws, row, cards, props }: {
       ) : (
         <div className="ov-card ov-front ov-empty" data-testid={`overview-empty-${id}`}>{t("Nothing open")}</div>
       )}
+      <Suspense fallback={null}>
+        <AgentsSection
+          instance={props.instance}
+          workspace={id}
+          workspaces={props.workspaces}
+          mainClient={props.mainClient}
+          onOpenAgent={props.onOpenAgent}
+          onEditAgent={props.onEditAgent}
+          onNewAgent={props.onNewAgent}
+          onOpenTeam={props.onOpenTeam}
+        />
+      </Suspense>
     </div>
   );
 }

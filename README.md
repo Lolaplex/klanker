@@ -192,7 +192,7 @@ and the overlay. The full workspace/store/sync/relay contract:
 | Windows desktop app + tray | `apps/desktop/` thin shell over `apps/web/` | in progress |
 | Cross-device live turn streaming | `GET /v1/runs/stream` fan-out | landed |
 | Workspace op-log sync | `SyncRuntime` (`wssync`) over relay channel | landed |
-| Pair-once / share-per-ws | `workspace invite\|join\|share`, hub `/v1/pair/*` | landed |
+| Pair-once device enrolment | `klanker device pair`, hub `/v1/pair/*` | landed |
 | Session host binding + worktrees | `session:host` datom, `klanker/s-<id>` branches | landed |
 | Remote turn dispatch + run leases | `remote_dispatch`, `/v1/hub/lease` | landed |
 | File domains → store.db | `klanker migrate --to-store` | landed |
@@ -213,10 +213,7 @@ and the overlay. The full workspace/store/sync/relay contract:
 | `klanker routine add\|say\|list\|pause\|resume\|remove\|run` | LLM routines (`prompt` + `at`/`cron`) |
 | `klanker evidence --from <day> --to <day>` | Per-day routine runs and workspace files |
 | `klanker workspace create\|list` | Manage workspaces on this host |
-| `klanker workspace share\|unshare\|members` | Grant/revoke paired-device access; show policy + member set |
-| `klanker workspace invite\|join` | Mint a ws-scoped pair code/QR on the hub / redeem one |
 | `klanker hub mark-owner <hub>` | Explicitly mark a legacy hub link as an owner-fleet pairing |
-| `klanker workspace privacy heal [--audit] [--yes]` | Audit or explicitly repair pre-fix guest-carrying `synced` workspaces on mixed hosts |
 | `klanker migrate --to-store [--archive]` | Fold personas/config/memory into `<ws>/store.db` |
 | `klanker persona list\|add\|inbox\|task\|handoff` | Persona registry + inbox handoffs |
 | `klanker import` | Import `~/.claude`, `~/.codex`, `~/.cursor` rules/skills/mcp into a workspace |

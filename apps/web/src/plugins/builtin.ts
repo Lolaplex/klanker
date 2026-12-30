@@ -1,5 +1,4 @@
 import type { LoadedPlugin } from "./types";
-import "./builtinMissions";
 
 /** First-party plugins bundled with the shell — same manifest + slot
  *  contract as workspace plugins (`origin: "first-party"`, assets under
@@ -38,22 +37,6 @@ export const BUILTIN_PLUGINS: LoadedPlugin[] = [
         tabs: [{ id: "map", title: "Workshop", retainWhenHidden: true }],
       },
       state: { persist: true, maxBytes: 65536, schemaVersion: 1 },
-    },
-  },
-  {
-    origin: "first-party",
-    row: { id: "builtin.missions", version: "0.1.0", trust_tier: "L0", enabled: true, origin: "first-party" },
-    manifest: {
-      schema: "plugin/v1",
-      id: "builtin.missions",
-      name: "Missions",
-      version: "0.1.0",
-      trust_tier: "L0",
-      icon: { kind: "symbol", value: "monitor" },
-      contributions: {
-        tabs: [{ id: "missions", title: "Missions", retainWhenHidden: true }],
-        sidebarDefault: false,
-      },
     },
   },
   {

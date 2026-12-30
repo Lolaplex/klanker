@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- One start page: a stack of cards for every workspace, with what waits for you, what runs and what is done. A tap opens the workspace there, with its goal, "later", chats and agents. The sidebar and the chat bar stay.
+- "Needs you" collects questions, approvals, failed and limited turns of all workspaces and devices in one place, with one number.
+- The chat on the start page works across workspaces: it lists and creates workspaces, starts chats in them and puts tasks into "later".
+- Teams: several agents answer in one chat, a lead hands over, and a limit ends the round. Helpers of a chat are shown inside that chat; you can look in, write to them and stop them.
+- Share a workspace with another person by user id. Memory, goal and "later" go both ways and work offline; chats and personal notes stay private. Changes to the same note are merged, and both versions are kept.
+
+### Removed
+- The pages for topics and for all agents are gone. Goal and "later" are in the workspace on the start page, agents too; old links open the start page.
+- Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
+
 ### Fixed
+- With three or more own devices a workspace made on one of them no longer drops out of the sync. A device that did not know the maker yet wrote "member" into the shared list, and all devices were shut out. Workspaces that were hit already come back by themselves.
 - No red sync symbol on a lone device that offers a hub itself. It counted its own hub as a connection.
 - The view of all workspaces (Workshop, before: Map) opens again. It turned the whole window black.
 - "New memory" opens today's note when there is one instead of starting an empty note under the same name.

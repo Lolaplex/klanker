@@ -71,8 +71,12 @@ def test_hub_connect_redeems_persists_and_attaches(host, monkeypatch):
     def fake_connect(url, cred, *, label=""):
         assert url == "https://hub:8787"
         assert cred == "ABCD"
+        rows = {"hubs": {"hub1": {
+            "hub_url": url, "device_id": "dev-me", "label": label,
+            "last_seq": 0, "connected_at": 1}}}
+        (host.clients / "hubs.json").write_text(json.dumps(rows))
         return {"hub_id": "hub1", "device_id": "dev-me",
-                "ws": "w9", "reused": True,
+                "reused": True,
                 "hub_url": url, "label": label}
 
     monkeypatch.setattr(cc, "connect_hub", fake_connect)
@@ -80,7 +84,8 @@ def test_hub_connect_redeems_persists_and_attaches(host, monkeypatch):
         {"url": "https://hub:8787/#pair=ABCD", "label": "vps"})
     assert out["ok"] is True
     assert out["hub_id"] == "hub1"
-    assert out["ws"] == "w9"
+    rows = json.loads((host.clients / "hubs.json").read_text())["hubs"]
+    assert rows["hub1"]["owner_link"] is True
     assert out["reused"] is True
     assert out["connected"] is True
     assert attached == [1]
@@ -264,43 +269,13 @@ def test_user_memory_api_round_trip_and_device_denied(host, monkeypatch):
 
 
 def test_member_profile_self_service_and_operator_acl(host, monkeypatch):
-    from agents_workspace.members import add_member, read_members
+    from agents_workspace.members import add_member
 
     ws = host.create("team")
-    add_member(ws, "dev-guest", role="member")
+    add_member(ws, "member-a", role="member")
     add_member(ws, "web", role="owner")
     with monkeypatch.context() as mp:
         mp.setattr("agents_relay.http_adapter._check_secret", lambda *_a, **_k: True)
-        ctx = {
-            "kind": "device",
-            "role": "ws_member",
-            "device_id": "dev-guest",
-            "allowlist": frozenset({"team"}),
-        }
-        put = _HttpDouble(
-            "/v1/workspaces/team/members/self/profile",
-            ctx=ctx,
-            body={"profile": {
-                "display_name": "Guest",
-                "language": "en",
-                "tone": "concise",
-                "style_note": "direct",
-            }},
-        )
-        assert mgmt._dispatch(put, "PUT") is True
-        assert put.status == 200
-        row = next(row for row in read_members(ws) if row["id"] == "dev-guest")
-        assert row["profile"]["display_name"] == "Guest"
-        assert row["profile"]["tone"] == "concise"
-
-        other = _HttpDouble(
-            "/v1/workspaces/team/members/web/profile",
-            ctx=ctx,
-            body={"profile": {"display_name": "pwned"}},
-        )
-        assert mgmt._dispatch(other, "PUT") is True
-        assert other.error[0] == 403
-
         cookie = _HttpDouble(
             "/v1/workspaces/team/members/self/profile",
             ctx={"kind": "cookie", "user": "web"},
@@ -309,7 +284,7 @@ def test_member_profile_self_service_and_operator_acl(host, monkeypatch):
         assert cookie.json_body["member"]["id"] == "web"
 
         host_device = _HttpDouble(
-            "/v1/workspaces/team/members/dev-guest/profile",
+            "/v1/workspaces/team/members/member-a/profile",
             ctx={"kind": "device", "role": "host", "device_id": "dev-host"},
             body={"profile": {"display_name": "Edited", "tone": "terse"}},
         )
@@ -317,8 +292,16 @@ def test_member_profile_self_service_and_operator_acl(host, monkeypatch):
         assert host_device.status == 200
         assert host_device.json_body["profile"]["display_name"] == "Edited"
 
+        client_device = _HttpDouble(
+            "/v1/workspaces/team/members/member-a/profile",
+            ctx={"kind": "device", "role": "client", "device_id": "dev-client"},
+            body={"profile": {"display_name": "pwned"}},
+        )
+        assert mgmt._dispatch(client_device, "PUT") is True
+        assert client_device.error[0] == 403
+
         invalid = _HttpDouble(
-            "/v1/workspaces/team/members/dev-guest/profile",
+            "/v1/workspaces/team/members/member-a/profile",
             body={"profile": {"display_name": "x", "password": "no"}},
         )
         assert mgmt._dispatch(invalid, "PUT") is True
@@ -343,36 +326,25 @@ def test_member_profile_cookie_self_never_falls_back_to_owner(host, monkeypatch)
 
 
 def test_hub_connect_persists_owner_link_marker(host, monkeypatch):
-    """The redeem discriminates owner-fleet pairings from ws-invite links:
-    only the former may ever carry the owner user plane (klanker user-sync
-    reconcile reads the marker — ws_member credentials must never authorize
-    it)."""
+    """Owner-fleet pairings are the only hub links; user-plane sync reads
+    this marker before it may use the link."""
     monkeypatch.setattr(mgmt, "_hubs_path",
                         lambda: host.clients / "hubs.json")
     monkeypatch.setattr(mgmt, "_runtime", lambda: None)
 
     import agents_relay.channel_client as cc
 
-    def make_fake(ws_grant):
-        def fake_connect(url, cred, *, label=""):
-            rows = json.loads((host.clients / "hubs.json").read_text()) \
-                if (host.clients / "hubs.json").exists() else {"hubs": {}}
-            rows["hubs"]["hub1"] = {
-                "hub_url": url, "device_id": "dev-me", "label": label,
-                "last_seq": 0, "connected_at": 1}
-            (host.clients / "hubs.json").write_text(json.dumps(rows))
-            return {"hub_id": "hub1", "device_id": "dev-me",
-                    "ws": ws_grant, "reused": False,
-                    "hub_url": url, "label": label}
-        return fake_connect
+    def fake_connect(url, cred, *, label=""):
+        rows = json.loads((host.clients / "hubs.json").read_text()) \
+            if (host.clients / "hubs.json").exists() else {"hubs": {}}
+        rows["hubs"]["hub1"] = {
+            "hub_url": url, "device_id": "dev-me", "label": label,
+            "last_seq": 0, "connected_at": 1}
+        (host.clients / "hubs.json").write_text(json.dumps(rows))
+        return {"hub_id": "hub1", "device_id": "dev-me",
+                "reused": False, "hub_url": url, "label": label}
 
-    monkeypatch.setattr(cc, "connect_hub", make_fake("ws-abc"))
-    out = mgmt.hub_connect({"url": "https://hub:8787/#pair=ABCD"})
-    assert out["ok"] is True
-    rows = json.loads((host.clients / "hubs.json").read_text())["hubs"]
-    assert rows["hub1"]["owner_link"] is False
-
-    monkeypatch.setattr(cc, "connect_hub", make_fake(""))
+    monkeypatch.setattr(cc, "connect_hub", fake_connect)
     out = mgmt.hub_connect({"url": "https://hub:8787/#pair=ABCD"})
     assert out["ok"] is True
     rows = json.loads((host.clients / "hubs.json").read_text())["hubs"]

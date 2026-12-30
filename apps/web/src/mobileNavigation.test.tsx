@@ -17,14 +17,13 @@ async function render(el: React.ReactElement) {
 const pinned = { key: "x:board", viewId: "plugin:x:board", label: "Board", icon: "layout-grid", pluginId: "x" } as unknown as NavEntry;
 
 describe("mobile navigation", () => {
-  it("lists Overview first, then Chats, Specialists, one favorite and Plugins", async () => {
+  it("lists Overview first, then Chats, one favorite and Plugins", async () => {
     const r = await render(<MobileTabBar active="overview" onSelect={() => {}} pluginEntries={[pinned]} />);
     const ids = [...r.host.querySelectorAll("button")].map((b) => b.dataset.testid);
     r.unmount();
     assert.deepEqual(ids, [
       "mobile-tab-overview",
       "mobile-tab-chats",
-      "mobile-tab-specialists",
       "mobile-tab-plugin-x:board",
       "mobile-tab-plugins",
     ]);

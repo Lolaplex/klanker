@@ -35,7 +35,7 @@ A machine is the physical or OS-host identity `user_machine:<uid>/<host_id>` in 
 
 - `host_id` names the machine; `device_id` names one credential. Never use a credential id as the canonical machine key when a host id is known.
 - Loopback IPC credentials remain evidence of the same machine, never independent fleet replicas. `local_ipc` and same-`host_id` rows are excluded from replica/hub topology inference.
-- A machine is `hub` only when this host actually terminates inbound non-loopback fleet or guest channels.
+- A machine is `hub` only when this host actually terminates inbound non-loopback fleet channels.
 - Revocation is credential-level evidence merged into machine status; it must not erase the canonical mapping needed to enforce that revocation.
 - Labels are projections. The canonical replicated `user_machine:display_name` wins over stale local file labels.
 

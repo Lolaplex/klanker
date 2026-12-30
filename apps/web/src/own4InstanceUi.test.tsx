@@ -5,8 +5,7 @@ import { beforeEach, describe, it } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { SurfaceShell } from "./components/SurfaceShell.tsx";
-import { MissionsOverview } from "./components/missions/MissionsOverview.tsx";
-import { SpecialistsTab } from "./components/SpecialistsTab.tsx";
+import { AgentsSection } from "./components/AgentsSection.tsx";
 import { DevicesSyncTab } from "./components/DevicesSyncTab.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
 import { clearSWRCache } from "./services/swrCache.ts";
@@ -64,32 +63,6 @@ async function input(el: HTMLInputElement, value: string): Promise<void> {
   });
 }
 
-function makeDataTransfer() {
-  const data = new Map<string, string>();
-  const types: string[] = [];
-  return {
-    dropEffect: "copy",
-    effectAllowed: "copy",
-    types,
-    setData(type: string, value: string) {
-      data.set(type, String(value));
-      if (!types.includes(type)) types.push(type);
-    },
-    getData(type: string) {
-      return data.get(type) || "";
-    },
-  };
-}
-
-async function fireDrag(type: string, el: Element, dataTransfer: ReturnType<typeof makeDataTransfer>): Promise<void> {
-  await act(async () => {
-    const event = new window.Event(type, { bubbles: true, cancelable: true });
-    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
-    el.dispatchEvent(event);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  });
-}
-
 beforeEach(() => {
   clearSWRCache();
   window.sessionStorage.clear();
@@ -99,77 +72,29 @@ beforeEach(() => {
 
 describe("OWN-4 SurfaceShell kicker", () => {
   it("suppresses a duplicate kicker but keeps a genuinely distinct parent kicker", async () => {
-    const dup = await renderInDom(<SurfaceShell title="Specialists" kicker="specialists"><div>x</div></SurfaceShell>);
+    const dup = await renderInDom(<SurfaceShell title="Agents" kicker="agents"><div>x</div></SurfaceShell>);
     try {
       const headerText = document.querySelector("header")?.textContent || "";
-      assert.equal((headerText.match(/specialists/gi) || []).length, 1);
+      assert.equal((headerText.match(/agents/gi) || []).length, 1);
     } finally {
       dup.unmount();
     }
     document.body.innerHTML = "";
-    const distinct = await renderInDom(<SurfaceShell title="Mission detail" kicker="mission:m1"><div>x</div></SurfaceShell>);
+    const distinct = await renderInDom(<SurfaceShell title="Detail view" kicker="detail:m1"><div>x</div></SurfaceShell>);
     try {
       const headerText = document.querySelector("header")?.textContent || "";
-      assert.ok(headerText.includes("mission:m1"));
-      assert.ok(headerText.includes("Mission detail"));
+      assert.ok(headerText.includes("detail:m1"));
+      assert.ok(headerText.includes("Detail view"));
     } finally {
       distinct.unmount();
     }
   });
 });
 
-describe("OWN-4 missions cleanup", () => {
-  const mission = (id: string, ws: string, title: string) => ({
-    mission_id: id,
-    entity: `mission:${id}`,
-    workspace: ws,
-    meta: { title, status: "active", workspace_id: ws, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
-    summary: { decisions: [], outcomes: [], open_questions: [], next_action: "" },
-    participants: [],
-    milestones: [],
-    links: [],
-  });
+describe("OWN-4 dual-scope agents", () => {
+  const alphaWorkspaces = [{ id: "alpha", label: "Alpha" } as WorkspaceRow];
 
-  it("follows the active workspace, uses one All workspaces pill, and has no nested tabs", async () => {
-    const stub = stubFetch((url) => {
-      if (url.includes("/v1/missions")) return jsonRes({ ok: true, missions: [mission("m-a", "alpha", "alpha work"), mission("m-b", "beta", "beta work")] });
-      if (url.includes("/v1/workspaces/alpha/jobs")) return jsonRes({ ok: true, jobs: [{ id: "job-live", status: "running", prompt: "live job" }] });
-      if (url.includes("/v1/workspaces/alpha/a2a/threads")) return jsonRes({ ok: true, threads: [{ conversation_id: "conv-1", status: "pending", subject: "pending thread" }] });
-      return null;
-    });
-    const r = await renderInDom(<MissionsOverview instance={inst} workspace="alpha" />);
-    try {
-      await until(
-        () =>
-          document.querySelector("[data-testid='mission-all-workspaces']") &&
-          document.querySelector("[data-mission-row='m-a']") &&
-          document.querySelector("[data-testid='missions-live-activity']") &&
-          document.querySelector("[data-live-job='job-live']") &&
-          document.querySelector("[data-live-thread='conv-1']"),
-        "the missions overview data"
-      );
-      assert.ok(document.querySelector("[data-testid='mission-all-workspaces']"), "all-workspaces pill missing");
-      assert.equal(document.querySelector("[data-testid='mission-workspace-filter']"), null, "legacy workspace dropdown remains");
-      assert.equal(document.querySelector("[data-missions-tab]"), null, "nested missions/jobs tab remains");
-      assert.equal(document.querySelector("[data-mc-tab]"), null, "nested specialists tab remains");
-      assert.ok(document.querySelector("[data-mission-row='m-a']"), "active workspace row missing");
-      assert.equal(document.querySelector("[data-mission-row='m-b']"), null, "foreign workspace visible before opting in");
-      assert.ok(document.querySelector("[data-testid='missions-live-activity']"), "live activity section missing");
-      assert.ok(document.querySelector("[data-live-job='job-live']"), "running job missing");
-      assert.ok(document.querySelector("[data-live-thread='conv-1']"), "pending A2A thread missing");
-
-      await click(document.querySelector("[data-testid='mission-all-workspaces']") as Element);
-      await until(() => document.querySelector("[data-mission-row='m-b']"), "the beta mission row after opting in");
-      assert.ok(document.querySelector("[data-mission-row='m-b']"), "all-workspaces pill did not reveal beta");
-    } finally {
-      r.unmount();
-      stub.restore();
-    }
-  });
-});
-
-describe("OWN-4 dual-scope specialists", () => {
-  it("renders workspace and personal sections and posts the chosen scope", async () => {
+  it("renders workspace and personal agents in the overview section and posts the chosen scope", async () => {
     const stub = stubFetch((url, init) => {
       if (url.includes("/v1/specialists") && init?.method === "POST") {
         return jsonRes({ ok: true, specialist: { id: "researcher", name: "Researcher", role: "specialist", enabled: true } }, 201);
@@ -192,168 +117,95 @@ describe("OWN-4 dual-scope specialists", () => {
     });
     const r = await renderInDom(
       <ContextMenuProvider>
-        <SpecialistsTab instance={inst} workspace="alpha" />
+        <AgentsSection instance={inst} workspace="alpha" workspaces={alphaWorkspaces} />
       </ContextMenuProvider>
     );
     try {
       await until(
-        () =>
-          document.querySelector("[data-specialist-row='qa'][data-specialist-scope='workspace']") &&
-          document.querySelector("[data-specialist-row='notes'][data-specialist-scope='personal']"),
-        "the workspace and personal specialist rows"
+        () => document.querySelector("[data-testid='agent-card-qa']") && document.querySelector("[data-testid='agent-card-notes']"),
+        "the workspace and personal agent cards"
       );
-      const text = document.body.textContent || "";
-      assert.ok(text.includes("workspace specialists"), "workspace section missing");
-      assert.ok(text.includes("personal specialists"), "personal section missing");
-      assert.ok(document.querySelector("[data-specialist-row='qa'][data-specialist-scope='workspace']"), "workspace row missing");
-      assert.ok(document.querySelector("[data-specialist-row='notes'][data-specialist-scope='personal']"), "personal row missing");
-      assert.equal(document.querySelector("[data-specialist-row='default']"), null);
-      assert.equal(document.querySelector("[data-specialist-row='main_client']"), null);
+      assert.ok(document.querySelector("[data-testid='agents-section']"), "overview agents section missing");
+      assert.ok(document.querySelector("[data-testid='agent-card-qa']"), "workspace agent card missing");
+      assert.ok(document.querySelector("[data-testid='agent-card-notes']"), "personal agent card missing");
+      assert.equal(document.querySelector("[data-testid='agent-card-default']"), null);
+      assert.equal(document.querySelector("[data-testid='agent-card-main_client']"), null);
 
-      await click(document.querySelector("[data-testid='new-specialist-btn']") as Element);
+      await click(document.querySelector("[data-testid='new-agent-btn']") as Element);
       const personalRadio = await until(() => document.querySelector("input[value='personal']") as HTMLInputElement | null, "the personal scope radio");
       await click(personalRadio);
-      await input(document.querySelector("input[aria-label='Specialist name']") as HTMLInputElement, "Researcher");
-      await input(document.querySelector("input[aria-label='Specialist id']") as HTMLInputElement, "researcher");
-      const form = document.querySelector("form") as HTMLFormElement;
+      await input(document.querySelector("input[aria-label='Agent name']") as HTMLInputElement, "Researcher");
+      await input(document.querySelector("input[aria-label='Agent id']") as HTMLInputElement, "researcher");
+      const form = document.querySelector("[role='dialog'] form") as HTMLFormElement;
       await act(async () => {
         form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
       });
       const post = await until(
         () => stub.calls.find((c) => c.init?.method === "POST" && c.url.includes("/v1/specialists")),
-        "the specialist POST"
+        "the agent POST"
       );
-      assert.ok(post, "specialist POST missing");
+      assert.ok(post, "agent POST missing");
       assert.ok(post.url.includes("scope=personal"), `scope query missing: ${post.url}`);
       const body = JSON.parse(String(post.init?.body || "{}")) as Record<string, unknown>;
       assert.equal(body.scope, "personal");
       assert.equal(body.id, "researcher");
-      assert.equal(body.enabled, true, "personal specialist create must use the user-plane enabled field");
-      assert.equal(body.accepts_messages, undefined, "personal specialist create must not write workspace accepts_messages");
+      assert.equal(body.enabled, true, "personal agent create must use the user-plane enabled field");
+      assert.equal(body.accepts_messages, undefined, "personal agent create must not write workspace accepts_messages");
 
-      await click(document.querySelector("[data-specialist-toggle='notes']") as Element);
+      await click(document.querySelector("[data-testid='agent-menu-notes']") as Element);
+      await click((await until(() => document.querySelector("[data-menu-item='pause-agent']"), "the pause action")) as Element);
       const patch = await until(
         () => stub.calls.find((c) => c.init?.method === "PATCH" && c.url.includes("/v1/specialists/notes")),
-        "the personal specialist PATCH"
+        "the personal agent PATCH"
       );
-      assert.ok(patch, "personal specialist PATCH missing");
+      assert.ok(patch, "personal agent PATCH missing");
       const patchBody = JSON.parse(String(patch.init?.body || "{}")) as Record<string, unknown>;
       assert.equal(patchBody.scope, "personal");
-      assert.equal(patchBody.enabled, false, "personal specialist toggle must write enabled");
-      assert.equal(patchBody.accepts_messages, undefined, "personal specialist toggle must not write accepts_messages");
+      assert.equal(patchBody.enabled, false, "personal agent toggle must write enabled");
+      assert.equal(patchBody.accepts_messages, undefined, "personal agent toggle must not write accepts_messages");
     } finally {
       r.unmount();
       stub.restore();
     }
   });
 
-  it("uses borderless topbar typography and copies specialists bidirectionally", async () => {
-    let copiedQaPersonal = false;
-    let copiedNotesWorkspace = false;
-    let copiedScribeWorkspace = false;
-    const qa = { id: "qa", name: "QA", role: "specialist", accepts_messages: true, system_append: "Check releases", model: "fast-model" };
-    const notes = { id: "notes", name: "Notes", role: "specialist", enabled: true, system_prompt: "Remember details", model: "personal-model" };
-    const scribe = { id: "scribe", name: "Scribe", role: "specialist", enabled: true, system_prompt: "Write minutes", model: "scribe-model" };
+  it("copies an agent to another workspace with its prompt and model", async () => {
+    const qa = { id: "qa", name: "QA", role: "specialist", accepts_messages: true, system_append: "Check releases", model: "fast-model", scope: "workspace" as const };
     const stub = stubFetch((url, init) => {
       if (url.includes("/v1/specialists") && init?.method === "POST") {
-        const body = JSON.parse(String(init.body || "{}")) as Record<string, unknown>;
-        if (body.scope === "personal" && body.id === "qa") copiedQaPersonal = true;
-        if (body.scope === "workspace" && body.id === "notes") copiedNotesWorkspace = true;
-        if (body.scope === "workspace" && body.id === "scribe") copiedScribeWorkspace = true;
-        return jsonRes({ ok: true, specialist: { ...body, role: "specialist" } }, 201);
+        return jsonRes({ ok: true, specialist: { ...JSON.parse(String(init.body || "{}")), role: "specialist" } }, 201);
       }
       if (url.includes("/v1/specialists")) {
-        const workspaceRows = [
-          qa,
-          ...(copiedNotesWorkspace ? [{ ...notes, accepts_messages: true }] : []),
-          ...(copiedScribeWorkspace ? [{ ...scribe, accepts_messages: true }] : []),
-        ];
-        const personalRows = [notes, scribe, ...(copiedQaPersonal ? [{ ...qa, enabled: true }] : [])];
-        return jsonRes({ ok: true, specialists: [...workspaceRows, ...personalRows], workspace: workspaceRows, personal: personalRows });
+        return jsonRes({ ok: true, workspace: [qa], personal: [], specialists: [qa] });
       }
       return null;
     });
     const r = await renderInDom(
       <ContextMenuProvider>
-        <SpecialistsTab instance={inst} workspace="alpha" />
+        <AgentsSection instance={inst} workspace="alpha" workspaces={[...alphaWorkspaces, { id: "beta", label: "Beta" } as WorkspaceRow]} />
       </ContextMenuProvider>
     );
     try {
-      const qaName = (await until(() => document.querySelector("[data-specialist-name='qa']"), "the specialist name")) as HTMLElement;
-      assert.ok(qaName, "specialist name missing");
-      assert.equal(qaName.textContent, "QA");
-      assert.ok(!qaName.textContent?.startsWith("@"), "specialist name keeps @ prefix");
-      for (const cls of ["font-mono", "text-[12px]", "font-semibold", "text-ink-primary"]) {
-        assert.ok(qaName.classList.contains(cls), `topbar typography class missing: ${cls}`);
-      }
-      const avatar = document.querySelector("[data-specialist-avatar='qa']") as HTMLElement;
-      assert.ok(avatar, "specialist avatar wrapper missing");
-      assert.equal(avatar.classList.contains("border"), false, "avatar wrapper keeps a border");
-      assert.equal(avatar.classList.contains("rounded-lg"), false, "avatar wrapper keeps a rounded box");
-      assert.equal(avatar.classList.contains("bg-main"), false, "avatar wrapper keeps a box fill");
+      const card = (await until(() => document.querySelector("[data-testid='agent-card-qa']"), "the agent card")) as HTMLElement;
+      const name = Array.from(card.querySelectorAll("span")).find((el) => el.textContent === "QA") as HTMLElement | undefined;
+      assert.ok(name, "agent name missing");
+      assert.ok(!name.textContent?.startsWith("@"), "agent name keeps @ prefix");
+      assert.ok(document.querySelector("[data-testid='agent-face-qa'] [data-avatar-box='true']"), "agent face missing");
 
-      const qaRow = document.querySelector("[data-specialist-row='qa'][data-specialist-scope='workspace']") as HTMLElement;
-      const personalZone = document.querySelector("[data-specialist-drop='personal']") as HTMLElement;
-      assert.equal(qaRow.draggable, true, "workspace specialist card is not draggable");
-      const qaDrag = makeDataTransfer();
-      await fireDrag("dragstart", qaRow, qaDrag);
-      assert.ok(qaDrag.getData("application/x-klanker-specialist").includes('"scope":"workspace"'), "drag payload missing source scope");
-      await fireDrag("dragover", personalZone, qaDrag);
-      assert.ok(personalZone.classList.contains("ring-1"), "personal drop highlight missing");
-      assert.ok(personalZone.classList.contains("ring-strong"), "personal drop ring tone missing");
-      assert.ok(personalZone.classList.contains("bg-hover/40"), "personal drop fill missing");
-      await fireDrag("drop", personalZone, qaDrag);
-
-      const posts = () => stub.calls.filter((c) => c.init?.method === "POST" && c.url.includes("/v1/specialists"));
-      const qaPost = await until(
-        () => posts().find((c) => c.url.includes("scope=personal") && String(c.init?.body).includes('"id":"qa"')),
-        "the workspace to personal copy POST"
+      await click(document.querySelector("[data-testid='agent-menu-qa']") as Element);
+      await click((await until(() => document.querySelector("[data-menu-item='copy-agent']"), "the copy action")) as Element);
+      await click((await until(() => document.querySelector("[data-testid='copy-agent-target-beta']"), "the beta copy target")) as Element);
+      const post = await until(
+        () => stub.calls.find((c) => c.init?.method === "POST" && c.url.includes("/v1/specialists") && c.url.includes("workspace=beta")),
+        "the workspace copy POST"
       );
-      assert.ok(qaPost, "workspace to personal copy POST missing");
-      const qaBody = JSON.parse(String(qaPost.init?.body || "{}")) as Record<string, unknown>;
-      assert.equal(qaBody.scope, "personal");
-      assert.equal(qaBody.role_prompt, "Check releases");
-      assert.equal(qaBody.system_prompt, "Check releases");
-      assert.equal(qaBody.model, "fast-model");
-
-      const notesRow = document.querySelector("[data-specialist-row='notes'][data-specialist-scope='personal']") as HTMLElement;
-      const workspaceZone = document.querySelector("[data-specialist-drop='workspace']") as HTMLElement;
-      assert.equal(notesRow.draggable, true, "personal specialist card is not draggable");
-      const notesDrag = makeDataTransfer();
-      await fireDrag("dragstart", notesRow, notesDrag);
-      await fireDrag("dragover", workspaceZone, notesDrag);
-      assert.ok(workspaceZone.classList.contains("ring-1"), "workspace drop highlight missing");
-      await fireDrag("drop", workspaceZone, notesDrag);
-      const notesPost = await until(
-        () => posts().find((c) => c.url.includes("scope=workspace") && String(c.init?.body).includes('"id":"notes"')),
-        "the personal to workspace copy POST"
-      );
-      assert.ok(notesPost, "personal to workspace copy POST missing");
-      const notesBody = JSON.parse(String(notesPost.init?.body || "{}")) as Record<string, unknown>;
-      assert.equal(notesBody.scope, "workspace");
-      assert.equal(notesBody.system_append, "Remember details");
-      assert.equal(notesBody.model, "personal-model");
-
-      const scribeRow = document.querySelector("[data-specialist-row='scribe'][data-specialist-scope='personal']") as HTMLElement;
-      await act(async () => {
-        scribeRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
-      });
-      const copyItem = (await until(() => document.querySelector("[data-menu-item='copy-specialist-scope']"), "the copy context-menu item")) as HTMLElement;
-      assert.ok(copyItem, "copy context-menu item missing");
-      assert.equal(copyItem.textContent, "Copy to Workspace Specialists");
-      assert.ok(copyItem.querySelector("svg"), "uniform copy icon missing");
-      await click(copyItem);
-      const scribePost = await until(
-        () => posts().find((c) => c.url.includes("scope=workspace") && String(c.init?.body).includes('"id":"scribe"')),
-        "the context-menu copy POST"
-      );
-      assert.ok(scribePost, "context-menu copy POST missing");
-      assert.equal(JSON.parse(String(scribePost.init?.body || "{}")).scope, "workspace");
-      await until(
-        () => stub.calls.filter((c) => c.url.includes("/v1/specialists") && !c.init?.method).length >= 4,
-        "the copied roster refresh"
-      );
-      assert.ok(stub.calls.filter((c) => c.url.includes("/v1/specialists") && !c.init?.method).length >= 4, "copied roster did not refresh cleanly");
+      assert.ok(post, "workspace copy POST missing");
+      assert.ok(post.url.includes("scope=workspace"), `workspace scope query missing: ${post.url}`);
+      const body = JSON.parse(String(post.init?.body || "{}")) as Record<string, unknown>;
+      assert.equal(body.scope, "workspace");
+      assert.equal(body.id, "qa");
+      assert.equal(body.system_append, "Check releases");
+      assert.equal(body.model, "fast-model");
     } finally {
       r.unmount();
       stub.restore();

@@ -704,8 +704,6 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 approval_mirror_decided,
                 approval_mirror_pending,
                 sync_workspaces,
-                ws_grant_apply,
-                ws_invite_auth,
             )
             from .usersync import (
                 UserSyncRuntime,
@@ -730,6 +728,16 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
             sync_rt = SyncRuntime()
             if migration_excluded:
                 sync_rt.exclude_workspaces(migration_excluded)
+            try:
+                from .share_end import end_legacy_workspace_shares
+
+                share_end_stats = end_legacy_workspace_shares(
+                    host, send_revoke=sync_rt.queue_revoke)
+                if share_end_stats.get("ended"):
+                    log.info("legacy workspace sharing ended: %s",
+                             share_end_stats.get("ended"))
+            except Exception as exc:  # noqa: BLE001 - conversion failure must not block serve
+                log.warning("legacy share-end migration failed: %s", exc)
             try:
                 from .ownership import reconcile_user_wide_state
 
@@ -869,9 +877,6 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
                 cleanup_state["hub_clients"] = _cc.run_hub_channels()
             except Exception as exc:  # noqa: BLE001
                 log.warning("hub channel boot failed: %s", exc)
-            if hasattr(_ha, "ws_invite_auth"):
-                _ha.ws_invite_auth = ws_invite_auth
-                _ha.ws_grant_hook = ws_grant_apply
             if hasattr(_ha, "remote_turn_dispatch"):
                 from .remote_dispatch import (
                     remote_query_dispatch,
@@ -904,7 +909,6 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
 
             _http.hub_links_fn = _mgmt.hub_links
             _http.spoke_hosts_fn = _mgmt.spoke_hosts
-            _http.ws_invite_proxy_fn = _mgmt.ws_invite_proxy
             _http.hub_connect_fn = _mgmt.hub_connect
             _http.hub_disconnect_fn = _mgmt.hub_disconnect
             _http.session_host_switch_fn = _mgmt.session_host_switch

@@ -9,7 +9,7 @@ import { clearSWRCache } from "./services/swrCache.ts";
 import { prefetchSWR, swrKey, useSWR } from "./hooks/useSWR.ts";
 import { DevicesSyncTab } from "./components/DevicesSyncTab.tsx";
 import { UserProfileSettings } from "./components/UserProfileSettings.tsx";
-import { SpecialistsTab } from "./components/SpecialistsTab.tsx";
+import { AgentsSection } from "./components/AgentsSection.tsx";
 
 const inst = {
   id: "local",
@@ -170,7 +170,7 @@ describe("perf-l1 universal SWR bootstrap", () => {
     }
   });
 
-  it("revisiting Devices, Account, and Specialists paints cached rows without a loading flash or repeated list fetch", async () => {
+  it("revisiting Devices, Account, and Agents paints cached rows without a loading flash or repeated list fetch", async () => {
     const state = { fleetVersion: 1, fleetGate: null as Promise<void> | null };
     const fx = stubFetch((url) => appPayload(url, state));
     try {
@@ -224,19 +224,18 @@ describe("perf-l1 universal SWR bootstrap", () => {
       clearSWRCache();
       window.sessionStorage.clear();
       window.localStorage.clear();
-      const firstSpecialists = await renderInDom(<SpecialistsTab instance={inst} workspace="alpha" />);
+      const firstAgents = await renderInDom(<AgentsSection instance={inst} workspace="alpha" workspaces={[{ id: "alpha", label: "Alpha" }]} />);
       await settle(80);
-      assert.ok(document.querySelector('[data-specialist-row="qa"]'), "initial specialists warm-up failed");
-      firstSpecialists.unmount();
+      assert.ok(document.querySelector('[data-testid="agent-card-qa"]'), "initial agents warm-up failed");
+      firstAgents.unmount();
 
       const specialistCalls = callCount(fx.calls, "/v1/specialists");
-      const secondSpecialists = await renderInDom(<SpecialistsTab instance={inst} workspace="alpha" />);
+      const secondAgents = await renderInDom(<AgentsSection instance={inst} workspace="alpha" workspaces={[{ id: "alpha", label: "Alpha" }]} />);
       try {
-        assert.ok(document.querySelector('[data-specialist-row="qa"]'), "cached specialist row missing on revisit");
-        assert.ok(!(document.body.textContent || "").includes("loading specialists"), "specialists loading flash rendered on revisit");
-        assert.equal(callCount(fx.calls, "/v1/specialists"), specialistCalls, "specialist roster refetched despite fresh cached rows");
+        assert.ok(document.querySelector('[data-testid="agent-card-qa"]'), "cached agent row missing on revisit");
+        assert.equal(callCount(fx.calls, "/v1/specialists"), specialistCalls, "agent roster refetched despite fresh cached rows");
       } finally {
-        secondSpecialists.unmount();
+        secondAgents.unmount();
       }
     } finally {
       fx.restore();

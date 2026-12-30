@@ -1,25 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classifyPairHash, resolveInviteUrl } from "./pairLink.ts";
+import { classifyPairHash } from "./pairLink.ts";
 import {
   buildPolicyPatch,
   deviceBadge,
   deviceLeases,
+  deviceRoleBadge,
   deviceWsPills,
   isHubRow,
   linkBadge,
   mergeDeviceRows,
   normalizeSyncPolicy,
-  wsInviteView,
   type RepoEditRow,
 } from "./wsShare.ts";
-import { encodeQrMatrix } from "./qr.ts";
 import type { HubDevice, HubLease, HubLink, WorkspaceHosts } from "./types/klanker.ts";
 
 // --- AuthGate redeem gate (klanker#151): marked fragments must NOT
 // auto-redeem — the single-use token would be burned on the wrong surface.
 
-test("classifyPairHash: bare #pair link auto-redeems, marked links ask first", () => {
+test("classifyPairHash: bare #pair link auto-redeems, device pairing links ask first", () => {
   assert.deepEqual(classifyPairHash(""), { kind: "none" });
   assert.deepEqual(classifyPairHash("#settings"), { kind: "none" });
   assert.deepEqual(classifyPairHash("#pair="), { kind: "none" });
@@ -29,58 +28,17 @@ test("classifyPairHash: bare #pair link auto-redeems, marked links ask first", (
   assert.deepEqual(classifyPairHash("#foo=1&pair=tok123"), { kind: "auto", token: "tok123" });
   assert.deepEqual(classifyPairHash("#pair=tok123&kind=web"), { kind: "auto", token: "tok123" });
 
-  // ws-marked — both `#ws=&pair=` and the double-hash form: confirm, never burn.
-  const a = classifyPairHash("#ws=alpha&pair=tok");
-  assert.equal(a.kind, "confirm");
-  const b = classifyPairHash("#ws=alpha#pair=tok");
-  assert.equal(b.kind, "confirm");
-  if (a.kind === "confirm") {
-    assert.equal(a.token, "tok");
-    assert.equal(a.ws, "alpha");
-    assert.equal(a.mode, "ws");
+  // kind=/mode= markers for device-side pairing gate before redeeming.
+  for (const marker of ["remote", "device", "hub"]) {
+    for (const frag of [`#kind=${marker}&pair=t`, `#mode=${marker}&pair=t`, `#pair=t&kind=${marker}`, `#pair=t#kind=${marker}`]) {
+      const got = classifyPairHash(frag);
+      assert.equal(got.kind, "confirm", frag);
+      if (got.kind === "confirm") {
+        assert.equal(got.token, "t");
+        assert.equal(got.mode, marker);
+      }
+    }
   }
-  if (b.kind === "confirm") {
-    assert.equal(b.token, "tok");
-    assert.equal(b.ws, "alpha");
-  }
-
-  // kind=/mode= markers for device-side pairing also gate.
-  for (const frag of ["#kind=ws&pair=t", "#kind=remote&pair=t", "#mode=ws&pair=t", "#pair=t&kind=remote"]) {
-    const got = classifyPairHash(frag);
-    assert.equal(got.kind, "confirm", frag);
-  }
-});
-
-// --- invite link resolution: absolute link + loopback warning flag.
-
-test("resolveInviteUrl resolves relative pair_url against the relay base and flags loopback", () => {
-  const rel = resolveInviteUrl("/#pair=tok", "http://127.0.0.1:8787");
-  assert.equal(rel.url, "http://127.0.0.1:8787/#pair=tok");
-  assert.equal(rel.loopback, true);
-
-  const lan = resolveInviteUrl("/#pair=tok", "http://192.168.1.20:8787");
-  assert.equal(lan.url, "http://192.168.1.20:8787/#pair=tok");
-  assert.equal(lan.loopback, false);
-
-  const abs = resolveInviteUrl("https://hub.example/#pair=tok", "http://127.0.0.1:8787");
-  assert.equal(abs.url, "https://hub.example/#pair=tok");
-  assert.equal(abs.loopback, false);
-});
-
-// --- mode="ws" invite renders QR + XXXX-XXXX code.
-
-test("wsInviteView produces a dashed code + QR-encodable link for a mode=ws invite", () => {
-  const view = wsInviteView(
-    { code: "ABCD-EFGH", token: "tok", pair_url: "/#pair=tok" },
-    "http://127.0.0.1:8787"
-  );
-  assert.equal(view.code, "ABCD-EFGH");
-  assert.equal(view.link, "http://127.0.0.1:8787/#pair=tok");
-  assert.equal(view.loopback, true);
-  assert.equal(view.qrText, view.link);
-  // QR payload actually encodes (what the card renders).
-  const mat = encodeQrMatrix(view.qrText);
-  assert.ok(mat.length >= 21);
 });
 
 // --- honest 2-tier policy normalization (klanker#187 W15-05) ----------
@@ -223,7 +181,8 @@ test("mergeDeviceRows marks ws members, self and owner; unpaired members stay li
   };
   const devices: HubDevice[] = [
     { id: "dev-a", label: "laptop", host_id: "h1", role: "host", created_at: 1, last_seen: 2, has_token: true, connected: true },
-    { id: "dev-new", label: "new phone", host_id: "h2", role: "ws_member", created_at: 1, last_seen: 0, has_token: true, connected: false },
+    { id: "dev-new", label: "new phone", host_id: "h2", role: "host", created_at: 1, last_seen: 0, has_token: true, connected: false },
+    { id: "dev-foreign", label: "foreign member", host_id: "h3", role: "ws_member", created_at: 1, last_seen: 0, has_token: true, connected: false },
   ];
   const rows = mergeDeviceRows(wsHosts, devices);
   const byId = new Map(rows.map((r) => [r.device_id, r]));
@@ -234,9 +193,12 @@ test("mergeDeviceRows marks ws members, self and owner; unpaired members stay li
   // A member missing from /v1/hub/devices still shows (offline).
   assert.equal(byId.get("dev-gone")?.member, true);
   assert.equal(byId.get("dev-gone")?.online, false);
-  // A paired non-member appears unchecked.
+  // A paired own-device non-member appears unchecked.
   assert.equal(byId.get("dev-new")?.member, false);
-  assert.equal(byId.get("dev-new")?.role, "ws_member");
+  assert.equal(byId.get("dev-new")?.role, "host");
+  // Legacy ws_member hub rows are other people's credentials, never offered
+  // as own sync devices in the member checklist.
+  assert.equal(byId.has("dev-foreign"), false);
 });
 
 test("mergeDeviceRows carries via while isHubRow flags only infrastructure role rows", () => {
@@ -295,6 +257,7 @@ test("link/device badges and shared-workspace pills derive from hub payloads", (
   };
   assert.equal(deviceBadge(dev), "online");
   assert.equal(deviceBadge({ ...dev, connected: false }), "offline");
+  assert.equal(deviceRoleBadge("ws_member"), "ws_member", "retired ws_member credentials must not read as guests");
 
   const leases: HubLease[] = [
     { ws: "alpha", session: "s1", holder: "dev-1", run_id: "r1", fence: 1, expires_in: 30 },

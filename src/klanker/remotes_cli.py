@@ -219,16 +219,6 @@ def _is_hub_paired(base_url: str) -> bool:
 
 def cmd_pair(args: Any) -> int:
     """Mint a single-use pairing code / QR URL against the running local serve."""
-    ws_shortcut = str(getattr(args, "ws", "") or "").strip()
-    if ws_shortcut:
-        # `klanker pair --ws <id>` = `klanker workspace invite <id>`
-        from argparse import Namespace
-
-        from .wshare import cmd_ws_invite
-
-        return cmd_ws_invite(Namespace(
-            id=ws_shortcut, hub=str(getattr(args, "hub", "") or ""),
-            json=False))
     if not sys.stdout.isatty():
         print(
             "Error: refusing to mint pairing credentials on non-TTY stdout "

@@ -420,7 +420,6 @@ const OtherDeviceSection: React.FC<{ instance: KlankerInstance; onClose: () => v
           onChange={(e) => setCodeOrLink(e.target.value)}
           className="w-full rounded-md border border-strong bg-elevated px-2.5 py-2 font-mono text-base tracking-widest text-ink-primary outline-none focus:border-accent"
         />
-        <p className="text-[11px] text-ink-muted">{t("Workspace invites work here too.")}</p>
         {addressVisible && (
           <input
             type="text"

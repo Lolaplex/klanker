@@ -653,3 +653,50 @@ def test_agents_are_told_with_whom_a_workspace_is_shared(pair, monkeypatch):
     pair.join()
     turn.apply_shared_env(pair.a.workspace("w1"))
     assert os.environ["AGENTS_SHARED_WITH"] == "Person B"
+
+
+def test_a_changed_line_next_to_a_new_one_is_not_kept_twice():
+    base = "a\nJuly\n"
+    assert peers.merge_lines(base, "a\nAugust\n", "a\nJuly\nroom 12\n") == ("a\nAugust\nroom 12\n", False)
+    assert peers.merge_lines(base, "a\nJuly\nroom 12\n", "a\nAugust\n") == ("a\nAugust\nroom 12\n", False)
+    assert peers.merge_lines(base, "a\nnew\nJuly\n", "a\nAugust\n") == ("a\nnew\nAugust\n", False)
+
+
+def test_notes_in_every_folder_survive_a_time_apart(pair):
+    """After the personal memory moved out, these folders are not in the store."""
+    from klanker.migrate import write_user_split_epoch
+
+    with store(pair.a.workspace("w1")) as conn:
+        write_user_split_epoch(conn, node(pair.a))
+    write_memory(pair.a, "w1", "notes/office.md", "room 12\n")
+    pair.join()
+    with store(pair.b.workspace("w1")) as conn:
+        write_user_split_epoch(conn, node(pair.b))
+    write_memory(pair.b, "w1", "plan.md", "one row in the store\n")
+    write_memory(pair.b, "w1", "concepts/alone.md", "written alone\n")
+    pair.sync()
+    assert read_memory(pair.a, "w1", "notes/office.md") == "room 12\n"
+    assert read_memory(pair.a, "w1", "concepts/alone.md") == "written alone\n"
+    assert read_memory(pair.a, "w1", "plan.md") == "one row in the store\n"
+    delete_memory(pair.b, "w1", "notes/office.md")
+    delete_memory(pair.b, "w1", "plan.md")
+    pair.sync()
+    pair.sync()
+    for host in (pair.a, pair.b):
+        assert sorted(peers.collect_state(host, host.workspace("w1"))["memory"]) == ["concepts/alone.md"]
+
+
+def test_a_note_of_another_own_device_is_shared_and_not_written_twice(pair):
+    ws = pair.a.workspace("w1")
+    with store(ws) as conn:
+        peers._ingest_datoms(conn, "other-device", [
+            ("mem:far", "mem:file", "far.md", True), ("mem:far", "mem:text", "from my laptop\n", True),
+            ("mem:far", "mem:host", "other-device", True)])
+    pair.join()
+    assert read_memory(pair.b, "w1", "far.md") == "from my laptop\n"
+    assert not (ws.memory / "far.md").exists()
+    delete_memory(pair.b, "w1", "far.md")
+    pair.sync()
+    pair.sync()
+    assert "far.md" not in peers.collect_state(pair.a, ws)["memory"]
+    assert not (pair.b.workspace("w1").memory / "far.md").exists()

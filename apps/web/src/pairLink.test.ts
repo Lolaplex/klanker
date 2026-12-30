@@ -38,18 +38,12 @@ describe("parsePairInput", () => {
     });
   });
 
-  it("parses ws-invite fragments — both `&` and double-hash `#` separators", () => {
-    // #ws=a&pair=t and #ws=a#pair=t must both yield the credential — the
-    // second form shipped from the minted ws invite and used to fall
-    // through to null (silent connect failure).
-    assert.deepEqual(parsePairInput("https://relay.example/#ws=alpha&pair=tok_a"), {
-      origin: "https://relay.example",
-      credential: "tok_a",
-    });
-    assert.deepEqual(parsePairInput("https://relay.example/#ws=alpha#pair=tok_b"), {
-      origin: "https://relay.example",
-      credential: "tok_b",
-    });
+  it("rejects retired workspace-device invite fragments in both separator forms", () => {
+    assert.equal(parsePairInput("https://relay.example/#ws=alpha&pair=tok_a"), null);
+    assert.equal(parsePairInput("https://relay.example/#ws=alpha#pair=tok_b"), null);
+    assert.equal(parsePairInput("https://relay.example/#kind=ws&pair=tok_c"), null);
+    assert.equal(parsePairInput("https://relay.example/#kind=ws&ws=alpha&pair=tok_d"), null);
+    assert.equal(parsePairInput("https://relay.example/#kind=ws?ws=alpha?pair=tok_e"), null);
   });
 
   it("rejects junk, bare codes and urls without a pair credential", () => {

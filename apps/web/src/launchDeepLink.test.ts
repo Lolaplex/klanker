@@ -38,6 +38,19 @@ describe("parseLaunchDeepLink", () => {
   it("view=workshop opens the map surface standalone", () => {
     assert.deepEqual(parseLaunchDeepLink("?view=workshop"), { ws: "", persona: "default", session: "", view: "workshop" });
   });
+
+  it("legacy missions and specialists views open the overview", () => {
+    assert.equal(parseLaunchDeepLink("?view=missions")?.view, "overview");
+    assert.equal(parseLaunchDeepLink("?view=specialists")?.view, "overview");
+    const uri = encodeURIComponent("web+klanker://mission?workspace=main");
+    const link = parseLaunchDeepLink(`?klanker_uri=${uri}`);
+    assert.equal(link?.view, "overview");
+    assert.equal(link?.ws, "main");
+    assert.equal(parseLaunchDeepLink(`?klanker_uri=${encodeURIComponent("web+klanker://missions")}`)?.view, "overview");
+    assert.equal(parseLaunchDeepLink(`?klanker_uri=${encodeURIComponent("web+klanker://specialists")}`)?.view, "overview");
+    assert.equal(parseKlankerProtocol("web+klanker://missions")?.view, "overview");
+    assert.equal(parseKlankerProtocol("web+klanker://specialists")?.view, "overview");
+  });
 });
 
 describe("share target and web+klanker launch payloads", () => {

@@ -7,11 +7,10 @@ import { createRoot } from "react-dom/client";
 import { ChatConsole } from "./components/ChatConsole.tsx";
 import { PowerComposer } from "./components/PowerComposer.tsx";
 import { ProviderModelPicker } from "./components/ProviderModelPicker.tsx";
-import { WsInviteCard } from "./components/WsInviteCard.tsx";
 import { api } from "./services/api.ts";
 import { asSteerEvent, TURN_EVENT_NAME } from "./turnStream.ts";
 import { until } from "./testing/until.ts";
-import type { KlankerInstance, WsInvite } from "./types/klanker.ts";
+import type { KlankerInstance } from "./types/klanker.ts";
 
 async function renderInDom(el: React.ReactElement): Promise<{ unmount: () => void }> {
   const host = document.createElement("div");
@@ -270,77 +269,6 @@ describe("W6 unified offline provider picker", () => {
       assert.equal(refreshed, 0, "offline refresh mutation leaked");
     } finally {
       r.unmount();
-    }
-  });
-});
-
-describe("W6 loopback pair-link metadata", () => {
-  it("WsInviteCard defaults to a 24h invite and formats the countdown human-readably", async () => {
-    const orig = api.createWsInvite;
-    const mintCalls: [string, number][] = [];
-    const invite: WsInvite = {
-      code: "ABCD-EFGH",
-      token: "tok",
-      pair_url: "http://100.64.1.2:8787/#kind=ws&ws=alpha&pair=tok",
-      expires_in: 86400,
-      expires_at: 999,
-      host_id: "host",
-      ws: "alpha",
-    };
-    (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = async (ws: string, ttlSec = 86400) => {
-      mintCalls.push([ws, ttlSec]);
-      return invite;
-    };
-    const r = await renderInDom(React.createElement(WsInviteCard, { ws: "alpha" }));
-    try {
-      await until(() => mintCalls.length > 0 && document.querySelector('[data-testid="invite-countdown"]'), "invite countdown");
-      assert.deepEqual(mintCalls[0], ["alpha", 86400], "default mint must request a 24h invite");
-      const countdown = document.querySelector('[data-testid="invite-countdown"]');
-      assert.ok(countdown, "countdown missing");
-      assert.ok(/1d/.test(countdown.textContent || ""), "24h countdown must format as days");
-      assert.ok(document.querySelector('[data-testid="invite-ttl-picker"]'), "ttl picker missing");
-      assert.ok(document.querySelector('[data-invite-ttl="86400"]'), "24h ttl option missing");
-    } finally {
-      r.unmount();
-      (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = orig;
-    }
-  });
-
-  it("WsInviteCard ttl picker remints with the selected 15m / 7d lifetime", async () => {
-    const orig = api.createWsInvite;
-    const mintCalls: [string, number][] = [];
-    const invite: WsInvite = {
-      code: "ABCD-EFGH",
-      token: "tok",
-      pair_url: "http://100.64.1.2:8787/#kind=ws&ws=alpha&pair=tok",
-      expires_in: 86400,
-      expires_at: 999,
-      host_id: "host",
-      ws: "alpha",
-    };
-    (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = async (ws: string, ttlSec = 86400) => {
-      mintCalls.push([ws, ttlSec]);
-      return invite;
-    };
-    const r = await renderInDom(React.createElement(WsInviteCard, { ws: "alpha" }));
-    try {
-      const fifteen = await until(() => document.querySelector('[data-invite-ttl="900"]') as HTMLButtonElement | null, "15m ttl option");
-      const click = async (el: Element) => {
-        await act(async () => {
-          el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-        });
-      };
-      await click(fifteen);
-      await until(() => mintCalls[mintCalls.length - 1]?.[1] === 900, "15m remint");
-      assert.deepEqual(mintCalls[mintCalls.length - 1], ["alpha", 900], "15m click must remint at 900s");
-      const week = document.querySelector('[data-invite-ttl="604800"]') as HTMLButtonElement;
-      assert.ok(week, "7d ttl option missing");
-      await click(week);
-      await until(() => mintCalls[mintCalls.length - 1]?.[1] === 604800, "7d remint");
-      assert.deepEqual(mintCalls[mintCalls.length - 1], ["alpha", 604800], "7d click must remint at 604800s");
-    } finally {
-      r.unmount();
-      (api as { createWsInvite: typeof api.createWsInvite }).createWsInvite = orig;
     }
   });
 });

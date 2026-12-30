@@ -8,11 +8,10 @@ import { act } from "react";
 import { PrimaryRail, type PrimaryView } from "./components/PrimaryRail.tsx";
 import { MobileTabBar } from "./components/MobileTabBar.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
-import { SpecialistsTab } from "./components/SpecialistsTab.tsx";
 import type { WorkspaceRow } from "./types/klanker.ts";
 
 // MAIN-3B oracle: primary chrome is one labeled rail on desktop and the
-// Chat/Missions/Specialists/More bottom bar on mobile. The Main Klanker is
+// Overview/Chats/Plugins bottom bar on mobile. The Main Klanker is
 // singular and customizable; legacy drawer, persona tree, plugin tab strip
 // and voice-as-tab navigation are gone for good.
 
@@ -82,7 +81,7 @@ describe("HERDER-UI-FINAL oracle (a): MAIN-3B legacy chrome is gone", () => {
 });
 
 describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary navigation", () => {
-  it("renders Overview, specialists, plugins and workspace access without duplicate identity chrome", async () => {
+  it("renders Overview, plugins and workspace access without duplicate identity chrome", async () => {
     const selected: string[] = [];
     const r = await renderRail(railProps({ onSelect: (view: string) => selected.push(view) }));
     try {
@@ -91,9 +90,10 @@ describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary
       assert.equal(rail.querySelector('[data-testid="main-client-rail-name"]'), null, "duplicate Klanker name rendered in the rail");
       assert.equal(rail.querySelector('[data-testid="main-client-rail-identity"]'), null, "duplicate Klanker identity rendered in the rail");
       assert.equal(rail.querySelector('[data-testid="herder-active-dot"]'), null, "background-work status dot must stay in the topbar identity");
-      for (const id of ["overview", "specialists", "plugins"]) {
+      for (const id of ["overview", "plugins"]) {
         assert.ok(rail.querySelector(`[data-testid="primary-rail-${id}"]`), `rail entry ${id} missing`);
       }
+      assert.equal(rail.querySelector('[data-testid="primary-rail-specialists"]'), null, "agents live inside the open workspace, not the rail");
       assert.equal(rail.querySelector('[data-testid="primary-rail-missions"]'), null, "topics navigation removed");
       assert.equal(rail.querySelector('[data-testid="primary-rail-workspaces"]'), null, "workspaces page navigation removed");
       assert.equal(rail.querySelector('[data-testid="primary-rail-computer-use"]'), null, "Computer Use must not consume primary rail chrome");
@@ -109,22 +109,23 @@ describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary
     const selected: string[] = [];
     const r = await renderRail(railProps({ onSelect: (view: string) => selected.push(view) }));
     try {
-      for (const id of ["overview", "specialists", "plugins"]) {
+      for (const id of ["overview", "plugins"]) {
         await click(document.querySelector(`[data-testid="primary-rail-${id}"]`) as HTMLElement);
       }
-      assert.deepEqual(selected, ["overview", "specialists", "plugins"]);
+      assert.deepEqual(selected, ["overview", "plugins"]);
     } finally {
       r.unmount();
     }
   });
 
-  it("mobile bottom navigation exposes Overview, Chats, Specialists and Plugins", async () => {
+  it("mobile bottom navigation exposes Overview, Chats and Plugins", async () => {
     const selected: string[] = [];
     const r = await renderInDom(React.createElement(MobileTabBar, { active: "overview" as PrimaryView, onSelect: (view: string) => selected.push(view) }));
     try {
       const bar = document.querySelector('[data-testid="mobile-tabbar"]') as HTMLElement;
       assert.ok(bar, "mobile bottom bar missing");
-      for (const id of ["overview", "chats", "specialists", "plugins"]) assert.ok(bar.querySelector(`[data-testid="mobile-tab-${id}"]`), `${id} tab hook missing`);
+      for (const id of ["overview", "chats", "plugins"]) assert.ok(bar.querySelector(`[data-testid="mobile-tab-${id}"]`), `${id} tab hook missing`);
+      assert.equal(bar.querySelector('[data-testid="mobile-tab-specialists"]'), null, "agents live inside the open workspace, not mobile navigation");
       assert.equal(bar.querySelector('[data-testid="mobile-tab-missions"]'), null, "topics tab removed");
       assert.equal(bar.querySelector('[data-testid="mobile-tab-voice"]'), null, "voice must stay an overlay, never a tab");
       await click(bar.querySelector('[data-testid="mobile-tab-chats"]') as HTMLElement);
@@ -174,62 +175,4 @@ describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar
       r.unmount();
     }
   });
-});
-
-describe("HERDER-UI-FINAL oracle (d): specialists surface", () => {
-  it("SpecialistsTab renders the roster with role, status badge and active toggle", async () => {
-    const r = await renderInDom(
-      React.createElement(SpecialistsTab, {
-        workspace: "mainpc",
-        specialists: [
-          { id: "buchhaltung", name: "Buchhaltung", role: "finance", accepts_messages: true, capabilities: ["ledger", "invoice"] },
-          { id: "qa", name: "QA", role: "testing", accepts_messages: false },
-        ],
-        jobs: [
-          { id: "job-1", status: "running", prompt: "reconcile ledger", specialist_id: "buchhaltung", step_summary: "reconciling ledger" },
-        ],
-      } as never)
-    );
-    try {
-      const tab = document.querySelector('[data-testid="specialists-tab"]') as HTMLElement;
-      assert.ok(tab, "specialists tab missing");
-      assert.ok(tab.textContent?.includes("Buchhaltung"), "Buchhaltung specialist missing");
-      assert.ok(tab.textContent?.includes("QA"), "QA specialist missing");
-      assert.ok(!tab.textContent?.includes("@Buchhaltung"), "Buchhaltung specialist keeps @ prefix");
-      assert.ok(!tab.textContent?.includes("@QA"), "QA specialist keeps @ prefix");
-      assert.ok(tab.textContent?.includes("finance"), "role chip missing");
-      const liveRow = document.querySelector('[data-specialist-row="buchhaltung"]') as HTMLElement;
-      assert.equal(liveRow.dataset.specialistActive, "true");
-      assert.ok(document.querySelector('[data-specialist-avatar="buchhaltung"] [data-state]'), "animated specialist activity avatar missing");
-      assert.ok(document.querySelector('[data-specialist-job="buchhaltung"]'), "active specialist job pill missing");
-      assert.ok((document.querySelector('[data-specialist-capabilities="buchhaltung"]')?.textContent || "").includes("ledger"), "capability pill missing");
-      const offRow = document.querySelector('[data-specialist-row="qa"]') as HTMLElement;
-      assert.equal(offRow.dataset.specialistActive, "false");
-      assert.ok(document.querySelector('[data-testid="new-specialist-btn"]'), "new specialist creation button missing");
-    } finally {
-      r.unmount();
-    }
-  });
-
-  it("specialist toggle round-trips through the callback and creation delegates", async () => {
-    const toggles: [string, boolean][] = [];
-    let created = 0;
-    const r = await renderInDom(
-      React.createElement(SpecialistsTab, {
-        workspace: "mainpc",
-        specialists: [{ id: "qa", name: "QA", accepts_messages: false }],
-        onToggleSpecialist: (id: string, active: boolean) => { toggles.push([id, active]); },
-        onNewSpecialist: () => { created += 1; },
-      } as never)
-    );
-    try {
-      await click(document.querySelector('[data-specialist-toggle="qa"]') as HTMLElement);
-      assert.deepEqual(toggles, [["qa", true]]);
-      await click(document.querySelector('[data-testid="new-specialist-btn"]') as HTMLElement);
-      assert.equal(created, 1);
-    } finally {
-      r.unmount();
-    }
-  });
-
 });

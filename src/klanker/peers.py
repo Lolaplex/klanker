@@ -296,7 +296,7 @@ def sanitize_state(raw: Any) -> dict:
             raise ShareRefused("memory file is too large")
         if _frontmatter_type_user(value):
             raise ShareRefused("user memory is not shareable")
-        memory[clean_path] = _redact(value)
+        memory[clean_path] = _as_shared(value)
     tasks = {}
     for key, row in tasks_in.items():
         clean = _clean_task(str(key), row)
@@ -319,27 +319,14 @@ def _open_store(ws):
     return conn
 
 
-def _memory_from_store(conn) -> dict[str, str] | None:
-    try:
-        rows = conn.execute(
-            "SELECT e, a, v FROM v_current WHERE e GLOB 'mem:*' AND a IN ('mem:file', 'mem:text')"
-        ).fetchall()
-    except Exception:  # noqa: BLE001
-        return None
+def _memory_rows(conn) -> dict[str, dict[str, str]]:
+    """``path -> {entity, text, host}`` of the notes the store knows."""
     grouped: dict[str, dict[str, str]] = {}
-    for entity, attr, value in rows:
-        grouped.setdefault(str(entity), {})[str(attr)] = str(value or "")
-    if not grouped:
-        return None
-    out = {}
-    for row in grouped.values():
-        path = str(row.get("mem:file") or "")
-        text = str(row.get("mem:text") or "") if "mem:text" in row else ""
-        if path and "mem:text" in row and memory_path_allowed(path) \
-                and len(text.encode("utf-8")) <= MAX_MEMORY_BYTES \
-                and not _frontmatter_type_user(text):
-            out[path] = text
-    return out
+    for entity, attr, value in conn.execute(
+            "SELECT e, a, v FROM v_current WHERE e GLOB 'mem:*'"):
+        grouped.setdefault(str(entity), {"entity": str(entity)})[str(attr)] = str(value or "")
+    return {row["mem:file"]: row for row in grouped.values()
+            if row.get("mem:file") and "mem:text" in row}
 
 
 def _inside(root: Path, path: Path) -> bool:
@@ -373,12 +360,23 @@ def _memory_from_disk(ws) -> dict[str, str]:
     return out
 
 
-def _memory_map(conn, ws) -> dict[str, str]:
-    rows = _memory_from_store(conn)
-    if rows is None:
-        return _memory_from_disk(ws)
+def _memory_map(conn, ws, node: str) -> dict[str, str]:
+    """The files, and the notes of the person's other devices.
+
+    Files come first: the store skips the folders that held personal memory
+    once, and a changed file reaches it only later. A note of another device
+    is in the store alone.
+    """
     root = Path(ws.memory)
-    return {path: text for path, text in rows.items() if _inside(root, root / path)}
+    out = {}
+    for path, row in _memory_rows(conn).items():
+        if row.get("mem:host") != node and not (root / path).exists() \
+                and memory_path_allowed(path) and _inside(root, root / path) \
+                and len(row["mem:text"].encode("utf-8")) <= MAX_MEMORY_BYTES \
+                and not _frontmatter_type_user(row["mem:text"]):
+            out[path] = row["mem:text"]
+    out.update(_memory_from_disk(ws))
+    return out
 
 
 def _who_rows(conn) -> dict[str, str]:
@@ -424,7 +422,7 @@ def _repo_rows(ws) -> list[dict]:
 
 
 def collect_state(host, ws) -> dict:
-    """Current local allow-listed state; memory comes from mem:* when present."""
+    """Current local allow-listed state."""
     from .migrate import project_memory
 
     conn = None
@@ -435,7 +433,7 @@ def collect_state(host, ws) -> dict:
         except Exception:  # noqa: BLE001 - a memory edit must not stop the exchange
             log.exception("memory projection before peer exchange failed")
         state = {
-            "memory": _memory_map(conn, ws),
+            "memory": _memory_map(conn, ws, str(host.host_id())),
             "tasks": _task_rows(conn, str(ws.id)),
             "repos": _repo_rows(ws),
             "names": {"person": owner_person(host)["name"], "workspace": str(ws.label or ws.id)},
@@ -599,7 +597,7 @@ def _overlap(a: tuple, b: tuple) -> bool:
     if not a_pos and not b_pos:
         return a[0] == b[0]
     ins, pos = (a, b) if not a_pos else (b, a)
-    return pos[0] <= ins[0] <= pos[1]
+    return pos[0] < ins[0] < pos[1]
 
 
 def _apply_side(base_lines: list[str], start: int, end: int, edits: list[tuple], side: str) -> list[str]:
@@ -796,8 +794,8 @@ def apply_result(host, ws, state: dict, *, versions: list[dict] | None = None) -
             old = target.read_text(encoding="utf-8") if target.is_file() else None
         except OSError:
             old = None
-        if old is not None and _as_shared(old) == text:
-            continue  # the file differs only in a secret that never left
+        if current["memory"].get(path) == text:
+            continue  # the same, or a secret that never left is the difference
         if old != text:
             if old is not None and _as_shared(old) != old:
                 versions = [*(versions or []), {"path": path, "uid": owner_person(host)["uid"], "text": old}]
@@ -818,6 +816,11 @@ def apply_result(host, ws, state: dict, *, versions: list[dict] | None = None) -
 
     conn = _open_store(ws)
     try:
+        rows = _memory_rows(conn)
+        gone = [rows[path] for path in set(current["memory"]) - set(target_memory) if path in rows]
+        _ingest_datoms(conn, str(host.host_id()), [
+            (row["entity"], attr, value, False)
+            for row in gone for attr, value in row.items() if attr != "entity"])
         if changed or versions:
             project_memory(conn, ws.dir, node=str(host.host_id()))
         node = str(host.host_id())
@@ -1386,8 +1389,7 @@ def dispatch_local(h: Any, method: str, path: str) -> bool:
         if clean == "/v1/share/join" and method == "POST":
             body = h._read_json()
             if not isinstance(body, dict):
-                h.send_error(400, "JSON object body is required")
-                return True
+                raise PeerError(400, "JSON object body is required")
             h._write_json(join_share(host, str(body.get("code") or "")), 200)
             return True
         parts = clean.split("/")
@@ -1399,17 +1401,16 @@ def dispatch_local(h: Any, method: str, path: str) -> bool:
             if method == "POST":
                 body = h._read_json()
                 if not isinstance(body, dict):
-                    h.send_error(400, "JSON object body is required")
-                    return True
+                    raise PeerError(400, "JSON object body is required")
                 h._write_json(create_invite(host, ws_id, str(body.get("user_id") or "")), 200)
                 return True
         if len(parts) == 6 and parts[4] == "people" and method == "DELETE":
             end_share(host, urllib.parse.unquote(parts[3]), urllib.parse.unquote(parts[5]))
             h._write_json({"ok": True}, 200)
             return True
-        h.send_error(404, "unknown people route")
+        raise PeerError(404, "unknown people route")
     except PeerError as exc:
-        h.send_error(exc.status or 502, str(exc))
+        h._write_json({"ok": False, "error": str(exc)}, exc.status or 502)
     return True
 
 

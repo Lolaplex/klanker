@@ -7,7 +7,6 @@ from agents_workspace.members import add_member, read_members
 from klanker import ownership
 from klanker.wsprivacy import (announced_policy, only_own_devices,
                                settle_own_workspaces)
-from klanker.wssync import reconcile_workspace_privacy, ws_grant_apply
 
 
 @pytest.fixture
@@ -48,7 +47,7 @@ def _mark_shared(host):
 
 
 def test_hub_and_replaced_pairings_are_not_guests(fleet):
-    assert reconcile_workspace_privacy(fleet) == {}
+    assert settle_own_workspaces(fleet) == []
     assert not fleet.workspace("w1").is_shared()
 
 
@@ -60,7 +59,6 @@ def test_wrongly_shared_workspace_is_corrected_once(fleet):
     assert ws.sync_policy == "synced" and not ws.is_shared()
     assert read_members(ws) == []
     assert settle_own_workspaces(fleet) == []
-    assert reconcile_workspace_privacy(fleet) == {}
 
 
 def test_revoked_own_device_is_still_not_another_person(fleet):
@@ -69,23 +67,6 @@ def test_revoked_own_device_is_still_not_another_person(fleet):
     _mark_shared(fleet)
     add_member(fleet.workspace("w1"), "old", role="member")
     assert settle_own_workspaces(fleet) == ["w1"]
-
-
-def test_guest_keeps_the_workspace_shared(fleet):
-    from agents_relay.devices import mint_device
-
-    mint_device("guest", role="ws_member", allowlist=["w1"])
-    ws_grant_apply("guest", "w1", "pc")
-    assert settle_own_workspaces(fleet) == []
-    assert fleet.workspace("w1").is_shared()
-
-
-def test_accepted_invite_counts_before_the_guest_is_listed(fleet):
-    from agents_relay.devices import mint_device
-
-    _mark_shared(fleet)
-    mint_device("guest", role="ws_member", allowlist=["w1"])
-    assert settle_own_workspaces(fleet) == []
 
 
 def test_unknown_device_keeps_the_workspace_shared(fleet):

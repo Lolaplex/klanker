@@ -128,10 +128,10 @@ describe("syncReactivityEffect mapping (pure)", () => {
   it("provider/specialist/mission/job events stale their instant-view domains", () => {
     assert.deepEqual(syncReactivityEffect(ev("provider.changed", "alpha"))?.domains, ["providers"]);
     assert.deepEqual(syncReactivityEffect(ev("specialist.changed", "alpha"))?.domains, ["specialists"]);
-    assert.deepEqual(syncReactivityEffect(ev("mission.updated", "alpha"))?.domains, ["missions", "mission-jobs"]);
+    assert.deepEqual(syncReactivityEffect(ev("mission.updated", "alpha"))?.domains, ["mission-jobs"]);
     const job = syncReactivityEffect(ev("job.progress", "alpha"));
     assert.ok(job);
-    assert.deepEqual(job.domains, ["missions", "mission-jobs"]);
+    assert.deepEqual(job.domains, ["mission-jobs"]);
     assert.equal(job.refreshSessions, true);
   });
 
@@ -141,7 +141,7 @@ describe("syncReactivityEffect mapping (pure)", () => {
       entities: ["mission:m1", "specialist:qa", "mem:u_1", "device:dev-1", "provider:openai"],
     }));
     assert.ok(eff);
-    for (const domain of ["sessions", "personas", "missions", "specialists", "profile", "devices", "providers"]) {
+    for (const domain of ["sessions", "personas", "mission-jobs", "specialists", "profile", "devices", "providers"]) {
       assert.ok(eff.domains.includes(domain), `${domain} missing from ${eff.domains.join(",")}`);
     }
   });

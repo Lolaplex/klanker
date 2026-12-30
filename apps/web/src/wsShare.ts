@@ -18,12 +18,11 @@ import type {
   HubDevice,
   HubLease,
   HubLink,
-  WsInvite,
   WorkspaceHosts,
   WorkspacePolicyPatch,
   WsRepoPatch,
 } from "./types/klanker.ts";
-import { isLoopbackOrigin, resolveInviteUrl } from "./pairLink.ts";
+import { isLoopbackOrigin } from "./pairLink.ts";
 import { canonicalWorkspaceHostRows } from "./hostPicker.ts";
 
 // --- policy draft -> patch ---------------------------------------------------
@@ -151,14 +150,16 @@ export function isHubRow(row: { role?: string; via?: string } | null | undefined
 }
 
 /** Merge /v1/workspaces/<ws>/hosts members with /v1/hub/devices so the
- *  checklist can offer devices that are not members yet. Sorted:
- *  members first, then by label. */
+ *  checklist can offer the owner's paired devices that are not members yet.
+ *  Legacy ws_member transport rows are other people's credentials, not own
+ *  devices, and are never offered here. Sorted: members first, then label. */
 export function mergeDeviceRows(
   wsHosts: WorkspaceHosts | null,
   devices: HubDevice[]
 ): DeviceCheckRow[] {
   const rows = new Map<string, DeviceCheckRow>();
   for (const d of devices) {
+    if (String(d.role || "").toLowerCase() === "ws_member") continue;
     rows.set(d.id, {
       device_id: d.id,
       label: d.label || d.id,
@@ -193,12 +194,10 @@ export function linkBadge(link: HubLink): "connected" | "disconnected" {
 }
 
 /** Role badge in operator words — never the wire enum (klanker#159 U04):
- *  ws_member → Guest, host → Device, client → Client. Unknown roles pass
- *  through lowercased. */
+ *  host → Device, client → Client. Unknown or retired roles pass through
+ *  lowercased. */
 export function deviceRoleBadge(role: string | null | undefined): string {
   switch (String(role || "").toLowerCase()) {
-    case "ws_member":
-      return "guest";
     case "host":
       return "device";
     case "client":
@@ -237,19 +236,6 @@ export function deviceWsPills(device: HubDevice, leases: HubLease[]): string[] {
 /** Active lease rows held by one device. */
 export function deviceLeases(device: HubDevice, leases: HubLease[]): HubLease[] {
   return leases.filter((l) => l.holder === device.id);
-}
-
-// --- ws invite view -------------------------------------------------------------
-
-/** Everything the invite card needs to render: dashed code, resolved
- *  absolute link, QR payload text, and the loopback reachability flag. */
-export function wsInviteView(
-  invite: Pick<WsInvite, "code" | "token" | "pair_url">,
-  baseUrl: string
-): { code: string; link: string; loopback: boolean; qrText: string } {
-  const { url, loopback } = resolveInviteUrl(invite.pair_url || "", baseUrl);
-  const code = (invite.code || "").trim();
-  return { code, link: url, loopback, qrText: url || code || invite.token || "" };
 }
 
 export { isLoopbackOrigin };

@@ -10,16 +10,22 @@ import { fetchSWR, peekSWR, subscribeSWR } from "../services/swrCache";
 import { TELEMETRY_PREF_EVENT, readAlwaysShowTelemetry } from "../telemetryPref";
 import { splitThinking } from "../thinkingParse";
 import { TURN_EVENT_NAME, asSteerEvent, type TurnEvent } from "../turnStream";
+import type { BlockLook, PersonaPicture } from "../activity/appearance";
 import { ChatMessage, ExecutionOptions, KlankerInstance, ModelPick, PendingApproval, ProviderRow, SessionEvent } from "../types/klanker";
 const LazyApprovalReview = React.lazy(() => import("./ApprovalReview").then((m) => ({ default: m.ApprovalReview })));
 const LazyArtifactStrip = React.lazy(() => import("./ArtifactStrip").then((m) => ({ default: m.ArtifactStrip })));
 import type { CheckpointAction } from "./CheckpointCard";
 const LazyChatCard = React.lazy(() => import("./ChatCards").then((m) => ({ default: m.ChatCard })));
-const LazyJobRows = React.lazy(() => import("./ChatCards").then((m) => ({ default: m.JobRows })));
 const LazyCheckpointCard = React.lazy(() => import("./CheckpointCard").then((m) => ({ default: m.CheckpointCard })));
 import { CopyButton } from "./CopyButton";
 import { copyText } from "../lib/clipboard";
 const LazyDelegationChips = React.lazy(() => import("./DelegationChips").then((m) => ({ default: m.DelegationChips })));
+const LazyHelpersInChat = React.lazy(() => import("./HelpersInChat").then((m) => ({ default: m.HelpersInChat })));
+const LazyTeamChatBits = React.lazy(() => import("./TeamChatBits").then((m) => ({ default: m.TeamChatBits })));
+type TeamBitProps = React.ComponentProps<typeof LazyTeamChatBits>;
+const TeamBit = (props: TeamBitProps) => (
+  <React.Suspense fallback={null}><LazyTeamChatBits {...props} /></React.Suspense>
+);
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
 import type { ModelPickerHostSelector } from "./ProviderModelPicker";
@@ -39,6 +45,21 @@ export interface ChatPick extends ModelPick {
 }
 
 export type ChatProviderRow = ProviderRow;
+
+export interface TeamChatSpeaker {
+  id: string;
+  name?: string;
+  appearance?: BlockLook;
+  avatar?: PersonaPicture | null;
+}
+
+export interface TeamChatInfo {
+  id: string;
+  members: string[];
+  lead: string;
+  limit?: number;
+  speakers: TeamChatSpeaker[];
+}
 
 interface ChatConsoleProps {
   instance: KlankerInstance;
@@ -128,6 +149,8 @@ interface ChatConsoleProps {
   /** What the last message started, right above the composer. */
   orchestratorNotes?: React.ReactNode;
   composerPlaceholder?: string;
+  /** Team manifest and member display rows when this session is a team chat. */
+  team?: TeamChatInfo;
 }
 
 const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
@@ -185,6 +208,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   orchestratorSurface,
   orchestratorNotes,
   composerPlaceholder,
+  team,
 }) => {
   useI18n();
   const [files, setFiles] = useState<OutAttachment[]>([]);
@@ -649,6 +673,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
           </button>
         </div>
       ) : null}
+      {team ? (
+        <TeamBit kind="count" line={team.members.map((id) => team.speakers.find((row) => row.id === id)?.name || id).join(", ")} />
+      ) : null}
       {pending && approvalQueue && approvalQueue.total > 1 && (
         <div className="border-b border-subtle bg-surface px-3 py-1 text-center text-[10px] uppercase tracking-wider text-ink-muted">
           {tr("approval")} {approvalQueue.index} {tr("of")} {approvalQueue.total}
@@ -717,7 +744,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
         ) : null}
         {messages.length > 0 ? temporaryNote : null}
         {messages.length === 0 && jobChat ? (
-          <p className="my-auto text-center text-[11px] text-ink-muted">{tr("The specialist is starting. The conversation appears here.")}</p>
+          <p className="my-auto text-center text-[11px] text-ink-muted">{tr("The agent is starting. The conversation appears here.")}</p>
         ) : messages.length === 0 && emptyState ? (
           <div className="my-auto w-full space-y-4">{emptyState}{temporaryNote}</div>
         ) : messages.length === 0 ? (
@@ -744,7 +771,9 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                   <LazyCheckpointCard checkpoint={m.checkpoint} compactionCount={m.compaction_count} onAction={steerCheckpoint} />
                 </React.Suspense>
               ) : null}
-              {m.routeCard || m.jobResults ? (
+              {m.teamLine ? (
+                <TeamBit kind="line" line={m.teamLine} />
+              ) : m.routeCard || m.jobResults ? (
                 <React.Suspense fallback={null}>
                   <LazyChatCard message={m} workspace={wsId} onOpen={onOpenRoutedSession} />
                 </React.Suspense>
@@ -770,6 +799,8 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                   cost_usd: turn.usage.costUsd || undefined,
                   model: turn.usage.model || undefined,
                 } : undefined}
+                team={team}
+                workspace={wsId}
               />
               )}
             </React.Fragment>
@@ -779,7 +810,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
         {messages.length > 0 ? (
           <React.Suspense fallback={null}>
-            <LazyJobRows instance={instance} workspace={wsId} session={activeSession} messages={messages} onOpen={onOpenRoutedSession} approvals={approvalRows} />
+            <LazyHelpersInChat instance={instance} workspace={wsId} session={activeSession} messages={messages} approvals={approvalRows} />
           </React.Suspense>
         ) : null}
         {delegationRows.length > 0 && !jobChat && (
@@ -986,6 +1017,8 @@ interface MessageBubbleProps {
    *  line when the message row lost its client-side usage fields. */
   metricsFallback?: MessageMetricsFallback;
   chatUsageRef?: React.RefObject<() => UsageStats | null>;
+  team?: TeamChatInfo;
+  workspace?: string;
 }
 
 /** Allocation-free render oracle for the bounded-window tests. A total-only
@@ -1014,6 +1047,8 @@ function messageBubblePropsEqual(prev: MessageBubbleProps, next: MessageBubblePr
     && prev.continueChat?.session === next.continueChat?.session
     && prev.continueChat?.workspace === next.continueChat?.workspace
     && !!prev.onFork === !!next.onFork
+    && prev.team === next.team
+    && prev.workspace === next.workspace
     && sameMetrics(prev.metricsFallback, next.metricsFallback);
 }
 
@@ -1037,13 +1072,17 @@ export const MessageBubble = React.memo(function MessageBubble({
   onFork,
   metricsFallback,
   chatUsageRef,
+  team,
+  workspace = "",
 }: MessageBubbleProps) {
   useI18n();
   chatBubbleRenderStats.renders += 1;
   const mine = message.role === "user";
+  const teamSpeakerId = !mine && team ? message.persona || team.lead : "";
+  const teamSpeaker = teamSpeakerId ? team?.speakers.find((row) => row.id === teamSpeakerId) : undefined;
   const speakerLabel = mine
     ? (message.actor?.displayName || message.actor?.username || tr("USER"))
-    : name;
+    : teamSpeaker?.name || (teamSpeakerId || name);
   const [speaking, setSpeaking] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [alwaysTelemetry, setAlwaysTelemetry] = useState(readAlwaysShowTelemetry);
@@ -1104,8 +1143,12 @@ export const MessageBubble = React.memo(function MessageBubble({
             </>
           ) : (
             <>
-              <Bot className="h-3 w-3 text-ink-primary" />
-              <span className="font-semibold text-ink-primary">{name}</span>
+              {team ? (
+                <TeamBit kind="face" workspace={workspace} speakerId={teamSpeakerId || "unknown"} speaker={teamSpeaker} />
+              ) : (
+                <Bot className="h-3 w-3 text-ink-primary" />
+              )}
+              <span className="font-semibold text-ink-primary">{speakerLabel}</span>
             </>
           )}
           <span>•</span>

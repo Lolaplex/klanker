@@ -80,6 +80,25 @@ describe("fluid workspace sidebar", () => {
     }
   });
 
+  it("loads the chats of a workspace that is still open from last time", async () => {
+    window.localStorage.setItem("klanker.sidebar.expanded_ws", JSON.stringify(["alpha", "beta"]));
+    const expands: string[] = [];
+    const view = await renderSidebar({
+      workspaces: [ws("alpha", "Alpha"), ws("beta", "Beta")],
+      activeWsId: "alpha",
+      sessions: [session("chat-a1", "Alpha chat", now)],
+      sessionsByWorkspace: { alpha: [session("chat-a1", "Alpha chat", now)] },
+      onExpandWorkspace: (id: string) => expands.push(id),
+    });
+    try {
+      assert.deepEqual(expands, ["beta"]);
+      const body = document.querySelector('[data-testid="ws-section-body-beta"]') as HTMLElement;
+      assert.equal(body.textContent, "", "it is not known yet whether there are chats");
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("multiple workspaces render ordered collapsible sections with badges and callbacks", async () => {
     const switches: string[] = [];
     const expands: string[] = [];

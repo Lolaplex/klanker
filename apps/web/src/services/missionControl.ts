@@ -98,6 +98,28 @@ export async function listMissionJobs(inst: KlankerInstance, workspace: string):
   return Array.isArray(r.jobs) ? r.jobs.map(normalizeJob).filter((job) => job.id) : [];
 }
 
+export interface MissionJobMessageResult {
+  ok: boolean;
+  job_id: string;
+  queued: boolean;
+}
+
+/** Write one operator instruction into a helper job. The server decides
+ *  whether a running job queues it or a finished one starts its next round. */
+export async function messageMissionJob(
+  inst: KlankerInstance,
+  workspace: string,
+  jobId: string,
+  text: string
+): Promise<MissionJobMessageResult> {
+  const r = await apiJson<{ ok?: boolean; job_id?: string; queued?: boolean }>(
+    inst,
+    wsPath(workspace, `jobs/${encodeURIComponent(jobId)}/message`),
+    { text }
+  );
+  return { ok: r.ok !== false, job_id: String(r.job_id || "") || jobId, queued: r.queued === true };
+}
+
 export async function cancelMissionJob(
   inst: KlankerInstance,
   workspace: string,

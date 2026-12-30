@@ -84,13 +84,13 @@ function storeChangedDomains(payload: Record<string, unknown> | undefined): stri
   const domains = ["sessions", "personas"];
   const text = payloadText(payload);
   if (!text) return domains;
-  if (/(?:mission|milestone)/.test(text)) domains.push("missions", "mission-jobs");
+  if (/(?:mission|milestone)/.test(text)) domains.push("mission-jobs");
   if (/(?:specialist)/.test(text)) domains.push("specialists");
   if (/(?:persona)/.test(text)) domains.push("specialists");
   if (/(?:mem:|user:|profile|member:)/.test(text)) domains.push("profile");
   if (/(?:device|hub:|hub\.)/.test(text)) domains.push("devices");
   if (/(?:provider|acp-agent)/.test(text)) domains.push("providers");
-  if (/(?:job|bg_job)/.test(text)) domains.push("missions", "mission-jobs");
+  if (/(?:job|bg_job)/.test(text)) domains.push("mission-jobs");
   return unique(domains);
 }
 
@@ -167,7 +167,7 @@ export function syncReactivityEffect(ev: RelayEvent): SyncReactivityEffect | nul
   }
   if (kind.startsWith("mission.")) {
     return {
-      domains: ["missions", "mission-jobs"],
+      domains: ["mission-jobs"],
       refreshWorkspaces: false,
       refreshSessions: false,
       workspace,
@@ -175,7 +175,7 @@ export function syncReactivityEffect(ev: RelayEvent): SyncReactivityEffect | nul
   }
   if (kind.startsWith("job.")) {
     return {
-      domains: ["missions", "mission-jobs"],
+      domains: ["mission-jobs"],
       refreshWorkspaces: false,
       refreshSessions: true,
       workspace,

@@ -19,7 +19,7 @@ export const FINISHED: ReadonlySet<string> = new Set(["result", "images", "answe
 function priority(card: OverviewCard, seen: (card: OverviewCard) => boolean): number {
   if (card.kind === "waiting") return 0;
   if (FINISHED.has(card.kind) && !seen(card)) return 1;
-  if (card.kind === "work") return 2;
+  if (card.kind === "work" || card.kind === "team") return 2;
   if (card.kind === "date") return 3;
   if (card.kind === "goal") return 4;
   if (card.kind === "later") return 5;

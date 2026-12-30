@@ -8,6 +8,8 @@ export interface OverviewCardBase {
   title: string;
   at: string;
   session?: string;
+  /** Agent the chat belongs to. */
+  persona?: string;
 }
 
 export interface OverviewWaitingCard extends OverviewCardBase {
@@ -64,12 +66,25 @@ export interface OverviewDateCard extends OverviewCardBase {
 export interface OverviewLaterItem {
   id: string;
   title: string;
+  who?: string;
 }
 
 export interface OverviewLaterCard extends OverviewCardBase {
   kind: "later";
   items: OverviewLaterItem[];
   count: number;
+}
+
+export interface OverviewTeamMessage {
+  name: string;
+  text: string;
+}
+
+export interface OverviewTeamCard extends OverviewCardBase {
+  kind: "team";
+  messages: OverviewTeamMessage[];
+  count: number;
+  limit: number;
 }
 
 export type OverviewCard =
@@ -80,7 +95,8 @@ export type OverviewCard =
   | OverviewAnswerCard
   | OverviewGoalCard
   | OverviewDateCard
-  | OverviewLaterCard;
+  | OverviewLaterCard
+  | OverviewTeamCard;
 
 export interface OverviewWorkspace {
   id: string;

@@ -26,6 +26,25 @@ function actorLabel(actor: ChatActor | undefined): string {
   return actor?.serverNick || actor?.displayName || actor?.username || actor?.id || "anonymous";
 }
 
+function personaFrom(metadata: Record<string, unknown> | undefined): string | undefined {
+  const raw = metadata?.persona;
+  if (typeof raw === "string") return raw.trim() || undefined;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const row = raw as Record<string, unknown>;
+    return String(row.id ?? row.persona ?? row.name ?? "").trim() || undefined;
+  }
+  return undefined;
+}
+
+function teamLineFrom(body: string): string | undefined {
+  // The server writes these between two agents, on nobody's behalf.
+  if (!body.startsWith("[team] ")) return undefined;
+  const line = body.slice("[team] ".length).split("\n", 1)[0].trim();
+  const from = /^(.+) spoke to you\./.exec(line);
+  if (from) return t("{name} hands over", { name: from[1] });
+  return line.startsWith("Everybody named") ? t("Everybody has answered") : line || undefined;
+}
+
 function emojiFrom(metadata: Record<string, unknown> | undefined): string {
   const raw = metadata?.emoji;
   if (!raw || typeof raw !== "object") return "";
@@ -190,21 +209,24 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
       );
       const raw = sent ? sent.text : String(metadata.content ?? "");
       const body = metadata.role === "system" ? t(raw) : raw;
+      const teamLine = teamLineFrom(body);
       const interrupted = metadata.role !== "user"
         ? (["stopped", "failed", "restart", "limit"] as const).find((state) => state === metadata.interrupted)
           ?? (metadata.interrupted === true ? "failed" as const : undefined)
         : undefined;
       const message: ChatMessage = {
         id: eventId || randomUuid(),
-        role: metadata.role === "user" ? "user" : "klanker",
+        role: metadata.role === "user" && !teamLine ? "user" : "klanker",
         ...orchestrationLine(body),
-        content: interrupted ? body.replace(/\s*\[interrupted\]$/, "") : jobBrief(body).replace(/^\[resume\] The usage limit .*$/s, t("Continued after the usage limit")).replace(/^\[resume\] .*$/s, t("Continued after the restart")),
+        content: teamLine ? "" : interrupted ? body.replace(/\s*\[interrupted\]$/, "") : jobBrief(body).replace(/^\[resume\] The usage limit .*$/s, t("Continued after the usage limit")).replace(/^\[resume\] .*$/s, t("Continued after the restart")),
         interrupted,
         reason: interrupted && String(metadata.error || "") || undefined,
         timestamp: event.ts || new Date().toISOString(),
         eventId: eventId || undefined,
         conversation: conversation || undefined,
         actor,
+        persona: personaFrom(metadata),
+        teamLine,
         reactions: [],
         artifacts: artifacts.length ? artifacts : undefined,
         attachments: sent?.attachments,

@@ -1,5 +1,5 @@
 import React, { Suspense } from "react";
-import { Archive, LayoutGrid, MessageSquare, Pencil, Plus, Puzzle, Search, Settings2, Share2, Users } from "lucide-react";
+import { Archive, LayoutGrid, MessageSquare, Pencil, Plus, Puzzle, Search, Settings2, Share2 } from "lucide-react";
 import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
@@ -16,7 +16,7 @@ const ChatSidebarView = React.lazy(() =>
 
 /** Primary navigation surfaces. `overview` is the single Klanker surface;
  *  `chats` is the phone's chat-list page, not desktop chrome. */
-export type CorePrimaryView = "overview" | "chats" | "computer-use" | "missions" | "plugins" | "specialists";
+export type CorePrimaryView = "overview" | "chats" | "computer-use" | "plugins";
 export type PrimaryView = CorePrimaryView | `plugin:${string}`;
 
 export interface PrimaryRailProps {
@@ -65,9 +65,8 @@ export interface PrimaryRailProps {
   workspaceStateOf?: (wsId: string) => ChatState;
 }
 
-export const CORE_ENTRIES: { id: CorePrimaryView; key: "navOverview" | "navSpecialists"; icon: typeof MessageSquare }[] = [
+export const CORE_ENTRIES: { id: CorePrimaryView; key: "navOverview"; icon: typeof MessageSquare }[] = [
   { id: "overview", key: "navOverview", icon: LayoutGrid },
-  { id: "specialists", key: "navSpecialists", icon: Users },
 ];
 
 export const PLUGIN_MANAGER_ENTRY: { id: CorePrimaryView; key: "navPlugins"; icon: typeof MessageSquare } = {
@@ -357,7 +356,6 @@ export function PrimaryRail({
         </div>
       ) : null}
       <div className={`flex shrink-0 flex-col gap-1 border-t border-subtle py-2 ${collapsed ? "items-center" : "px-2"}`} data-testid="rail-secondary-entries">
-        {renderNavItem({ id: "specialists", label: t("navSpecialists"), icon: Users })}
         {pluginEntries.map((entry) => renderNavItem({ id: entry.viewId, label: t(entry.label), navEntry: entry }))}
         {renderNavItem({ id: PLUGIN_MANAGER_ENTRY.id, label: t(PLUGIN_MANAGER_ENTRY.key), icon: PLUGIN_MANAGER_ENTRY.icon })}
       </div>

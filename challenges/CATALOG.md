@@ -49,7 +49,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | mail-and-connectors | serve | plugin-invocation-bridge | any | open | M |
 | memory-abi-conformance | brain | — | any | open | M |
 | memory-index-plane-ownership | brain | — | any | landed | M |
-| mixed-host-privacy-heal | serve | — | cli | landed | D |
+| mixed-host-privacy-heal | serve | — | cli | waived | D |
 | mobile-header-ws-host-parity | cli | — | web | landed | M |
 | mobile-more-plugin-inventory | cli | — | web | landed | M |
 | mobile-secondary-surface-geometry | cli | — | web | landed | M |
@@ -98,7 +98,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | scanned-documents | brain | — | any | open | D |
 | scrub-tombstone-metadata | cli | — | any | open | D |
 | self-host-templates | cli | — | any | open | D |
-| share-remote-role-lookup | cli | — | cli | landed | D |
+| share-remote-role-lookup | cli | — | cli | waived | D |
 | shell-ia-wave-s1-host-ios | cli | — | web | landed | M |
 | shell-ia-wave-s2-attention-topbar | cli | shell-ia-wave-s1-host-ios | web | landed | M |
 | shell-ia-wave-s3-pinnable-nav | cli | shell-ia-wave-s2-attention-topbar | web | landed | M |
@@ -123,7 +123,7 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | user-identity-convergence | wire | — | any | landed | D |
 | user-sync-operator-ux | serve | — | web | landed | D |
 | voice-one-path | serve | — | any | landed | V |
-| ws-invite-signed-grants | wire | — | any | landed | M |
+| ws-invite-signed-grants | wire | — | any | waived | M |
 | ws-signing-keys | wire | — | any | open | M |
 
 ## Unblocked now (all needs landed/waived)

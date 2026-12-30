@@ -36,6 +36,10 @@ export type TurnEvent = {
   model?: string;
   tier?: "fast" | "agent" | "deep" | string | number;
   mode?: string;
+  /** Team speaker claim on live stream frames. */
+  persona?: string;
+  /** Older relay frames nest message metadata on custom speaker frames. */
+  metadata?: unknown;
   round?: number;
   position?: number;
   quantum?: number;
@@ -128,6 +132,25 @@ export function applyTurnTelemetry<T extends { checkpoint?: CheckpointTelemetry;
     return { ...message, compaction_count: (message.compaction_count || 0) + 1 };
   }
   return message;
+}
+
+/** Speaker persona carried by a live team frame, or "" when the frame is
+ *  unattributed. String ids win; object claims accept their stable id/name. */
+export function turnEventPersona(ev: TurnEvent): string {
+  const read = (value: unknown): string => {
+    if (typeof value === "string") return value.trim();
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const row = value as Record<string, unknown>;
+      return String(row.id ?? row.persona ?? row.name ?? "").trim();
+    }
+    return "";
+  };
+  const direct = read(ev.persona);
+  if (direct) return direct;
+  const metadata = ev.metadata && typeof ev.metadata === "object" && !Array.isArray(ev.metadata)
+    ? ev.metadata as Record<string, unknown>
+    : undefined;
+  return read(metadata?.persona);
 }
 
 export type SteerTurnEvent = TurnEvent & { type: "steer"; text: string };

@@ -146,7 +146,3 @@ def test_a_lone_device_that_offers_a_hub_itself_is_not_connected_to_one(solo_hos
     monkeypatch.setattr(mgmt, "_user_runtime", lambda: None)
     assert mgmt._sync_status_payload()["phase"] == "local"
     assert mgmt._sync_status_payload()["workspaces"][ws.id]["state"] == "local"
-
-    # With a guest on that hub a broken sync is worth a sign.
-    monkeypatch.setattr(mgmt, "_shares_with_others", lambda _ids: True)
-    assert mgmt._sync_status_payload()["phase"] == "offline"

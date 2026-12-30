@@ -305,14 +305,63 @@ def test_dispatch_replays_unknown_remote_when_no_hub_owns_spoke(
     assert b"unknown remote: dev-other-spoke" in h.wfile.getvalue()
 
 
+def test_owner_phone_can_send_to_chat_bound_to_owner_pc(monkeypatch, tmp_path):
+    """An owner-paired phone reaches the owner PC named by session:host."""
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    from agents_store.db import connect
+    from agents_workspace import Host
+
+    from klanker import ownership
+    from klanker.session import bind_session
+
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    owner = host.ensure_owner_user()
+    ownership.upsert_user_machine(
+        host, owner.id, str(host.host_id()), credential_ids=["dev-phone"],
+        status="active")
+    ownership.upsert_user_machine(
+        host, owner.id, "host_pc", credential_ids=["dev-pc"],
+        status="active")
+    ws = host.create("w1")
+    host.update_workspace(
+        "w1", sync_policy="synced", sync_hosts=["dev-phone", "dev-pc"],
+        execution={"owner": "dev-pc", "failover": "none"})
+    ws = host.workspace("w1")
+    conn = connect(ws.dir / "store.db")
+    try:
+        bind_session(conn, "s1", "host_pc")
+    finally:
+        conn.close()
+
+    seen = {}
+
+    class _Hub:
+        def is_connected(self, dev):
+            return dev == "dev-pc"
+
+        def rpc_call(self, device_id, kind, req, timeout_sec=0):
+            seen["device_id"] = device_id
+            yield {"status": 200, "content_type": "application/json",
+                   "body": json.dumps({"ok": True})}
+
+    import agents_relay.channel as ch_mod
+    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
+    h = _DeviceHandler(device_id="dev-phone")
+    assert rd.remote_turn_dispatch(
+        h, "/v1/turn", {"session": "s1", "workspace": "w1", "text": "hi"}) is True
+    assert h.status == 200
+    assert seen["device_id"] == "dev-pc"
+
+
 class _DeviceHandler(_Handler):
-    def __init__(self, headers=None, *, device_id="dev-guest"):
+    def __init__(self, headers=None, *, device_id="dev-phone"):
         super().__init__(headers)
         self._device_id = device_id
 
     def _auth_ctx(self):
         return {"kind": "device", "device_id": self._device_id,
-                "role": "ws_member"}
+                "role": "host"}
 
 
 def _actor_ws(monkeypatch, tmp_path):
@@ -320,18 +369,26 @@ def _actor_ws(monkeypatch, tmp_path):
     from agents_workspace import Host
     from agents_workspace.members import write_members
 
+    from klanker import ownership
+
     host = Host.from_env()
     host.dir.mkdir(parents=True, exist_ok=True)
+    owner = host.ensure_owner_user()
+    ownership.upsert_user_machine(
+        host, owner.id, "host_phone", credential_ids=["dev-phone"],
+        status="active")
     ws = host.create("w1")
+    host.update_workspace("w1", sync_policy="synced", sync_hosts=["dev-phone"])
+    ws = host.workspace("w1")
     write_members(ws, [
-        {"id": "dev-guest", "role": "member", "user_id": "u_guest0000001"},
+        {"id": "dev-phone", "role": "member", "user_id": owner.id},
     ])
     return ws
 
 
 def test_channel_dispatch_forwards_resolved_actor_and_strips_client_claim(
         local_env, monkeypatch, tmp_path):
-    _actor_ws(monkeypatch, tmp_path)
+    ws = _actor_ws(monkeypatch, tmp_path)
     monkeypatch.setattr(rd, "_session_state",
                         lambda s, w: {"host": "dev-b", "branch": "",
                                       "repo": "", "wip_unpushed": False})
@@ -355,19 +412,20 @@ def test_channel_dispatch_forwards_resolved_actor_and_strips_client_claim(
          "actor": {"provider": "discord", "subject": "123",
                    "uid": "u_attacker000", "member_id": "dev-owner"},
          "text": "hi"}) is True
-    assert seen["caller_actor"] == "u_guest0000001"
+    owner_uid = ws.host.owner_user_id(create=False)
+    assert seen["caller_actor"] == owner_uid
     import base64
 
     body = json.loads(base64.b64decode(seen["body_b64"]).decode())
-    assert body["actor"]["uid"] == "u_guest0000001"
-    assert body["actor"]["member_id"] == "dev-guest"
+    assert body["actor"]["uid"] == owner_uid
+    assert body["actor"]["member_id"] == "dev-phone"
     assert body["actor"]["provider"] == "discord"
     assert body["actor"]["subject"] == "123"
 
 
 def test_spoke_dispatch_forwards_actor_header_and_rewritten_body(
         local_env, monkeypatch, tmp_path):
-    _actor_ws(monkeypatch, tmp_path)
+    ws = _actor_ws(monkeypatch, tmp_path)
     rows = {"host_hub": {"hub_url": "http://hub-target.example",
                          "device_id": "dev-me"}}
     _bind_hub_spoke(monkeypatch, "dev-other-spoke", rows)
@@ -379,23 +437,25 @@ def test_spoke_dispatch_forwards_actor_header_and_rewritten_body(
          "actor": {"provider": "web", "uid": "u_attacker000"},
          "text": "hi"}) is True
     req = reqs[0]
-    assert _req_header(req, "X-Caller-Actor") == "u_guest0000001"
+    owner_uid = ws.host.owner_user_id(create=False)
+    assert _req_header(req, "X-Caller-Actor") == owner_uid
     body = json.loads(req.data.decode())
-    assert body["actor"]["uid"] == "u_guest0000001"
-    assert body["actor"]["member_id"] == "dev-guest"
+    assert body["actor"]["uid"] == owner_uid
+    assert body["actor"]["member_id"] == "dev-phone"
     assert body["actor"]["provider"] == "web"
 
 
 def test_resolve_request_actor_direct_claims_are_erased_but_hop_claims_survive(
         monkeypatch, tmp_path):
     ws = _actor_ws(monkeypatch, tmp_path)
+    owner_uid = ws.host.owner_user_id(create=False)
     from klanker.actorplane import resolve_request_actor
 
     direct = _DeviceHandler()
     assert resolve_request_actor(
         ws, direct,
         fallback_actor={"uid": "u_attacker000", "member_id": "dev-owner"}) == {
-        "member_id": "dev-guest", "uid": "u_guest0000001"}
+        "member_id": "dev-phone", "uid": owner_uid}
 
     class _AdminHandler(_Handler):
         def _auth_ctx(self):
@@ -403,26 +463,17 @@ def test_resolve_request_actor_direct_claims_are_erased_but_hop_claims_survive(
 
     forwarded = _AdminHandler({
         "X-Klanker-Hop": "1",
-        "X-Caller-Actor": "u_guest0000001",
+        "X-Caller-Actor": owner_uid,
     })
     assert resolve_request_actor(
         ws, forwarded,
-        fallback_actor={"uid": "u_guest0000001", "member_id": "dev-guest"}) == {
-        "member_id": "dev-guest", "uid": "u_guest0000001"}
+        fallback_actor={"uid": owner_uid, "member_id": "dev-phone"}) == {
+        "member_id": "dev-phone", "uid": owner_uid}
 
     malicious_direct = _Handler()
     assert resolve_request_actor(
         ws, malicious_direct,
-        fallback_actor={"uid": "u_guest0000001", "member_id": "dev-guest"}) == {}
-
-    spoofed_member_hop = _DeviceHandler({
-        "X-Klanker-Hop": "1",
-        "X-Caller-Actor": "u_attacker000",
-    })
-    assert resolve_request_actor(
-        ws, spoofed_member_hop,
-        fallback_actor={"uid": "u_attacker000", "member_id": "dev-owner"}) == {
-        "member_id": "dev-guest", "uid": "u_guest0000001"}
+        fallback_actor={"uid": owner_uid, "member_id": "dev-phone"}) == {}
 
     malformed_forward = _AdminHandler({
         "X-Klanker-Hop": "1",
@@ -430,14 +481,14 @@ def test_resolve_request_actor_direct_claims_are_erased_but_hop_claims_survive(
     })
     assert resolve_request_actor(
         ws, malformed_forward,
-        fallback_actor={"uid": "u_guest0000001", "member_id": "dev-guest"}) == {}
+        fallback_actor={"uid": owner_uid, "member_id": "dev-phone"}) == {}
     contradictory_forward = _AdminHandler({
         "X-Klanker-Hop": "1",
-        "X-Caller-Actor": "u_guest0000001",
+        "X-Caller-Actor": owner_uid,
     })
     assert resolve_request_actor(
         ws, contradictory_forward,
-        fallback_actor={"uid": "u_other00000001", "member_id": "dev-guest"}) == {}
+        fallback_actor={"uid": "u_other00000001", "member_id": "dev-phone"}) == {}
 
 
 # -- leases -----------------------------------------------------------------
@@ -598,8 +649,7 @@ def test_switch_host_rebinds_clean_session(tmp_path, monkeypatch):
 
 def test_approval_req_creates_mirror_record(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
-    # member ACL is covered separately (test_ws_share_acl); these tests
-    # exercise the mirror mechanics with a member-shaped frame
+    # device ACL is covered separately; these tests exercise the mirror mechanics
     monkeypatch.setattr(wssync, "_ws_allows_device", lambda w, d: True)
     wssync.approval_apply(
         "approval-req",
@@ -617,7 +667,7 @@ def test_approval_req_creates_mirror_record(tmp_path, monkeypatch):
 
 def test_approval_req_overwrites_spoofed_origin_device(
         tmp_path, monkeypatch):
-    """The authenticated sender owns the return route; a member cannot
+    """The authenticated sender owns the return route; a caller cannot
     mirror an ask while naming another device as the decision target."""
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     monkeypatch.setattr(wssync, "_ws_allows_device", lambda w, d: True)
@@ -637,7 +687,7 @@ def test_approval_req_overwrites_spoofed_origin_device(
 def test_approval_res_wrong_workspace_never_decides_or_forwards(
         tmp_path, monkeypatch):
     """A decision frame is valid only for the workspace on the durable
-    approval record — claiming another member ws must fail closed."""
+    approval record — claiming another workspace must fail closed."""
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     monkeypatch.setattr(wssync, "_ws_allows_device", lambda w, d: True)
     wssync.approval_apply(
@@ -891,174 +941,3 @@ def test_run_done_release_survives_broken_runtime(
             "run-3", {"meta": {"workspace": "w1", "session": "s1"}})
     finally:
         wssync._set_runtime(None)
-
-
-# -- w20b: caller_role forwarding -----------------------------------------
-
-
-class _RoleHandler(_Handler):
-    def __init__(self, headers=None, role=""):
-        super().__init__(headers)
-        self._role = role
-
-    def _auth_ctx(self):
-        return {"role": self._role} if self._role else {}
-
-
-def test_proxy_channel_forwards_caller_role(local_env, monkeypatch):
-    """Hub -> spoke RPC carries the original caller role so the target
-    spoke enforces guest_execution_allowed — a ws_member turn must not
-    launder into host execution by crossing the hub (klanker w20b)."""
-    monkeypatch.setattr(rd, "_session_state",
-                        lambda s, w: {"host": "dev-b", "branch": "",
-                                      "repo": "", "wip_unpushed": False})
-    seen = {}
-
-    class _Hub:
-        def is_connected(self, dev):
-            return dev == "dev-b"
-
-        def rpc_call(self, device_id, kind, req, timeout_sec=0):
-            seen["caller_role"] = req["req"].get("caller_role")
-            yield {"status": 200, "content_type": "application/json",
-                   "body": json.dumps({"ok": True})}
-
-    import agents_relay.channel as ch_mod
-    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
-    h = _RoleHandler(role="ws_member")
-    assert rd.remote_turn_dispatch(
-        h, "/v1/turn", {"session": "s1", "workspace": "w1"}) is True
-    assert seen["caller_role"] == "ws_member"
-
-
-def test_proxy_channel_admin_caller_role_empty(local_env, monkeypatch):
-    monkeypatch.setattr(rd, "_session_state",
-                        lambda s, w: {"host": "dev-b", "branch": "",
-                                      "repo": "", "wip_unpushed": False})
-    seen = {}
-
-    class _Hub:
-        def is_connected(self, dev):
-            return dev == "dev-b"
-
-        def rpc_call(self, device_id, kind, req, timeout_sec=0):
-            seen["caller_role"] = req["req"].get("caller_role")
-            yield {"status": 200, "content_type": "application/json",
-                   "body": json.dumps({"ok": True})}
-
-    import agents_relay.channel as ch_mod
-    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
-    h = _RoleHandler()  # no _auth_ctx role: admin/cookie caller
-    assert rd.remote_turn_dispatch(
-        h, "/v1/turn", {"session": "s1", "workspace": "w1"}) is True
-    assert seen["caller_role"] == ""
-
-
-def test_proxy_spoke_forwards_x_caller_role_header(local_env, monkeypatch):
-    """Spoke -> hub HTTP proxy carries X-Caller-Role: the hub-side auth
-    ctx only ever sees this device's host-role credential, so without
-    the header a guest turn would re-dispatch as host (klanker w20b)."""
-    rows = {"host_hub": {"hub_url": "http://hub-target.example",
-                         "device_id": "dev-me"}}
-    _bind_hub_spoke(monkeypatch, "host_hub", rows)
-    reqs = _capture_proxy_requests(monkeypatch)
-    h = _RoleHandler({"Accept": "application/json"}, role="ws_member")
-    assert rd.remote_turn_dispatch(
-        h, "/v1/chat/stream",
-        {"session": "s1", "workspace": "w1", "text": "hi"}) is True
-    assert len(reqs) == 1
-    assert _req_header(reqs[0], "X-Caller-Role") == "ws_member"
-
-
-def test_caller_role_missing_auth_ctx_is_empty(local_env):
-    h = _Handler()  # no _auth_ctx attribute at all
-    assert rd._caller_role(h) == ""
-
-
-def test_caller_role_narrows_from_x_caller_role_header_only(local_env):
-    """Spoke -> hub -> spoke hops preserve ws_member via X-Caller-Role,
-    while a ws_member caller can never widen itself via the header."""
-    narrowed = _RoleHandler({"X-Caller-Role": "ws_member"}, role="host")
-    assert rd._caller_role(narrowed) == "ws_member"
-    not_widened = _RoleHandler({"X-Caller-Role": "host"}, role="ws_member")
-    assert rd._caller_role(not_widened) == "ws_member"
-
-
-def _shared_actor_ws(monkeypatch, tmp_path, uid="u_bob000000001"):
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
-    from agents_workspace import Host
-    from agents_workspace.members import write_members
-
-    host = Host.from_env()
-    ws = host.create("wshared")
-    host.update_workspace("wshared", sync_policy="shared", sync_hosts=["dev-bob"])
-    ws = host.workspace("wshared")
-    write_members(ws, [{"id": "dev-bob", "role": "member", "user_id": uid}])
-    monkeypatch.setattr(rd, "_ws_obj", lambda _ws_id: ws)
-    monkeypatch.setattr(rd, "_session_state",
-                        lambda s, w: {"host": "", "branch": "", "repo": "", "wip_unpushed": False})
-    monkeypatch.setattr(rd, "_own_device_ids", lambda: {"dev-hub"})
-    monkeypatch.setattr(rd, "_hub_rows", lambda: {})
-    return host, ws, uid
-
-
-def test_shared_actor_routes_to_connected_actor_device(local_env, monkeypatch, tmp_path):
-    _host, _ws, uid = _shared_actor_ws(monkeypatch, tmp_path)
-    seen = {}
-
-    class _Hub:
-        def connected_devices(self):
-            return ["dev-bob"]
-
-        def is_connected(self, dev):
-            return dev == "dev-bob"
-
-        def rpc_call(self, device_id, kind, req, timeout_sec=0):
-            seen["device_id"] = device_id
-            seen.update(req["req"])
-            yield {"status": 200, "content_type": "application/json", "body": json.dumps({"ok": True})}
-
-    import agents_relay.channel as ch_mod
-    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
-    h = _DeviceHandler(device_id="dev-bob")
-    assert rd.remote_turn_dispatch(
-        h, "/v1/turn", {"session": "s1", "workspace": "wshared", "text": "hi"}) is True
-    assert h.status == 200
-    assert seen["device_id"] == "dev-bob"
-    assert seen["caller_actor"] == uid
-
-
-def test_shared_actor_offline_refuses_planeless_hub_fallback(local_env, monkeypatch, tmp_path):
-    _host, _ws, uid = _shared_actor_ws(monkeypatch, tmp_path)
-    emitted = []
-
-    class _Hub:
-        def connected_devices(self):
-            return []
-
-        def is_connected(self, _dev):
-            return False
-
-    import agents_relay.channel as ch_mod
-    monkeypatch.setattr(ch_mod, "hub", lambda: _Hub())
-    monkeypatch.setattr(rd, "_emit_actor_offline", lambda *args: emitted.append(args))
-    h = _DeviceHandler(device_id="dev-bob")
-    assert rd.remote_turn_dispatch(
-        h, "/v1/turn", {"session": "s1", "workspace": "wshared", "text": "hi"}) is True
-    assert h.status == 503
-    assert h.json_body["error"] == "actor_offline"
-    assert h.json_body["actor_uid"] == uid
-    assert h.json_body["actor_member"] == "dev-bob"
-    assert h.json_body["bound_host"] == "dev-bob"
-    assert emitted
-
-
-def test_shared_actor_executes_locally_when_plane_is_execution_local(local_env, monkeypatch, tmp_path):
-    host, _ws, uid = _shared_actor_ws(monkeypatch, tmp_path)
-    host.user(uid).init()
-    host.update_workspace("wshared", default_host="dev-other")
-    monkeypatch.setattr(rd, "_execution_policy", lambda _ws: {"failover": "none"})
-    h = _DeviceHandler(device_id="dev-bob")
-    assert rd.remote_turn_dispatch(
-        h, "/v1/turn", {"session": "s1", "workspace": "wshared", "text": "hi"}) is False
-    assert h.status is None

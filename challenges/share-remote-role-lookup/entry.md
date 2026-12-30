@@ -4,12 +4,16 @@ area: cli
 needs: []
 accept: python -m pytest -q tests/test_share_remote_role.py
 surface: cli
-status: landed
+status: waived
 evidence: D
 provenance: klanker@208bea9 user-plane QA follow-up 5
 ---
 
 # share-remote-role-lookup
+
+Waived 2026-12-30: guests in a workspace and links to join it are gone. A workspace
+is shared from person to person (`src/klanker/peers.py`), and the code and tests
+of this entry were removed with the guests.
 
 `klanker workspace share --to <device>` now refuses targets whose
 registry role is not exactly `host` — correct fail-closed direction,

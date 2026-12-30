@@ -312,13 +312,11 @@ def test_post_ack_wake_and_parallel_workspace_drain(tmp_path, monkeypatch):
 
 
 def test_sync_status_and_workspace_annotations(host_env, authed, monkeypatch):
-    from klanker.ownership import upsert_workspace_member
-
     monkeypatch.setattr(mgmt, "_runtime", lambda: None)
     monkeypatch.setattr(mgmt, "_user_runtime", lambda: None)
 
     host = host_env
-    owner = host.ensure_owner_user()
+    host.ensure_owner_user()
     host.create("team", sync_policy="synced", sync_hosts=[])
 
     status_h = call(HttpDouble("/v1/sync/status"), "GET")
@@ -335,16 +333,8 @@ def test_sync_status_and_workspace_annotations(host_env, authed, monkeypatch):
     assert list_h.error is None
     _status, body = list_h.json_body
     row = next(row for row in body["workspaces"] if row["id"] == "team")
-    assert row["shared_externally"] is False
-    assert row["shared_member_count"] == 1
     assert row["sync_state"] in {"local", "bootstrapping", "syncing", "synced", "offline", "error"}
 
-    upsert_workspace_member(host.workspace("team"), "u_external", role="member", granted_by=owner.id)
-    list_h = call(HttpDouble("/v1/workspaces?refresh=1"), "GET")
-    _status, body = list_h.json_body
-    row = next(row for row in body["workspaces"] if row["id"] == "team")
-    assert row["shared_externally"] is True
-    assert row["shared_member_count"] == 2
 
 
 def test_devices_get_returns_canonical_rows_and_workspace_union(host_env, authed):

@@ -235,6 +235,45 @@ _POLICY = pytest.mark.skipif(
     reason="agents-workspace without sync_policy fields (feat/sync-policy)")
 
 
+def _own_fleet(host, *device_ids):
+    """Register channel device ids as active machines of this host's owner."""
+    from klanker import ownership
+
+    owner = host.ensure_owner_user()
+    uid = str(getattr(owner, "id", owner))
+    devices_path = host.clients / "devices.json"
+    try:
+        rows = (json.loads(devices_path.read_text(encoding="utf-8"))
+                if devices_path.is_file() else {}).get("devices") or {}
+    except (OSError, json.JSONDecodeError):
+        rows = {}
+    rows = dict(rows)
+    local_host = str(host.host_id() or "")
+    for device_id in device_ids:
+        did = str(device_id)
+        if not did:
+            continue
+        if did == local_host:
+            machine_host = local_host
+        else:
+            meta = dict(rows.get(did) or {})
+            meta.setdefault("label", did)
+            meta.setdefault("host_id", f"h-{did}")
+            meta["role"] = str(meta.get("role") or "host")
+            meta.setdefault("created_at", 1)
+            meta.setdefault("last_seen", 1)
+            rows[did] = meta
+            machine_host = str(meta.get("host_id") or f"h-{did}")
+        ownership.upsert_user_machine(
+            host, uid, machine_host,
+            credential_ids=[] if did == local_host else [did],
+            status="active")
+    if rows:
+        host.clients.mkdir(parents=True, exist_ok=True)
+        devices_path.write_text(json.dumps({"devices": rows}), encoding="utf-8")
+    return owner
+
+
 @_POLICY
 def test_sync_workspaces_excludes_local_policy(tmp_path, monkeypatch):
     """ws#43: sync_policy=local -> zero ops on the wire, ever."""
@@ -264,6 +303,7 @@ def test_sync_workspaces_host_allowlist(tmp_path, monkeypatch):
 
     host = Host.from_env()
     host.dir.mkdir(parents=True, exist_ok=True)
+    _own_fleet(host, "dev-b")
     a = host.create("a")
     host.update_workspace(
         str(a.id), sync_policy="synced", sync_hosts=["dev-b"])
@@ -282,6 +322,7 @@ def test_hub_drops_ops_from_non_member_device(tmp_path, monkeypatch):
 
     host = Host.from_env()
     host.dir.mkdir(parents=True, exist_ok=True)
+    _own_fleet(host, "dev-a", "dev-b")
     ws = host.create("ws1")
     hub_dir = ws.dir
     _seed_grants(hub_dir)
@@ -414,41 +455,6 @@ def test_hub_announce_revokes_removed_member(tmp_path, monkeypatch):
     assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-b"}
 
 
-@_POLICY
-def test_owner_announce_from_before_an_invite_keeps_the_new_member(
-        tmp_path, monkeypatch):
-    """The owner's list is complete only for what the owner knew. A frame
-    written before a guest joined must not throw that guest out again."""
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
-    from agents_workspace import Host
-    from klanker.wssync import SyncRuntime, ws_grant_apply
-
-    host = Host.from_env()
-    host.dir.mkdir(parents=True, exist_ok=True)
-    rt = SyncRuntime()
-    hub = _FakeShareHub()
-    rt.attach_hub(hub, {}, "hubNode")
-    hub.ws_handler("dev-a", "ws:announce", {
-        "ws": "w1", "sync_hosts": ["dev-a"], "seq": 1})
-    ws_grant_apply("dev-guest", "w1", "dev-a")
-    hub.published.clear()
-
-    hub.ws_handler("dev-a", "ws:announce", {
-        "ws": "w1", "sync_hosts": ["dev-a"], "seq": 2})
-    assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-guest"}
-    told = [p["sync_hosts"] for d, k, p in hub.published
-            if (d, k) == ("dev-a", "ws:announce")]
-    assert told[-1] == ["dev-a", "dev-guest"]      # now the owner knows
-    assert ("dev-guest", "ws:announce") in [
-        (d, k) for d, k, _ in hub.published]
-
-    hub.ws_handler("dev-a", "ws:announce", {
-        "ws": "w1", "sync_hosts": ["dev-a"], "seq": 3})
-    assert set(host.workspace("w1").sync_hosts) == {"dev-a"}
-    assert ("dev-guest", "ws:revoke") in [
-        (d, k) for d, k, _ in hub.published]
-
-
 class _OfflineShareHub(_FakeShareHub):
     """Share hub whose link to chosen devices is down: publish() -1."""
 
@@ -471,12 +477,12 @@ def test_reconcile_announce_to_offline_member_retries(
         tmp_path, monkeypatch):
     """Member-diff announce dropped while the device link is down must
     stay unmarked — the _ensure_announced sweep re-announces on next
-    contact. Regression: grant lands between ticks; reconcile published
+    contact. Regression: a device joins between ticks; reconcile published
     the announce before the channel link came up and marked it sent —
     the new member never heard of the ws (two-host gate flake)."""
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     from agents_workspace import Host
-    from klanker.wssync import SyncRuntime, ws_grant_apply
+    from klanker.wssync import SyncRuntime
 
     host = Host.from_env()
     host.dir.mkdir(parents=True, exist_ok=True)
@@ -487,8 +493,8 @@ def test_reconcile_announce_to_offline_member_retries(
     hub.ws_handler("dev-a", "ws:announce", {
         "ws": "w1", "sync_hosts": ["dev-a"], "seq": 1})
     hub.published.clear()
-    # ws invite redeemed: grant widens the set while dev-b's link is down
-    ws_grant_apply("dev-b", "w1", "dev-a")
+    # A second own device joins the set while its link is down.
+    host.update_workspace("w1", sync_hosts=["dev-a", "dev-b"])
     hub.offline.add("dev-b")
     rt._reconcile_shares()
     assert set(host.workspace("w1").sync_hosts) == {"dev-a", "dev-b"}
@@ -1366,6 +1372,7 @@ def _seed_devices(*device_ids):
         json.dumps({"devices": rows}), encoding="utf-8")
 
 
+
 class _SpokeClient:
     """Channel-client double for spoke-side ws frames (mirror of the
     FakeClient pattern in the klanker#184 tests)."""
@@ -1390,120 +1397,6 @@ def _close_runtime(rt):
             w.close()
         except Exception:  # noqa: BLE001
             pass
-
-
-@_POLICY
-def test_payload_policy_invalid_values_fail_closed():
-    from klanker.wssync import _payload_policy
-
-    assert _payload_policy({"sync_policy": "bogus"}, current="synced") == "shared"
-    assert _payload_policy({"sync_policy": "local"}, current="synced") == "shared"
-    assert _payload_policy({}, current="shared") == "shared"
-    assert _payload_policy({"sync_policy": "synced"}, current="shared") == "shared"
-    assert _payload_policy({"sync_policy": "synced"}, current="synced") == "synced"
-
-
-@_POLICY
-def test_shared_policy_fans_out_and_legacy_announce_cannot_downgrade(
-        tmp_path, monkeypatch):
-    """Invite redemption reclassifies the room as shared on the hub, the
-    desired-state announce carries that policy to spokes, and an older
-    peer frame without the field cannot silently reopen the boundary."""
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "hubhost"))
-    from agents_relay.devices import mint_device
-    from agents_workspace import Host
-    from klanker.wssync import SyncRuntime, ws_grant_apply
-
-    host = Host.from_env()
-    host.dir.mkdir(parents=True, exist_ok=True)
-    ws = host.create("w1", label="room")
-    host.update_workspace(
-        "w1", sync_policy="synced", sync_hosts=["dev-a"],
-        execution={"owner": "dev-a", "failover": "none"})
-    mint_device("dev-a", role="host")
-    mint_device("dev-b", role="ws_member", allowlist=["w1"])
-    rt_hub = SyncRuntime()
-    hub = _FakeShareHub()
-    rt_hub.attach_hub(hub, {"w1": {"dir": ws.dir,
-                                   "hosts": frozenset({"dev-a"}),
-                                   "label": "room"}}, "hubNode")
-
-    ws_grant_apply("dev-b", "w1", "dev-a")
-    assert host.workspace("w1").sync_policy == "shared"
-    rt_hub._reconcile_shares()
-    frames = [p for p in hub.published
-              if p[0] == "dev-b" and p[1] == "ws:announce"]
-    assert frames, "grant never fanned out to the guest"
-    assert frames[-1][2]["sync_policy"] == "shared"
-
-    # Legacy owner frames simply lack sync_policy.  The hub preserves the
-    # current shared state instead of defaulting back to synced.
-    hub.ws_handler("dev-a", "ws:announce", {
-        "ws": "w1", "label": "room", "owner": "dev-a",
-        "sync_hosts": ["dev-a", "dev-b"], "seq": 99})
-    assert host.workspace("w1").sync_policy == "shared"
-
-    # A stale pre-grant owner frame can explicitly carry synced while the
-    # invite redeem is already closing the room. That race must latch shared
-    # too; wire policy has no automatic shared -> synced downgrade.
-    hub.ws_handler("dev-a", "ws:announce", {
-        "ws": "w1", "label": "room", "owner": "dev-a",
-        "sync_hosts": ["dev-a", "dev-b"], "sync_policy": "synced",
-        "seq": 100})
-    assert host.workspace("w1").sync_policy == "shared"
-
-    # A spoke applies the carried shared policy, and a later legacy frame
-    # missing the field cannot downgrade it either.
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "spokehost"))
-    shost = Host.from_env()
-    shost.dir.mkdir(parents=True, exist_ok=True)
-    rt_spoke = SyncRuntime()
-    client = _SpokeClient()
-    rt_spoke.attach_client(client, [])
-    client.on_ws("ws:announce", dict(frames[-1][2]))
-    assert shost.workspace("w1").sync_policy == "shared"
-    legacy = dict(frames[-1][2])
-    legacy.pop("sync_policy", None)
-    legacy["seq"] = int(legacy.get("seq") or 0) + 1
-    client.on_ws("ws:announce", legacy)
-    assert shost.workspace("w1").sync_policy == "shared"
-    _close_runtime(rt_hub)
-    _close_runtime(rt_spoke)
-
-
-@_POLICY
-def test_privacy_reconcile_runs_only_without_upstream_hub_authority(
-        tmp_path, monkeypatch):
-    """The legacy-guest heal reads the LOCAL paired-device registry. On a
-    spoke those ids belong to the upstream hub's namespace, so running the
-    heal there would mark every owner-fleet host as unknown and wrongly turn
-    private synced workspaces shared. Pure hubs keep the strict reconcile."""
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
-    import agents_relay.channel_client as channel_client
-    import klanker.wssync as wssync
-
-    calls = []
-    monkeypatch.setattr(
-        wssync, "reconcile_workspace_privacy",
-        lambda: calls.append(True) or {})
-    monkeypatch.setattr(wssync, "sync_workspaces", lambda: {})
-    monkeypatch.setattr(
-        wssync.SyncRuntime, "_attach_new_hubs", lambda _self: None)
-    monkeypatch.setattr(
-        wssync.SyncRuntime, "_adopt_ready_collisions", lambda _self: None)
-
-    rt = wssync.SyncRuntime()
-    rt._hub = _FakeShareHub()
-
-    monkeypatch.setattr(channel_client, "_load_hubs", lambda: {})
-    rt._reconcile_shares()
-    assert calls == [True]
-
-    calls.clear()
-    monkeypatch.setattr(
-        channel_client, "_load_hubs", lambda: {"upstream-hub": {}})
-    rt._reconcile_shares()
-    assert calls == []
 
 
 @_POLICY
@@ -1742,33 +1635,6 @@ def test_spoke_empty_stock_default_adopts_announce(tmp_path, monkeypatch):
 
 
 @_POLICY
-def test_spoke_explicit_join_marker_adopts_nonempty_ws(tmp_path, monkeypatch):
-    """`workspace join` / `/v1/hub/connect` is explicit consent: its durable
-    pending-adopt marker wins even when the same-id ws has local data."""
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
-    from agents_workspace import Host
-    from klanker.wssync import SyncRuntime
-
-    host = Host.from_env()
-    host.dir.mkdir(parents=True, exist_ok=True)
-    ws0 = host.create("default", label="mine")
-    _append_trace(ws0.dir, [_trace_event(event_id="evt_join_local")])
-    rt = SyncRuntime()
-    rt.note_pending_adopt("hub1", "default")
-    client = _SpokeClient()
-    rt.attach_client(client, [])
-    client.on_ws("ws:announce", {
-        "ws": "default", "label": "online", "owner": "dev-a",
-        "sync_hosts": ["dev-a", "dev-b"], "seq": 1})
-    ws = host.workspace("default")
-    assert ws.sync_policy == "synced"
-    assert ws.label == "online"
-    assert (ws.execution or {}).get("owner") == "dev-a"
-    assert ("hub1", "default") not in rt._pending_adopts
-    _close_runtime(rt)
-
-
-@_POLICY
 def test_spoke_collision_persists_and_explicit_adopt_needs_no_second_frame(
         tmp_path, monkeypatch, open_bus):
     """A genuine independent local ws refuses once, persists the desired
@@ -1922,7 +1788,6 @@ def test_legacy_share_state_rows_without_labels_load_cleanly(
         frozenset({"dev-a", "dev-b"}), "", "", "")
     assert rt._share_state[("spoke", "hub1", "w1")] == (
         frozenset({"dev-b"}), "", "", "")
-    assert rt._pending_adopts == {}
     assert rt._revoked_shares == {}
     assert rt._collisions == {}
 
@@ -2279,72 +2144,17 @@ def _write_devices(host, rows: dict) -> None:
 
 
 @_POLICY
-def test_hub_announce_ws_member_cannot_mint_workspace(
-        tmp_path, monkeypatch):
-    """A guest allowlisted to workspace A must NEVER mint workspace X on
-    the hub as owner — the announce is refused before provisioning."""
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
-    from agents_workspace import Host
-    from klanker.wssync import SyncRuntime
-
-    host = Host.from_env()
-    host.dir.mkdir(parents=True, exist_ok=True)
-    _write_devices(host, {
-        "dev-guest": {"role": "ws_member", "allowlist": ["wA"]}})
-    rt = SyncRuntime()
-    hub = _FakeShareHub()
-    rt.attach_hub(hub, {}, "hubNode")
-
-    hub.ws_handler("dev-guest", "ws:announce", {
-        "ws": "w-evil", "label": "minted-by-guest",
-        "sync_hosts": ["dev-guest"], "seq": 1})
-    assert not host.workspace_exists("w-evil")
-
-
-@_POLICY
-def test_hub_announce_ws_member_cannot_mutate_existing(
-        tmp_path, monkeypatch):
-    """Even as a listed member, a ws_member announce must never mutate
-    ownership, sync_hosts, or label of an existing hub workspace."""
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
-    from agents_workspace import Host
-    from klanker.wssync import SyncRuntime
-
-    host = Host.from_env()
-    host.dir.mkdir(parents=True, exist_ok=True)
-    _write_devices(host, {
-        "dev-a": {"role": "host"},
-        "dev-guest": {"role": "ws_member", "allowlist": ["w1"]}})
-    rt = SyncRuntime()
-    hub = _FakeShareHub()
-    rt.attach_hub(hub, {}, "hubNode")
-
-    hub.ws_handler("dev-a", "ws:announce", {
-        "ws": "w1", "label": "shared-ws",
-        "sync_hosts": ["dev-a", "dev-guest"], "seq": 1})
-    before = host.workspace("w1")
-    assert set(before.sync_hosts) == {"dev-a", "dev-guest"}
-
-    hub.ws_handler("dev-guest", "ws:announce", {
-        "ws": "w1", "label": "pwned",
-        "sync_hosts": ["dev-guest", "evil"], "seq": 2})
-    after = host.workspace("w1")
-    assert set(after.sync_hosts) == {"dev-a", "dev-guest"}   # unchanged
-    assert (after.execution or {}).get("owner") == "dev-a"
-    assert str(getattr(after, "label", "") or "") != "pwned"
-
-
-@_POLICY
 def test_a_server_takes_the_schedules_of_a_new_workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
     monkeypatch.setenv("KLANKER_ALWAYS_ON", "1")
     from agents_workspace import Host
     from klanker.routine import execution_owner_allows
-    from klanker.wssync import SyncRuntime, ws_invite_auth
+    from klanker.wssync import SyncRuntime
 
     host = Host.from_env()
     host.dir.mkdir(parents=True, exist_ok=True)
-    _write_devices(host, {"dev-a": {"role": "host"}, "dev-b": {"role": "host"}, "dev-guest": {"role": "ws_member"}})
+    _write_devices(host, {"dev-a": {"role": "host"}, "dev-b": {"role": "host"}})
+    _own_fleet(host, "dev-a", "dev-b", str(host.host_id()))
     rt = SyncRuntime()
     hub = _FakeShareHub()
     rt.attach_hub(hub, {}, "hubNode")
@@ -2353,9 +2163,7 @@ def test_a_server_takes_the_schedules_of_a_new_workspace(tmp_path, monkeypatch):
     assert execution_owner_allows(host.workspace("w1"))
     told = [p[2]["owner"] for p in hub.published if p[:2] == ("dev-a", "ws:announce")]
     assert told == [host.host_id()]  # so the laptop stops running them
-    # The laptop still names, changes and shares its workspace. Others do not.
-    assert ws_invite_auth("dev-a", "w1")
-    assert not ws_invite_auth("dev-guest", "w1") and not ws_invite_auth("dev-b", "w1")
+    # The laptop still names and changes its workspace.
     hub.ws_handler("dev-a", "ws:announce", {
         **frame, "label": "renamed", "owner": host.host_id(), "sync_hosts": ["dev-a", host.host_id()], "seq": 2})
     assert host.workspace("w1").label == "renamed"
@@ -2428,7 +2236,8 @@ def test_hub_owner_leave_transfers_to_host_member(tmp_path, monkeypatch):
     host.dir.mkdir(parents=True, exist_ok=True)
     _write_devices(host, {
         "dev-a": {"role": "host"}, "dev-b": {"role": "host"},
-        "dev-guest": {"role": "ws_member", "allowlist": ["w1"]}})
+        "dev-guest": {"role": "host"}})
+    _own_fleet(host, "dev-a", "dev-b", "dev-guest")
     rt = SyncRuntime()
     hub = _FakeShareHub()
     rt.attach_hub(hub, {}, "hubNode")
@@ -2452,45 +2261,6 @@ def test_hub_owner_leave_transfers_to_host_member(tmp_path, monkeypatch):
 
 
 @_POLICY
-def test_hub_owner_leave_dissolves_without_successor(
-        tmp_path, monkeypatch):
-    """No eligible host/client successor: the share dissolves — guests
-    are revoked, the member set empties, but the departed owner stays
-    recorded so a later re-share passes the ownership check instead of
-    dying on the unowned-ws hijack guard."""
-    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
-    from agents_workspace import Host
-    from klanker.wssync import SyncRuntime
-
-    host = Host.from_env()
-    host.dir.mkdir(parents=True, exist_ok=True)
-    _write_devices(host, {
-        "dev-a": {"role": "host"},
-        "dev-guest": {"role": "ws_member", "allowlist": ["w1"]}})
-    rt = SyncRuntime()
-    hub = _FakeShareHub()
-    rt.attach_hub(hub, {}, "hubNode")
-
-    hub.ws_handler("dev-a", "ws:announce", {
-        "ws": "w1", "label": "shared-ws",
-        "sync_hosts": ["dev-a", "dev-guest"], "seq": 1})
-    hub.published.clear()
-    hub.ws_handler("dev-a", "ws:revoke", {"ws": "w1", "seq": 2})
-
-    ws = host.workspace("w1")
-    assert set(ws.sync_hosts or ()) == set()                 # dissolved
-    assert ("dev-guest", "ws:revoke") in [
-        (d, k) for d, k, _ in hub.published]
-    assert (ws.execution or {}).get("owner") == "dev-a"      # provenance
-    # re-share by the same owner is not hijack-blocked
-    hub.ws_handler("dev-a", "ws:announce", {
-        "ws": "w1", "label": "shared-ws",
-        "sync_hosts": ["dev-a"], "seq": 3})
-    assert set(host.workspace("w1").sync_hosts) == {"dev-a"}
-
-
-
-@_POLICY
 def test_hub_member_self_leave_still_works(tmp_path, monkeypatch):
     """Non-owner member self-leave contract unchanged by w20b."""
     monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
@@ -2501,6 +2271,7 @@ def test_hub_member_self_leave_still_works(tmp_path, monkeypatch):
     host.dir.mkdir(parents=True, exist_ok=True)
     _write_devices(host, {"dev-a": {"role": "host"},
                           "dev-b": {"role": "host"}})
+    _own_fleet(host, "dev-a", "dev-b")
     rt = SyncRuntime()
     hub = _FakeShareHub()
     rt.attach_hub(hub, {}, "hubNode")

@@ -375,8 +375,9 @@ export function useSidebarTree(args: {
     if (!inst) return;
     if (ws === selWsRef.current) {
       void ensureActivePriority(ws, inst);
-    } else if (!treePersonasRef.current[ws]) {
-      schedulePhase2(() => void loadWorkspacePersonas(inst, ws));
+    } else {
+      // The chats of a workspace are those of all its agents.
+      schedulePhase2(() => void loadWorkspacePersonas(inst, ws).then((rows) => rows.forEach((row) => void expandPersona(ws, row.id))));
     }
     schedulePhase2(() => {
       loadWorkspaceHosts(inst, ws);
@@ -725,6 +726,7 @@ export function useSidebarTree(args: {
           ephemeral: remote?.ephemeral,
           mission: remote?.mission,
           parent_session: remote?.parent_session,
+          team: remote?.team,
           created_at: remote?.created_at,
           last_active: remote?.last_active ?? last?.timestamp,
           last_message: last?.content ?? remote?.last_message,
@@ -749,6 +751,7 @@ export function useSidebarTree(args: {
         ephemeral: s.ephemeral,
         mission: s.mission,
         parent_session: s.parent_session,
+        team: s.team,
         created_at: s.created_at,
         last_active: s.last_active,
         last_message: s.last_message,

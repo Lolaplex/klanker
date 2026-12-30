@@ -419,16 +419,8 @@ def chat_owner_enforced() -> bool:
 
 
 def _owner_applies(ws) -> bool:
-    """Chat owners cover the owner's own workspaces only.
-
-    In a workspace shared with other people the actor's device decides
-    (``_actor_locality_dispatch``), and an owner row would override it.
-    """
-    try:
-        return ws is not None and chat_owner_enforced() \
-            and not ws.is_shared()
-    except Exception:  # noqa: BLE001 - unknown shape keeps the old routing
-        return False
+    """Chat-owner routing applies independently of room membership."""
+    return ws is not None and chat_owner_enforced()
 
 
 def _last_message_host(session_id: str, ws_id: str) -> str:
@@ -674,27 +666,6 @@ def _fail(handler, status: int, **payload) -> bool:
     return True
 
 
-def _caller_role(handler) -> str:
-    """Role of the original caller behind this request ('' for admin /
-    cookie / unknown callers). Forwarded on every remote dispatch hop so
-    the target spoke enforces its own guest-execution ACLs — a ws_member
-    turn must never launder into host-role execution by crossing a hub
-    (klanker w20b / agents-relay#46). Transitive narrowing-only: an
-    inbound ``X-Caller-Role: ws_member`` header narrows a host-role hop
-    back to ``ws_member`` and can never widen a ``ws_member`` caller."""
-    try:
-        ctx = handler._auth_ctx()  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001 - no auth surface on the fake/bare handler
-        ctx = {}
-    role = str((ctx or {}).get("role") or "")
-    if role != "ws_member":
-        hdrs = getattr(handler, "headers", None)
-        hdr_role = str((hdrs.get("X-Caller-Role") if hdrs else "") or "").strip()
-        if hdr_role == "ws_member":
-            role = "ws_member"
-    return role
-
-
 def _actor_from_body(body: dict | None) -> dict:
     row = (body or {}).get("actor") if isinstance(body, dict) else None
     return dict(row) if isinstance(row, dict) else {}
@@ -705,8 +676,8 @@ def _caller_actor(handler, body: dict | None = None) -> dict:
 
     Direct requests resolve only their authenticated edge context.  After a
     dispatch hop, ``X-Caller-Actor`` (and the actor tuple embedded in the
-    already-admitted body for channel RPC) is trusted in the same v1 threat
-    model as ``X-Caller-Role``.  There is no owner fallback.
+    already-admitted body for channel RPC) is trusted as device-to-device
+    forwarding state after the signed-hop gate.  There is no owner fallback.
     """
     ws_id = str((body or {}).get("workspace") or "").strip()
     ws = _ws_obj(ws_id)
@@ -747,118 +718,6 @@ def _connected_channel_devices() -> set[str] | None:
         return None
 
 
-def _emit_actor_offline(ws_id: str, session: str, actor: dict, device: str) -> None:
-    uid = str(actor.get("uid") or "")
-    payload = {
-        "actor_uid": uid,
-        "actor_member": str(actor.get("member_id") or ""),
-        "bound_host": device,
-        "session": session,
-        "reason": "actor_offline",
-    }
-    try:
-        from .wssync import _emit_local_event
-
-        _emit_local_event("actor.offline", payload, workspace=ws_id)
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        from .notifsync import emit_klanker_notification
-
-        emit_klanker_notification(
-            type="failure",
-            severity="error",
-            title="Actor device offline",
-            body=f"Turn for user plane {uid} was refused because its actor device is offline.",
-            workspace=ws_id,
-            session=session,
-            source="remote_dispatch",
-            ref_id=uid,
-            dedupe_key=f"actor-offline:{ws_id}:{session}:{uid}",
-        )
-    except Exception:  # noqa: BLE001 - notification plane is best-effort
-        pass
-
-
-def _proxy_to_bound(handler, path: str, body: dict, bound: str, hop: int) -> bool:
-    """Try the existing channel/spoke proxy paths for one explicit target."""
-    try:
-        from agents_relay.channel import hub as _channel_hub
-
-        ch = _channel_hub()
-        if ch.is_connected(bound):
-            _proxy_channel(handler, ch, bound, path, body, hop)
-            return True
-    except Exception as exc:  # noqa: BLE001 - hub table absent on spoke
-        log.debug("channel hub unavailable: %s", exc)
-    rows = _hub_rows()
-    missing_remote: list[dict] = []
-    for hub_id, row in _ordered_hub_rows(rows, bound):
-        try:
-            if _proxy_spoke(handler, row, hub_id, bound, path, body, hop,
-                            missing_remote=missing_remote):
-                return True
-        except Exception as exc:  # noqa: BLE001
-            log.info("remote dispatch via %s failed: %s", hub_id, exc)
-    return bool(missing_remote and _write_missing_remote(handler, missing_remote))
-
-
-def _actor_locality_dispatch(handler, path: str, body: dict, ws, session: str, hop: int) -> bool | None:
-    """Hard execution-locality gate for actor-bound shared-workspace turns.
-
-    True means proxied/refused, False means execution-local on this host, and
-    None means the actor-locality rule does not apply to this request.
-    """
-    if ws is None:
-        return None
-    try:
-        shared = bool(ws.is_shared())
-    except Exception:  # noqa: BLE001 - privacy-sensitive shape fails closed
-        shared = True
-    if not shared:
-        return None
-    actor = _caller_actor(handler, body)
-    try:
-        from .actorplane import actor_uid, resolve_actor_device
-
-        uid = actor_uid(actor)
-    except Exception:  # noqa: BLE001
-        uid = ""
-    if not uid:
-        return None
-    state = _session_state(session, str(getattr(ws, "id", "") or ""))
-    explicit_host = str(state.get("host") or "").strip()
-    if explicit_host and explicit_host not in _own_device_ids():
-        return None  # explicit remote session binding keeps existing routing
-    try:
-        local_plane = bool(ws.host.user_exists(uid))
-    except Exception:  # noqa: BLE001 - unproven plane is absent
-        local_plane = False
-    if local_plane:
-        return False  # execution-local actor plane: this host is the locality
-    connected = _connected_channel_devices()
-    try:
-        actor_device = resolve_actor_device(ws, actor, connected=connected or ())
-    except Exception:  # noqa: BLE001
-        actor_device = ""
-    own = _own_device_ids()
-    if actor_device and actor_device not in own:
-        # On the hub, connected membership is exact reachability. On a spoke
-        # there is no local hub table, so the hub proxy path is the probe.
-        reachable_unknown = connected is None
-        if reachable_unknown or actor_device in connected:
-            if _proxy_to_bound(handler, path, body, actor_device, hop):
-                return True
-    log.warning(
-        "actor %s plane is not local and actor device %s is unreachable; refusing planeless fallback",
-        uid, actor_device or "-")
-    ws_id = str(getattr(ws, "id", "") or "")
-    _emit_actor_offline(ws_id, session, actor, actor_device)
-    return _fail(handler, 503, error="actor_offline", actor_uid=uid,
-                 actor_member=str(actor.get("member_id") or ""),
-                 bound_host=actor_device)
-
-
 def remote_turn_dispatch(handler, path: str, body: dict) -> bool:
     """True when the request was answered here (proxied or refused).
 
@@ -884,12 +743,6 @@ def remote_turn_dispatch(handler, path: str, body: dict) -> bool:
         if not ok:
             return _fail(handler, 403, error="dispatch_auth_failed",
                          detail=err)
-    ws = _ws_obj(ws_id)
-    locality = _actor_locality_dispatch(handler, path, body, ws, session, hop + 1)
-    if locality is True:
-        return True
-    if locality is False:
-        return False  # proven execution-local actor plane beats default_host
     bound = _resolve_target(session, ws_id)
     if not bound or bound in _own_device_ids():
         return False  # unbound or bound here: execute locally
@@ -1013,7 +866,6 @@ def _proxy_channel(handler, ch, device_id: str, path: str,
     body = _body_with_actor(body, actor)
     req: dict = {"method": method, "path": path,
                  "x_klanker_hop": hop,
-                 "caller_role": _caller_role(handler),
                  "caller_actor": str(actor.get("uid") or "")}
     # klanker#247: sign the channel-forwarded dispatch too — the target
     # device verifies the same envelope shape regardless of transport.
@@ -1156,11 +1008,6 @@ def _proxy_spoke(handler, row: dict, hub_id: str, device: str,
         "Authorization": f"Bearer {token}",
         "X-Device-Id": str(row.get("device_id") or ""),
         "X-Klanker-Hop": str(hop),
-        # original caller role across the hub re-dispatch — the
-        # hub-side auth ctx only ever sees THIS device's host-role
-        # credential, so without the header a guest turn would
-        # launder into host execution on the target spoke.
-        "X-Caller-Role": _caller_role(handler),
         # original actor plane identity across the same re-dispatch;
         # empty is a declarative planeless turn, never owner fallback.
         "X-Caller-Actor": str(actor.get("uid") or ""),

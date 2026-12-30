@@ -1,8 +1,24 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, CircleSlash, Clock3, Eye, FileText, Wrench } from "lucide-react";
-import type { MissionJob, MissionJobTurn } from "../../services/missionControl";
-import { clipText, missionTimeText } from "./missionFormat";
-import { t as tr, useI18n } from "../../i18n";
+import { AlertTriangle, ChevronDown, ChevronRight, Clock3, FileText, Wrench } from "lucide-react";
+import type { MissionJob, MissionJobTurn } from "../services/missionControl";
+import { t as tr, useI18n } from "../i18n";
+
+function missionTimeText(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "number" || /^\d+(?:\.\d+)?$/.test(String(value))) {
+    const n = Number(value);
+    const ms = n > 10_000_000_000 ? n : n * 1000;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
+  }
+  const d = new Date(String(value));
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+}
+
+function clipText(text: string, max = 180): string {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
 
 const LIVE = new Set(["queued", "running", "waiting", "waiting_input", "blocked"]);
 const TERMINAL = new Set(["done", "failed", "canceled", "cancelled", "orphaned"]);
@@ -39,7 +55,7 @@ function artifactLabel(row: Record<string, unknown>): string {
   return String(row.name || row.title || row.path || row.ref || row.id || tr("artifact"));
 }
 
-export function jobLanes(jobs: MissionJob[]): { live: MissionJob[]; recurring: MissionJob[]; history: MissionJob[] } {
+function jobLanes(jobs: MissionJob[]): { live: MissionJob[]; recurring: MissionJob[]; history: MissionJob[] } {
   const live: MissionJob[] = [];
   const recurring: MissionJob[] = [];
   const history: MissionJob[] = [];
@@ -98,18 +114,11 @@ function TurnRow({ turn, index }: { turn: MissionJobTurn; index: number }) {
 function JobRow({
   job,
   defaultOpen = false,
-  onInspect,
-  onCancel,
-  cancelling = false,
 }: {
   job: MissionJob;
   defaultOpen?: boolean;
-  onInspect?: (job: MissionJob) => void;
-  onCancel?: (job: MissionJob) => void;
-  cancelling?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const active = LIVE.has((job.status || "").toLowerCase()) && !["blocked", "waiting", "waiting_input"].includes((job.status || "").toLowerCase());
   const turns = Array.isArray(job.turns) ? job.turns : [];
   const artifacts = Array.isArray(job.artifacts) ? job.artifacts : [];
   const specialist = job.specialist_id || job.persona || "";
@@ -130,16 +139,6 @@ function JobRow({
         </button>
         {specialist && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-muted">{specialist}</span>}
         {job.trigger_id && <span className="shrink-0 rounded-full border border-subtle px-1.5 py-0.5 text-[9px] text-ink-dim" title={job.trigger_id}><Clock3 className="mr-0.5 inline h-2.5 w-2.5" />{tr("trigger")}</span>}
-        {onInspect && (
-          <button type="button" onClick={() => onInspect(job)} aria-label={tr("Inspect job {id}", { id: job.id })} data-inspect-job={job.id} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-muted hover:text-ink-primary">
-            <Eye className="h-3.5 w-3.5" />
-          </button>
-        )}
-        {active && onCancel && (
-          <button type="button" onClick={() => onCancel(job)} disabled={cancelling} aria-label={tr("Cancel job {id}", { id: job.id })} data-cancel-job={job.id} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-500 hover:text-red-400 disabled:opacity-50">
-            <CircleSlash className="h-3.5 w-3.5" />
-          </button>
-        )}
       </div>
       {(job.step_summary || job.summary) && (
         <div className="truncate px-9 pb-1.5 text-[10px] text-ink-dim" title={job.step_summary || job.summary}>{job.step_summary || job.summary}</div>
@@ -177,13 +176,10 @@ function JobRow({
   );
 }
 
-function Lane({ label, jobs, empty, onInspect, onCancel, busyJob, defaultOpenFirst = false }: {
+function Lane({ label, jobs, empty, defaultOpenFirst = false }: {
   label: string;
   jobs: MissionJob[];
   empty: string;
-  onInspect?: (job: MissionJob) => void;
-  onCancel?: (job: MissionJob) => void;
-  busyJob?: string;
   defaultOpenFirst?: boolean;
 }) {
   return (
@@ -196,7 +192,7 @@ function Lane({ label, jobs, empty, onInspect, onCancel, busyJob, defaultOpenFir
       ) : (
         <div className="flex flex-col gap-1.5">
           {jobs.map((job, index) => (
-            <JobRow key={`${label}-${job.id}`} job={job} defaultOpen={defaultOpenFirst && index === 0} onInspect={onInspect} onCancel={onCancel} cancelling={busyJob === job.id} />
+            <JobRow key={`${label}-${job.id}`} job={job} defaultOpen={defaultOpenFirst && index === 0} />
           ))}
         </div>
       )}
@@ -207,25 +203,14 @@ function Lane({ label, jobs, empty, onInspect, onCancel, busyJob, defaultOpenFir
 /** ORCH-4 Job→Turn timeline. Every job is expandable in place; turns and
  *  their step rows come straight from the durable job manifest so the cockpit
  *  is an execution view, not a black-box status pill. */
-export function JobTimeline({
-  jobs,
-  onInspect,
-  onCancel,
-  busyJob = "",
-}: {
-  jobs: MissionJob[];
-  onInspect?: (job: MissionJob) => void;
-  onCancel?: (job: MissionJob) => void;
-  busyJob?: string;
-  defaultOpenFirst?: boolean;
-}) {
+export function JobTimeline({ jobs }: { jobs: MissionJob[] }) {
   useI18n();
   const lanes = useMemo(() => jobLanes(jobs), [jobs]);
   return (
-    <div className="flex flex-col gap-3" data-testid="mission-job-timeline">
-      <Lane label={tr("Live & Blocked")} jobs={lanes.live} defaultOpenFirst empty={tr("no live or blocked jobs.")} onInspect={onInspect} onCancel={onCancel} busyJob={busyJob} />
-      <Lane label={tr("Recurring Triggers")} jobs={lanes.recurring} empty={tr("no recurring trigger jobs.")} onInspect={onInspect} onCancel={onCancel} busyJob={busyJob} />
-      <Lane label={tr("History")} jobs={lanes.history} empty={tr("no job history yet.")} onInspect={onInspect} onCancel={onCancel} busyJob={busyJob} />
+    <div className="flex flex-col gap-3" data-testid="job-timeline">
+      <Lane label={tr("Live & Blocked")} jobs={lanes.live} defaultOpenFirst empty={tr("no live or blocked jobs.")} />
+      <Lane label={tr("Recurring Triggers")} jobs={lanes.recurring} empty={tr("no recurring trigger jobs.")} />
+      <Lane label={tr("History")} jobs={lanes.history} empty={tr("no job history yet.")} />
     </div>
   );
 }

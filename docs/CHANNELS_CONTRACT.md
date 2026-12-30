@@ -41,7 +41,7 @@ the canonical lane shape (`platform`, `space`, `channel`, `thread`,
 - Discord refuses empty `DISCORD_ALLOWED_CHANNEL_IDS` **and**
   `DISCORD_ALLOWED_USER_IDS` without the same explicit opt-out — channel
   ids are not user identity.
-- `ws_member` guests never receive channel control authority; `known_as`
+- Room guests never receive channel control authority; `known_as`
   bindings gate control inside open rooms.
 - Bot tokens live in the host secret vault / env only — never in workspace
   files, op-logs, or synced datoms.

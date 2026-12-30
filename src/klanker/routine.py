@@ -1469,33 +1469,6 @@ def _routine_memory_context(ws: "Workspace | None", job: dict[str, Any]) -> dict
         return {"uid": None, "plane_dir": None, "source": "none", "declared_planeless": False}
 
 
-def _routine_actor_offline(ws: "Workspace | None", job: dict[str, Any]) -> str:
-    """Uid when an explicitly actor-bound routine cannot execute on this host."""
-    if ws is None:
-        return ""
-    actor = _routine_actor(job)
-    if not actor:
-        return ""
-    try:
-        shared = bool(ws.is_shared())
-    except Exception:  # noqa: BLE001 - privacy-sensitive failure is shared
-        shared = True
-    if not shared:
-        return ""
-    try:
-        from .actorplane import resolve_actor_plane_uid
-
-        uid = resolve_actor_plane_uid(ws, actor)
-    except Exception:  # noqa: BLE001
-        uid = ""
-    if not uid:
-        return ""
-    try:
-        return "" if ws.host.user_exists(uid) else uid
-    except Exception:  # noqa: BLE001 - unproven locality is offline
-        return uid
-
-
 def _routine_specialist_id(job: dict[str, Any]) -> str:
     return str(job.get("specialist_id") or job.get("specialist") or "").strip()
 
@@ -1671,38 +1644,7 @@ def perform_routine(
         _assert_execution_owner(ws)
     _pin_projected_input_hash(job, read_path, schedule_owner)
     minute = minute_key(job)
-    offline_uid = _routine_actor_offline(ws, job)
     memory_context = _routine_memory_context(ws, job)
-    if offline_uid:
-        artifact = _record_run(
-            job, minute, "skipped", "actor_offline", workspace=ws,
-            memory_context=memory_context)
-        try:
-            from .notifsync import emit_klanker_notification
-
-            name = str(job.get("name") or "")
-            emit_klanker_notification(
-                type="failure",
-                severity="error",
-                title=f"Routine skipped: {job.get('name')}",
-                body=f"Actor plane {offline_uid} is not execution-local on this host; planeless fallback refused.",
-                workspace=_routine_notification_workspace(job, ws),
-                session=str(job.get("session") or ""),
-                source=f"routine:{job.get('name')}",
-                ref_id=name,
-                dedupe_key=f"routine-actor-offline:{name}:{minute}",
-                scope=_routine_notification_scope(job),
-            )
-        except Exception:  # noqa: BLE001 - notification is best-effort
-            pass
-        return {
-            "status": "skipped",
-            "reason": "actor_offline",
-            "reply": "",
-            "name": job.get("name"),
-            "artifact": artifact,
-            "memory_context": memory_context,
-        }
     if not claim_minute(path, minute, force=force):
         return {"status": "skipped", "reply": "", "name": job.get("name")}
     watched, seen = str(job.get("watch") or "").strip(), ""

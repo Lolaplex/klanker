@@ -13,9 +13,9 @@ import { clearSWRCache } from "./services/swrCache.ts";
 import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
 
 // Wave 22 oracle (klanker#175/#176 + sidebar logo menu + hub copy):
-// logo-bar right-click menu, DevicesSyncTab owner/guest split with hub
-// badges, Antigravity FoldersPicker, forced workdir lock on shared
-// workspaces, and the guest execution mode patching contract.
+// logo-bar right-click menu, DevicesSyncTab owner devices plus diagnostic
+// other-access rows, Antigravity FoldersPicker, and the workspace settings
+// PATCH contract after guest execution and workdir-lock controls went away.
 
 const localInst = {
   id: "local",
@@ -110,7 +110,7 @@ function sidebarProps(overrides: Record<string, unknown> = {}) {
 
 // --- 2. DevicesSyncTab owner/guest split -----------------------------------------
 
-describe("DevicesSyncTab owner devices vs guests", () => {
+describe("DevicesSyncTab owner devices and other access", () => {
   const payloads = (url: string) => {
     if (url.endsWith("/v1/devices")) {
       return {
@@ -142,7 +142,7 @@ describe("DevicesSyncTab owner devices vs guests", () => {
     React.createElement(DevicesSyncTab, { instance: localInst, workspaces: [] } as never)
   );
 
-  it("renders hub badges and separates own herd from workspace guests", async () => {
+  it("renders hub badges and files legacy ws_member rows under Other access", async () => {
     const fx = stubFetch(payloads);
     const r = await renderDevices();
     try {
@@ -152,23 +152,25 @@ describe("DevicesSyncTab owner devices vs guests", () => {
       assert.ok(hubRow?.innerHTML.includes(">Hub</span>"), "hub badge missing");
       assert.ok(!html.includes(">relay</span>"), "stale relay badge remains");
       assert.ok(html.includes("Your devices"), "owner devices heading missing");
-      assert.ok(html.includes("Workspace guests"), "guests heading missing");
-      assert.ok(html.includes("other users — restricted access"), "guest restriction subtitle missing");
+      assert.ok(!html.includes("Workspace guests"), "removed guests section still rendered");
+      assert.ok(!html.includes("other users — restricted access"), "removed guest restriction subtitle remains");
       const herd = document.querySelector('section[aria-label="Your devices"]');
-      const guests = document.querySelector('section[aria-label="Workspace guests"]');
       assert.ok(herd, "owner devices section missing");
-      assert.ok(guests, "guests section missing");
       assert.ok(herd.textContent?.includes("phone"), "own device must be in owner devices");
-      assert.ok(!herd.textContent?.includes("friend-laptop"), "guest leaked into owner devices");
-      assert.ok(guests.textContent?.includes("friend-laptop"), "guest missing from guests section");
-      assert.ok(guests.textContent?.includes("Revoke"), "guest revoke missing");
+      assert.ok(!herd.textContent?.includes("friend-laptop"), "other access leaked into owner devices");
+      assert.ok(html.includes("Other access"), "other access heading missing");
+      const legacy = document.querySelector('[data-transport-device-row="dev-guest"]');
+      assert.ok(legacy, "legacy ws_member row missing from other access");
+      assert.ok(legacy.textContent?.includes("friend-laptop"), "legacy ws_member label missing");
+      assert.ok(legacy.textContent?.includes("ws_member"), "legacy transport role missing");
+      assert.ok(legacy.textContent?.includes("Revoke"), "legacy access revoke missing");
     } finally {
       r.unmount();
       fx.restore();
     }
   });
 
-  it("omits the guests section entirely when no guest devices exist", async () => {
+  it("does not list owner-fleet transport rows as other access", async () => {
     const fx = stubFetch((url) => {
       if (url.includes("/v1/hub/devices")) {
         return { devices: [{ id: "dev-phone", label: "phone", role: "host", created_at: 1, last_seen: 2, has_token: true, connected: true }] };
@@ -178,14 +180,15 @@ describe("DevicesSyncTab owner devices vs guests", () => {
     const r = await renderDevices();
     try {
       await flush(80);
-      assert.equal(document.querySelector('section[aria-label="Workspace guests"]'), null, "empty guests section rendered");
+      assert.equal(document.querySelector('[data-transport-device-row="dev-phone"]'), null, "owner-fleet device duplicated as other access");
+      assert.equal(document.querySelector('section[aria-label="Workspace guests"]'), null, "removed guests section rendered");
     } finally {
       r.unmount();
       fx.restore();
     }
   });
 
-  it("shows no device twice, but every access that belongs to none", async () => {
+  it("shows no owner device twice, but every other access that belongs to none", async () => {
     const fx = stubFetch((url) => {
       if (url.includes("/v1/hub/devices")) {
         return {
@@ -204,7 +207,7 @@ describe("DevicesSyncTab owner devices vs guests", () => {
       await flush(80);
       assert.equal(document.querySelector('[data-transport-device-row="dev-self"]'), null, "self-host device rendered as duplicate row");
       assert.equal(document.querySelector('[data-transport-device-row="dev-phone"]'), null, "a listed device came up a second time");
-      assert.ok(document.querySelector('[data-transport-device-row="dev-nohost"]'), "device without host_id must still render");
+      assert.ok(document.querySelector('[data-transport-device-row="dev-nohost"]'), "access without owner device must still render");
     } finally {
       r.unmount();
       fx.restore();
@@ -319,7 +322,7 @@ describe("FoldersPicker", () => {
   });
 });
 
-// --- 4+5. WorkspaceSettings workdir lock + guest execution -------------------------
+// --- 4+5. WorkspaceSettings folder persistence + sharing patch contract ---------
 
 const wsRow = (over: Record<string, unknown> = {}): WorkspaceRow =>
   ({
@@ -379,10 +382,15 @@ async function clickSave() {
   await flush(30);
 }
 
-async function toggleWorkdirLock() {
-  const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement | null;
-  assert.ok(sw, "workdir lock switch missing");
-  await click(sw);
+async function editLabel(value: string) {
+  const input = document.querySelector('input[placeholder="alpha"]') as HTMLInputElement | null;
+  assert.ok(input, "label input missing");
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((res) => setTimeout(res, 20));
+  });
 }
 
 async function checkAdditionalDevice() {
@@ -393,94 +401,45 @@ async function checkAdditionalDevice() {
   await click(box);
 }
 
-describe("WorkspaceSettings workdir lock boundary", () => {
-  it("is forced on + disabled for multi-user shared workspaces with the sandbox caption, and stays toggleable on single-user legacy shared workspaces", async () => {
+const hasKey = (obj: unknown, key: string) =>
+  !!obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key);
+
+describe("WorkspaceSettings boundary controls removed", () => {
+  it("renders neither the workdir-lock switch nor guest execution controls", async () => {
     const fx = stubFetch(modalFetchHandler({}));
-    const r = await renderModal(wsRow({ sync_policy: "shared", shared_member_count: 2 }));
+    const rGeneral = await renderModal(wsRow({ sync_policy: "shared", shared_member_count: 2 }));
     try {
-      const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement;
-      assert.ok(sw, "workdir lock switch missing");
-      assert.equal(sw.getAttribute("aria-checked"), "true", "lock not forced on");
-      assert.ok(sw.hasAttribute("disabled") || sw.getAttribute("data-disabled") !== null || sw.getAttribute("aria-disabled") === "true" || sw.hasAttribute("data-disabled"), "lock not disabled");
-      assert.ok(r.html().includes("Always locked on shared workspaces"), "shared caption missing");
+      assert.equal(document.querySelector('[aria-label="workdir lock"]'), null, "removed workdir-lock switch rendered");
+      assert.ok(!rGeneral.html().includes("Always locked on shared workspaces"), "removed forced-lock caption remains");
     } finally {
-      r.unmount();
+      rGeneral.unmount();
     }
-    const rSolo = await renderModal(wsRow({ sync_policy: "shared", shared_member_count: 1 }));
+    const rSharing = await renderModal(wsRow({ sync_policy: "synced" }), "sharing");
     try {
-      const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement;
-      assert.ok(sw, "workdir lock switch missing");
-      assert.ok(!sw.hasAttribute("disabled") && !sw.hasAttribute("data-disabled"), "single-user legacy shared workspace must allow toggling workdir lock");
+      const html = rSharing.html();
+      assert.ok(!html.includes("guest execution"), "removed guest execution selector rendered");
+      assert.ok(!html.includes("Sync only (default)"), "removed sync_only guest option rendered");
+      assert.ok(!html.includes("Docker unavailable"), "removed sandbox warning rendered");
     } finally {
-      rSolo.unmount();
+      rSharing.unmount();
       fx.restore();
     }
   });
 
-  it("believes the server when it says that nobody else takes part", async () => {
-    const base = modalFetchHandler({});
-    const fx = stubFetch((url: string, init?: RequestInit) => url.includes("/hosts")
-      ? { ok: true, sync_policy: "synced", hosts: [
-          { device_id: "pc", label: "PC", role: "host", self: true, online: true },
-          { device_id: "old", label: "868c308849e7", role: "member", self: false, online: false },
-        ] }
-      : base(url, init));
-    const r = await renderModal(wsRow({ id: "ws-alone", sync_policy: "synced", shared_externally: false, shared_member_count: 1 }));
-    try {
-      const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement;
-      assert.ok(!sw.hasAttribute("disabled") && !sw.hasAttribute("data-disabled"), "an old pairing of the owner's own device forced the lock");
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-
-  it("does not take the owner's own computers and hub for other people", async () => {
-    const base = modalFetchHandler({});
-    const lock = async (role: string) => {
-      const fx = stubFetch((url: string, init?: RequestInit) => url.includes("/hosts")
-        ? { ok: true, sync_policy: "synced", hosts: [
-            { device_id: "pc", label: "PC", role: "host", self: true, online: true },
-            { device_id: "other", label: "Other", role, self: false, online: true },
-          ] }
-        : base(url, init));
-      const r = await renderModal(wsRow({ id: `ws-${role}`, sync_policy: "synced" }));
-      try {
-        const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement;
-        return sw.hasAttribute("disabled") || sw.hasAttribute("data-disabled");
-      } finally {
-        r.unmount();
-        fx.restore();
-      }
-    };
-    for (const role of ["host", "hub", "default", "owner"]) assert.equal(await lock(role), false, role);
-    assert.equal(await lock("ws_member"), true);
-  });
-
-  it("stays toggleable on local workspaces without the forced caption", async () => {
-    const fx = stubFetch(modalFetchHandler({}));
-    const r = await renderModal(wsRow({ sync_policy: "local" }));
-    try {
-      const sw = document.querySelector('[aria-label="workdir lock"]') as HTMLElement;
-      assert.ok(sw, "workdir lock switch missing");
-      assert.ok(!sw.hasAttribute("disabled") && !sw.hasAttribute("data-disabled"), "lock wrongly disabled on local");
-      assert.ok(!r.html().includes("Always locked on shared workspaces"), "forced caption leaked onto local");
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-
-  it("persists folders and workdir lock in the PATCH body", async () => {
+  it("persists folders without re-adding workdir_lock or guest execution keys", async () => {
     const captured: { patch?: Record<string, unknown> } = {};
     const fx = stubFetch(modalFetchHandler(captured));
-    const r = await renderModal(wsRow({ sync_policy: "local", folders: ["C:\\proj\\alpha-app"] }));
+    const r = await renderModal(wsRow({ sync_policy: "local", folders: ["C:\proj\alpha-app"] }));
     try {
       assert.ok(r.html().includes("alpha-app/"), "folder row missing in general tab");
-      await toggleWorkdirLock();
+      await editLabel("alpha edited");
       await clickSave();
-      assert.deepEqual(captured.patch?.folders, ["C:\\proj\\alpha-app"], "folders not patched");
-      assert.equal(typeof captured.patch?.workdir_lock, "boolean", "workdir_lock missing");
+      assert.deepEqual(captured.patch?.folders, ["C:\proj\alpha-app"], "folders not patched");
+      assert.equal(hasKey(captured.patch, "workdir_lock"), false, "workdir_lock reappeared in PATCH");
+      assert.equal(hasKey(captured.patch, "isolation"), false, "guest isolation reappeared in PATCH");
+      const execution = (captured.patch?.execution || {}) as Record<string, unknown>;
+      assert.equal(hasKey(execution, "guest_mode"), false, "guest_mode reappeared in PATCH");
+      assert.equal(hasKey(execution, "allow_guest_local"), false, "allow_guest_local reappeared in PATCH");
     } finally {
       r.unmount();
       fx.restore();
@@ -488,75 +447,22 @@ describe("WorkspaceSettings workdir lock boundary", () => {
   });
 });
 
-describe("WorkspaceSettings guest execution selector", () => {
-  it("renders the three honest modes with the sandbox badge on synced", async () => {
-    const fx = stubFetch(modalFetchHandler({}));
-    const r = await renderModal(wsRow({ sync_policy: "synced" }), "sharing");
-    try {
-      const html = r.html();
-      assert.ok(html.includes("guest execution"), "guest execution selector missing");
-      assert.ok(html.includes("Sync only (default)") || html.includes("Sync only"), "sync_only option missing");
-      assert.ok(html.includes("Docker unavailable"), "sandbox badge missing");
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-
-  it("local_strict patches allow_guest_local + strict approval atomically", async () => {
+describe("WorkspaceSettings sharing patch contract", () => {
+  it("uses ordinary sync-member edits without resurrecting guest execution keys", async () => {
     const captured: { patch?: Record<string, unknown> } = {};
     const fx = stubFetch(modalFetchHandler(captured));
-    const r = await renderModal(
-      wsRow({ sync_policy: "synced", execution: { failover: "none", guest_mode: "local_strict" } }),
-      "sharing"
-    );
+    const r = await renderModal(wsRow({ sync_policy: "synced", execution: { failover: "none" } }), "sharing");
     try {
       await checkAdditionalDevice();
       await clickSave();
+      const syncHosts = captured.patch?.sync_hosts as string[] | undefined;
+      assert.ok(syncHosts?.includes("dev-other"), "additional sync member missing from PATCH");
       const execution = (captured.patch?.execution || {}) as Record<string, unknown>;
-      assert.equal(execution.guest_mode, "local_strict");
-      assert.equal(execution.allow_guest_local, true);
-      assert.equal(captured.patch?.approval_mode, "strict", "strict approval not pinned");
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-
-  it("container patches guest_mode + isolation without local opt-in", async () => {
-    const captured: { patch?: Record<string, unknown> } = {};
-    const fx = stubFetch(modalFetchHandler(captured));
-    const r = await renderModal(
-      wsRow({ sync_policy: "synced", execution: { failover: "none", guest_mode: "container" } }),
-      "sharing"
-    );
-    try {
-      await checkAdditionalDevice();
-      await clickSave();
-      const execution = (captured.patch?.execution || {}) as Record<string, unknown>;
-      assert.equal(execution.guest_mode, "container");
-      assert.equal(execution.allow_guest_local, false);
-      assert.equal(captured.patch?.isolation, "container", "isolation not patched");
-    } finally {
-      r.unmount();
-      fx.restore();
-    }
-  });
-
-  it("sync_only patches an explicit hard block", async () => {
-    const captured: { patch?: Record<string, unknown> } = {};
-    const fx = stubFetch(modalFetchHandler(captured));
-    const r = await renderModal(
-      wsRow({ sync_policy: "synced", execution: { failover: "none", guest_mode: "sync_only" } }),
-      "sharing"
-    );
-    try {
-      await checkAdditionalDevice();
-      await clickSave();
-      const execution = (captured.patch?.execution || {}) as Record<string, unknown>;
-      assert.equal(execution.guest_mode, "sync_only");
-      assert.equal(execution.allow_guest_local, false);
-      assert.equal(captured.patch?.isolation, undefined, "sync_only must not touch isolation");
+      assert.equal(execution.failover, "none", "ordinary execution failover missing");
+      assert.equal(hasKey(execution, "guest_mode"), false, "guest_mode reappeared in PATCH");
+      assert.equal(hasKey(execution, "allow_guest_local"), false, "allow_guest_local reappeared in PATCH");
+      assert.equal(hasKey(captured.patch, "isolation"), false, "guest isolation reappeared in PATCH");
+      assert.notEqual(captured.patch?.approval_mode, "strict", "sharing edit re-imposed strict guest approvals");
     } finally {
       r.unmount();
       fx.restore();

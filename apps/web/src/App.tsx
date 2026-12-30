@@ -31,7 +31,6 @@ import { wsSyncBadge } from "./wsTree";
 import { PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries } from "./plugins/mounts";
 import { MAP_TAB_KEY } from "./plugins/builtinMap";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
-import { MISSIONS_TAB_KEY } from "./plugins/builtinMissions";
 import { MEET_TAB_KEY } from "./plugins/builtinMeet";
 import type { RibbonEntry } from "./plugins/host";
 import { dialogs } from "./services/dialogs";
@@ -40,7 +39,7 @@ import { Dialog } from "./components/ui/Dialog";
 import { createDeltaQueue } from "./chatPersist";
 import { appendComposerDraft } from "./composerDraft";
 import type { SessionRow } from "./components/KlankerList";
-import { cancelMissionJob, jobSessionsOrderedByChat, listMissionJobs } from "./services/missionControl";
+import { cancelMissionJob, jobSessionsOrderedByChat, listMissionJobs, messageMissionJob } from "./services/missionControl";
 import { useHelperPick } from "./hooks/useHelperPick";
 import { upsertDelegationChip, upsertJobChip, type DelegationChip } from "./services/delegationChips";
 import { actOnNeedsYou } from "./services/needsYouApi";
@@ -84,7 +83,8 @@ import type { WorkspaceContextMenuProps } from "./components/WorkspaceSwitcherMe
 
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
-import { Kicker, TurnError, applyTurnTelemetry, publishTurnEvent, runResumableTurn } from "./turnStream";
+import { Kicker, TurnError, applyTurnTelemetry, publishTurnEvent, runResumableTurn, turnEventPersona } from "./turnStream";
+import type { createTeamSpeakerSplitter } from "./teamTurn";
 import { MIN_RELAY } from "./relayCompat";
 const AuthGate = lazy(() => import("./components/AuthGate").then((m) => ({ default: m.AuthGate })));
 const WorkspacePanel = lazy(() => import("./components/workspace/WorkspacePanel").then((m) => ({ default: m.WorkspacePanel })));
@@ -113,7 +113,6 @@ const FirstPersonaCard = lazy(() => import("./components/FirstPersonaCard").then
 const LiveVoiceOverlay = lazy(() => import("./components/LiveVoiceOverlay"));
 const ComputerUsePanel = lazy(() => import("./components/ComputerUsePanel"));
 const PluginGalleryPanel = lazy(() => import("./components/PluginGalleryPanel"));
-const SpecialistsTab = lazy(() => import("./components/SpecialistsTab").then((m) => ({ default: m.SpecialistsTab })));
 import type { WorkbenchDetail, WorkspacePanelSection } from "./components/workspace/types";
 import { WorkspaceChip } from "./components/workspace/WorkspaceChip";
 import { useKeyboardViewport } from "./hooks/useKeyboardViewport";
@@ -238,7 +237,6 @@ function normalizePickOptions(pick: ChatPick, pickKey: string): ChatPick {
 
 type TurnAttachments = OutAttachment[];
 /** Cache scope for reads that span every workspace; never a workspace id. */
-const ALL_WORKSPACES = "*";
 /** Text held while a newly opened workspace draft becomes live. */
 interface PendingWorkspaceSend {
   ws: string;
@@ -349,13 +347,11 @@ export function App() {
   const [workspaceOrder, setWorkspaceOrder] = useState<string[] | null>(() => loadWorkspaceOrder());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [delegationChips, setDelegationChips] = useState<DelegationChip[]>([]);
-  const [missionFocusId, setMissionFocusId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [offlineMeta, setOfflineMeta] = useState(() => readOfflineMetadata());
 
   useEffect(() => {
     setDelegationChips([]);
-    setMissionFocusId(null);
   }, [activeInstance?.id]);
 
   const { kbBox, idleH } = useKeyboardViewport();
@@ -736,14 +732,14 @@ export function App() {
     setOverviewOpenWorkspace(ws || null);
   };
 
-  const openOverviewChat = (ws: string, session: string) => {
+  const openOverviewChat = (ws: string, session: string, persona?: string) => {
     if (!ws || !session) return;
     setActivePluginTab(null);
     setPrimaryView("overview");
     setOverviewOpenWorkspace(null);
     setOverviewSurfaceOpen(false);
     tree.expandWs(ws);
-    selectChat(ws, defaultPersonaOf(ws), session, true);
+    selectChat(ws, persona || defaultPersonaOf(ws), session, true);
   };
 
   const newChatFromOverview = (ws: string) => {
@@ -754,6 +750,17 @@ export function App() {
     setOverviewSurfaceOpen(false);
     newChat(ws, defaultPersonaOf(ws));
   };
+
+  const openAgentFromOverview = (ws: string, persona: string) => {
+    if (!ws || !persona) return;
+    setActivePluginTab(null);
+    setPrimaryView("overview");
+    setOverviewOpenWorkspace(null);
+    setOverviewSurfaceOpen(false);
+    tree.expandWs(ws);
+    selectPersona(ws, persona);
+  };
+
 
   const handleOverviewNeedsYouAction = async (...args: Parameters<typeof needsYouQueue.act>) => {
     await needsYouQueue.act(...args);
@@ -797,22 +804,12 @@ export function App() {
     }
   };
 
-  const openMissionsTab = useCallback(() => {
-    setActivePluginTab(MISSIONS_TAB_KEY);
-  }, []);
-  const openDelegationTarget = useCallback(
-    (row: DelegationChip) => {
-      if (row.workspace && row.workspace !== effectiveSelWs) {
-        tree.expandWs(row.workspace);
-        setSelWs(row.workspace);
-        setSelPersona(tree.personasOf(row.workspace)?.[0]?.id || "default");
-      }
-      setMissionFocusId(row.missionId || null);
-      openMissionsTab();
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable shell wiring
-    [effectiveSelWs, openMissionsTab]
-  );
+  const openDelegationTarget = (row: DelegationChip) => {
+    const ws = (row.workspace || effectiveSelWs || "").trim();
+    const jobId = (row.jobId || row.runId || row.taskId || "").trim();
+    if (!ws || !jobId) return;
+    openOverviewChat(ws, `a2a-${jobId}`, row.specialist || undefined);
+  };
   const cancelDelegationTarget = useCallback(
     (row: DelegationChip) => {
       if (!activeInstance) return;
@@ -901,17 +898,13 @@ export function App() {
       }
       return;
     }
-    if (view === "missions") {
-      openMissionsTab();
-      return;
-    }
     setActivePluginTab(null);
     if (view === "overview") {
       openOverview();
       return;
     }
     setPrimaryView(view);
-  }, [openMissionsTab, plugins.nav, openOverview, togglePluginOverlay]);
+  }, [plugins.nav, openOverview, togglePluginOverlay]);
 
   const activePinnedTabView = useMemo(() => {
     if (!pluginTabMeta) return null;
@@ -922,14 +915,11 @@ export function App() {
   }, [pinnedPluginEntries, pluginTabMeta]);
 
   // Rail highlight: an active plugin tab means the operator is inside a
-  // plugin surface — missions gets its own highlight, pinned contributions
-  // get their exact nav key, and every other tab counts as the Plugins
-  // manager surface. Overlay routes live in `primaryView` because overlays
-  // intentionally float above the underlying stream.
+  // plugin surface — pinned contributions get their exact nav key, and every
+  // other tab counts as the Plugins manager surface. Overlay routes live in
+  // `primaryView` because overlays intentionally float above the stream.
   const railActiveView: PrimaryView = activePluginTab
-    ? activePluginTab === MISSIONS_TAB_KEY
-      ? "missions"
-      : activePinnedTabView ?? "plugins"
+    ? activePinnedTabView ?? "plugins"
     : primaryView === "overview" && !overviewSurfaceOpen
       ? "chats"
       : primaryView;
@@ -1095,19 +1085,31 @@ export function App() {
 
   const messages = openChat?.messages ?? [];
   // The Klanker chat is the overview itself, never one more row in a list.
-  const railRowsOf = (ws: string, persona: string) =>
-    tree.sessionRowsOf(ws, persona)?.filter((row) => row.session !== home?.session_id);
-  const railSessions = effectiveSelWs ? railRowsOf(effectiveSelWs, selPersona || "default") ?? [] : [];
+  // A workspace lists every chat in it, whichever agent it belongs to.
+  const railRowsOf = (ws: string): SessionRow[] | undefined => {
+    const ids = new Set([defaultPersonaOf(ws), ...(ws === effectiveSelWs && selPersona ? [selPersona] : []), ...(tree.personasOf(ws) ?? []).map((row) => row.id)]);
+    let known = false;
+    const rows = new Map<string, SessionRow>();
+    for (const persona of ids) {
+      const own = tree.sessionRowsOf(ws, persona);
+      known ||= own !== undefined;
+      for (const row of own ?? []) {
+        const key = row.session || row.chatId;
+        if (row.session !== home?.session_id && !rows.has(key)) rows.set(key, { ...row, persona });
+      }
+    }
+    return known ? [...rows.values()] : undefined;
+  };
+  const railSessions = effectiveSelWs ? railRowsOf(effectiveSelWs) ?? [] : [];
 
   const sessionsByWorkspace = useMemo(() => {
-    const persona = selPersona || "default";
     const out: Record<string, SessionRow[]> = {};
     for (const ws of tree.workspaces) {
-      const rows = railRowsOf(ws.id, persona);
+      const rows = railRowsOf(ws.id);
       if (rows) out[ws.id] = rows;
     }
     return out;
-  }, [tree.workspaces, tree.sessionRowsOf, selPersona, tree.serverSessions, tree.sessionTitles, chats, home?.session_id]);
+  }, [tree.workspaces, tree.sessionRowsOf, tree.personasOf, effectiveSelWs, selPersona, tree.serverSessions, tree.sessionTitles, chats, home?.session_id]);
 
   useEffect(() => {
     if (selWs && openChat?.session && openChat.messages.length) markSessionRead(selWs, openChat.session);
@@ -1124,6 +1126,27 @@ export function App() {
     if (first) return first.length > 28 ? `${first.slice(0, 28)}…` : first;
     return openChat.session || undefined;
   })();
+  const openTeamId = openChat?.session
+    ? tree.serverSessions[selKey]?.find((row) => row.id === openChat.session)?.team || ""
+    : "";
+  const teamChat = useMemo(() => {
+    if (!openTeamId) return undefined;
+    const personas = tree.treePersonas[selWs] || [];
+    const row = personas.find((persona) => persona.id === openTeamId && persona.team);
+    if (!row?.team) return undefined;
+    const members = row.team.members;
+    return {
+      id: row.id,
+      members,
+      lead: row.team.lead,
+      limit: row.team.limit,
+      speakers: members.map((id) => {
+        const speaker = personas.find((persona) => persona.id === id);
+        return { id, name: personaVisibleLabel(speaker, id), appearance: speaker?.appearance, avatar: speaker?.avatar };
+      }),
+    };
+  }, [openTeamId, selWs, tree.treePersonas]);
+
   // This chat's own turn shows the spinner; another row bound to the same
   // session holds the composer. A busy `ws::ses1` never holds `ws::ses2`.
   const isLoadingTurn = Boolean(openChat && busyForChat(turnBusy, openChat.id));
@@ -1533,6 +1556,8 @@ export function App() {
           setActivePluginTab(MAP_TAB_KEY);
         } else if (link.view === "workbench") {
           openWorkshopTab();
+        } else if (link.view === "overview") {
+          openOverview();
         }
       }
       let consumedParams = false;
@@ -1609,13 +1634,8 @@ export function App() {
         const ws = ev.workspace || selWs;
         if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "a2a-threads"));
       } else if (ev.kind === "mission.updated") {
-        invalidateSWRDomain("missions");
         const ws = ev.workspace || selWs;
-        if (activeInstance && ws) {
-          invalidateSWR(swrKey(activeInstance.id, ws, "mission-rows"));
-          invalidateSWR(swrKey(activeInstance.id, ALL_WORKSPACES, "mission-rows"));
-          invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
-        }
+        if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
       } else if (ev.kind === "workspace.changed" || ev.kind === "session.changed" || ev.kind === "store.changed" || ev.kind === "sync.state") {
         // Sync reactivity (klanker#184): a store.changed echoes synced
         // datoms (messages/sessions/personas) landing in the local store —
@@ -1645,11 +1665,7 @@ export function App() {
       } else if (ev.kind.startsWith("delegation.") || ev.kind.startsWith("job.")) {
         setDelegationChips((rows) => ev.kind.startsWith("job.") ? upsertJobChip(rows, ev) : upsertDelegationChip(rows, ev));
         const ws = ev.workspace || selWs;
-        if (activeInstance && ws) {
-          invalidateSWR(swrKey(activeInstance.id, ws, "mission-rows"));
-          invalidateSWR(swrKey(activeInstance.id, ALL_WORKSPACES, "mission-rows"));
-          invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
-        }
+        if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
       } else if (ev.kind === "approval.changed") {
         approvals.refresh();
       } else if (ev.kind === "peer.status") {
@@ -1826,7 +1842,7 @@ export function App() {
     setPrimaryView("overview");
     setOverviewOpenWorkspace(null);
     setOverviewSurfaceOpen(false);
-    selectChat(ws, selPersonaRef.current || "default", row.chatId || row.session, true);
+    selectChat(ws, row.persona || defaultPersonaOf(ws), row.chatId || row.session, true);
   };
 
   const handleRailSelectWorkspaceSession = (wsId: string, row: SessionRow) => {
@@ -1836,7 +1852,7 @@ export function App() {
     setOverviewOpenWorkspace(null);
     setOverviewSurfaceOpen(false);
     if (wsId !== selWsRef.current) switchWorkspaceContext(wsId);
-    selectChat(wsId, selPersonaRef.current || "default", row.chatId || row.session, true);
+    selectChat(wsId, row.persona || defaultPersonaOf(wsId), row.chatId || row.session, true);
   };
 
   const handleRailNewChatInWorkspace = (wsId: string) => {
@@ -1846,12 +1862,12 @@ export function App() {
     setOverviewOpenWorkspace(null);
     setOverviewSurfaceOpen(false);
     if (wsId !== selWsRef.current) switchWorkspaceContext(wsId);
-    newChat(wsId, selPersonaRef.current || "default");
+    newChat(wsId, defaultPersonaOf(wsId));
   };
 
   const handleRailRenameSession = (row: SessionRow, title: string) => {
     const ws = selWsRef.current || effectiveSelWs;
-    const persona = selPersonaRef.current || "default";
+    const persona = row.persona || selPersonaRef.current || "default";
     const session = row.session || row.chatId;
     const nextTitle = clipTitle(title);
     if (!activeInstance || !ws || !session || !nextTitle) return;
@@ -1865,7 +1881,7 @@ export function App() {
 
   const handleRailDeleteSession = (row: SessionRow) => {
     const ws = selWsRef.current || effectiveSelWs;
-    const persona = selPersonaRef.current || "default";
+    const persona = row.persona || selPersonaRef.current || "default";
     const session = row.session || row.chatId;
     if (!activeInstance || !ws || !session) return;
     void (async () => {
@@ -2251,12 +2267,6 @@ export function App() {
         return { ...prev, [selKey]: { openId: chatId, items: [...b.items, chat!] } };
       });
     }
-    if (chat.session.startsWith("a2a-")) {
-      const own = chat.id;
-      setChats((prev) => mapChat(prev, selKey, own, (item) => ({ ...item, input: text })));
-      pushToast(tr("This conversation belongs to the specialist. Write to the orchestrator; it passes things on."), "info");
-      return;
-    }
     const asCommand = !!opts?.command;
     const userMessage: ChatMessage = {
       id: randomUuid(),
@@ -2266,6 +2276,26 @@ export function App() {
       attachments: attachments?.map((a) => a.name || "file"),
     };
 
+    if (chat.session.startsWith("a2a-")) {
+      if (attachments?.length) {
+        pushToast(tr("Files cannot go to a helper yet."), "info");
+        return;
+      }
+      const jobId = chat.session.slice(4);
+      try {
+        await messageMissionJob(inst0, effectiveSelWs, jobId, text);
+        const own = chat.id;
+        setChats((prev) => mapChat(prev, selKey, own, (item) => ({
+          ...item,
+          input: "",
+          messages: [...item.messages, userMessage],
+        })));
+        invalidateSWR(swrKey(inst0.id, effectiveSelWs, "mission-jobs:chat"));
+      } catch (e) {
+        pushToast(e instanceof Error ? e.message : String(e), "error");
+      }
+      return;
+    }
     const chatId = chat.id;
     if (chat.temporary && attachments?.some((a) => a.file)) {
       const own = chat.id;
@@ -2288,6 +2318,7 @@ export function App() {
       role: "klanker",
       content: "",
       timestamp: new Date().toISOString(),
+      persona: teamChat?.lead || undefined,
     };
     setChats((prev) =>
       mapChat(prev, selKey, chatId, (item) => ({
@@ -2323,12 +2354,19 @@ export function App() {
     setStreamStatusFor(bk, null);
 
     // SSE deltas land per token; merge them into one setChats per frame.
+    const patchMessages = (fn: (rows: ChatMessage[]) => ChatMessage[]) => {
+      setChats((prev) => mapChat(prev, selKey, chatId, (item) => ({ ...item, messages: fn(item.messages) })));
+    };
+    const teamSplit: ReturnType<typeof createTeamSpeakerSplitter> | null = teamChat
+      ? (await import("./teamTurn")).createTeamSpeakerSplitter(assistantId, teamChat.lead, patchMessages, randomUuid)
+      : null;
     const deltas = createDeltaQueue((text) => {
+      const id = teamSplit?.id() || assistantId;
       setChats((prev) =>
         mapChat(prev, selKey, chatId, (item) => ({
           ...item,
           messages: item.messages.map((m) =>
-            m.id === assistantId ? { ...m, content: m.content + text } : m
+            m.id === id ? { ...m, content: m.content + text } : m
           ),
         }))
       );
@@ -2513,8 +2551,12 @@ export function App() {
                 }))
               );
             } else if (ev.type === "delta" && ev.text) {
-              replyBuf += ev.text;
-              deltas.push(ev.text);
+              const target = teamSplit ? teamSplit.accept(turnEventPersona(ev), () => deltas.flush(), ev.text) : assistantId;
+              if (target) {
+                replyBuf += ev.text;
+                teamSplit?.wrote(ev.text.length);
+                deltas.push(ev.text);
+              }
             } else if (ev.type === "thought" && ev.text) {
               thoughtBuf += ev.text;
             } else if (ev.type === "status" && ev.text) {
@@ -2562,12 +2604,10 @@ export function App() {
             turnFailure = "";
             limitText = undefined;
             lastEventAt = Date.now();
-            setChats((prev) =>
-              mapChat(prev, selKey, chatId, (item) => ({
-                ...item,
-                messages: item.messages.map((m) => (m.id === assistantId ? { ...m, content: "", checkpoint: undefined, compaction_count: undefined } : m)),
-              }))
-            );
+            const resetExtraIds = teamSplit?.reset() || new Set<string>();
+            patchMessages((rows) => rows
+              .filter((m) => !resetExtraIds.has(m.id))
+              .map((m) => (m.id === assistantId ? { ...m, content: "", checkpoint: undefined, compaction_count: undefined } : m)));
           },
           onStatus: (s) => setStreamStatusFor(bk, s),
           idleMs: STREAM_IDLE_MS,
@@ -2986,7 +3026,7 @@ export function App() {
         }
       }
     }
-    for (const [view, label] of [["overview", "Overview"], ["chats", "Chats"], ["specialists", "Specialists"], ["plugins", "Plugins"]] as const) {
+    for (const [view, label] of [["overview", "Overview"], ["chats", "Chats"], ["plugins", "Plugins"]] as const) {
       rows.push({ id: `view-${view}`, section: tr("Go to"), label: tr(label), run: () => selectPrimaryView(view) });
     }
     for (const w of tree.workspaces) {
@@ -3435,26 +3475,6 @@ export function App() {
       onAssignHost: workshopAssignHost,
       onClose: () => setActivePluginTab(null),
     },
-    [MISSIONS_TAB_KEY]: {
-      instance: activeInstance,
-      workspace: effectiveSelWs,
-      workspaceLabel: shownWorkspaceLabel,
-      workspaceLabelOf,
-      sessions: railSessions,
-      onOpenSession: openRoutedSession,
-      onOpenTopicChat: (missionId: string, primarySession?: string) => {
-        if (primarySession) openRoutedSession(primarySession, missionId, missionId);
-        else {
-          setMissionFocusId(missionId);
-          openMissionsTab();
-        }
-      },
-      onOpenInbox: (ws: string) => openWorkspacePanel(ws, "inbox"),
-      onEditSpecialist: (id: string, scope?: "workspace" | "personal") => setPersonaEditor({ ws: effectiveSelWs, persona: id, specialistScope: scope }),
-      onNewSpecialist: () => openPersonaNameStep(effectiveSelWs),
-      focusMissionId: missionFocusId,
-      onMissionFocusConsumed: () => setMissionFocusId(null),
-    },
     [MEET_TAB_KEY]: {
       inst: activeInstance,
       workspaceId: effectiveSelWs,
@@ -3672,7 +3692,7 @@ export function App() {
           onNewChat={() => {
             setOverviewOpenWorkspace(null);
             setOverviewSurfaceOpen(false);
-            if (selWs) newChat(selWs, selPersona || "default");
+            if (selWs) newChat(selWs, defaultPersonaOf(selWs));
           }}
           onRenameSession={handleRailRenameSession}
           onDeleteSession={handleRailDeleteSession}
@@ -3764,25 +3784,13 @@ export function App() {
                         onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
                         onNewChat={() => {
                                             setPrimaryView("overview");
-                          if (selWs) newChat(selWs, selPersona || "default");
+                          if (selWs) newChat(selWs, defaultPersonaOf(selWs));
                         }}
                         onNewChatInWorkspace={handleRailNewChatInWorkspace}
                         onSwitchWorkspace={switchWorkspaceContext}
                         onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
                         onWorkspaceSettings={(wsId) => openWorkspacePanel(wsId)}
                         onNewWorkspace={() => setAddWorkspace("create")}
-                      />
-                    </Suspense>
-                  ) : primaryView === "specialists" ? (
-                    <Suspense fallback={null}>
-                      <SpecialistsTab
-                        instance={activeInstance}
-                        workspace={effectiveSelWs}
-                        workspaceLabel={shownWorkspaceLabel}
-                        workspaceLabelOf={workspaceLabelOf}
-                        mainClient={mainClient}
-                        onEditSpecialist={(id, scope) => setPersonaEditor({ ws: effectiveSelWs, persona: id, specialistScope: scope })}
-                        onNewSpecialist={() => openPersonaNameStep(effectiveSelWs)}
                       />
                     </Suspense>
                   ) : (
@@ -3809,6 +3817,12 @@ export function App() {
                           onLaterRemove={handleOverviewLaterRemove}
                           onSetGoal={handleOverviewSetGoal}
                           onNewChat={newChatFromOverview}
+                          instance={activeInstance}
+                          mainClient={mainClient}
+                          onOpenAgent={openAgentFromOverview}
+                          onEditAgent={(id, scope) => setPersonaEditor({ ws: overviewOpenWorkspace || effectiveSelWs, persona: id, specialistScope: scope })}
+                          onNewAgent={() => openPersonaNameStep(overviewOpenWorkspace || effectiveSelWs)}
+                          onOpenTeam={openOverviewChat}
                         />
                       </Suspense>
                     ) : undefined}
@@ -3844,6 +3858,7 @@ export function App() {
                     title={`${effectiveSelWs} · ${selPersona || "default"}`}
                     workspace={effectiveSelWs}
                     persona={selPersona || "default"}
+                    team={teamChat}
                     streamStatus={
                       openChat ? streamStatus[busyKey(effectiveSelWs, openChat.session || "")] || null : null
                     }
@@ -4083,7 +4098,10 @@ export function App() {
               setSelWs(wsId);
               void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
             }}
-            onJoined={() => void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {})}
+            onJoined={(ws) => {
+              if (ws) setSelWs(ws);
+              void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
+            }}
           />
         </Suspense>
       )}
