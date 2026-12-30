@@ -417,3 +417,16 @@ def test_project_traces_ws_id_distills_compaction(ws):
     assert any(m["kind"] == "note" and m["evidence_ref"] == "s-compact"
                and "compressed ledger mission context" in m["text"]
                for m in mission["milestones"])
+
+
+def test_team_control_messages_never_become_title(ws):
+    ws_dir, conn = ws
+    events = [
+        _ev("2026-11-22T10:00:00Z", "user", "[team] Ada spoke to you. Read the chat and answer."),
+        _ev("2026-11-22T10:00:05Z", "assistant", "answer"),
+    ]
+    project_session(conn, ws_dir, "s1", events, node="hostA")
+    row = conn.execute(
+        "SELECT v FROM v_current WHERE e = 'session:s1' AND a = 'session:title'"
+    ).fetchone()
+    assert row is None

@@ -52,7 +52,7 @@ const WS: WorkspaceRow[] = [
 
 function railProps(overrides: Record<string, unknown> = {}) {
   return {
-    active: "herder" as const,
+    active: "overview" as const,
     onSelect: () => {},
     mainClientName: "Klanker",
     onCustomizeMainClient: () => {},
@@ -100,7 +100,6 @@ describe("OWN-0 workspace selector context-menu regression", () => {
   it("right-clicking a workspace section opens the context menu; selecting an action closes it", async () => {
     const settings: string[] = [];
     const r = await renderRail(railProps({
-      shellMode: "chat",
       onWorkspaceSettings: (ws: string) => settings.push(ws),
       onWorkspaceShare: () => {},
       onWorkspaceDelete: () => {},

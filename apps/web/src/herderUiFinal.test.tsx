@@ -45,7 +45,7 @@ const WS: WorkspaceRow[] = [
 
 function railProps(overrides: Record<string, unknown> = {}) {
   return {
-    active: "herder" as PrimaryView,
+    active: "overview" as PrimaryView,
     onSelect: () => {},
     mainClientName: "Klanker",
     mainClientAvatar: "",
@@ -82,25 +82,24 @@ describe("HERDER-UI-FINAL oracle (a): MAIN-3B legacy chrome is gone", () => {
 });
 
 describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary navigation", () => {
-  it("renders direct surfaces, mission count and workspace navigation without duplicate identity chrome", async () => {
+  it("renders Overview, specialists, plugins and workspace access without duplicate identity chrome", async () => {
     const selected: string[] = [];
-    const r = await renderRail(railProps({ activeMissionCount: 2, onSelect: (view: string) => selected.push(view) }));
+    const r = await renderRail(railProps({ onSelect: (view: string) => selected.push(view) }));
     try {
       const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
       assert.ok(rail, "primary rail missing");
       assert.equal(rail.querySelector('[data-testid="main-client-rail-name"]'), null, "duplicate Klanker name rendered in the rail");
       assert.equal(rail.querySelector('[data-testid="main-client-rail-identity"]'), null, "duplicate Klanker identity rendered in the rail");
       assert.equal(rail.querySelector('[data-testid="herder-active-dot"]'), null, "background-work status dot must stay in the topbar identity");
-      for (const id of ["herder", "missions", "specialists", "plugins"]) {
+      for (const id of ["overview", "specialists", "plugins"]) {
         assert.ok(rail.querySelector(`[data-testid="primary-rail-${id}"]`), `rail entry ${id} missing`);
       }
+      assert.equal(rail.querySelector('[data-testid="primary-rail-missions"]'), null, "topics navigation removed");
+      assert.equal(rail.querySelector('[data-testid="primary-rail-workspaces"]'), null, "workspaces page navigation removed");
       assert.equal(rail.querySelector('[data-testid="primary-rail-computer-use"]'), null, "Computer Use must not consume primary rail chrome");
-      assert.equal((rail.querySelector('[data-testid="missions-active-count"]')?.textContent || "").trim(), "2");
-      const workspaces = rail.querySelector('[data-testid="primary-rail-workspaces"]') as HTMLButtonElement;
-      assert.ok(workspaces, "workspace navigation missing");
-      assert.equal(workspaces.getAttribute("role"), "listitem");
-      await click(workspaces);
-      assert.deepEqual(selected, ["workspaces"]);
+      assert.ok(rail.querySelector('[data-testid="rail-new-workspace"]'), "workspace creation action missing");
+      await click(rail.querySelector('[data-testid="primary-rail-overview"]') as HTMLButtonElement);
+      assert.deepEqual(selected, ["overview"]);
     } finally {
       r.unmount();
     }
@@ -110,26 +109,26 @@ describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary
     const selected: string[] = [];
     const r = await renderRail(railProps({ onSelect: (view: string) => selected.push(view) }));
     try {
-      for (const id of ["herder", "missions", "specialists", "plugins"]) {
+      for (const id of ["overview", "specialists", "plugins"]) {
         await click(document.querySelector(`[data-testid="primary-rail-${id}"]`) as HTMLElement);
       }
-      assert.deepEqual(selected, ["herder", "missions", "specialists", "plugins"]);
+      assert.deepEqual(selected, ["overview", "specialists", "plugins"]);
     } finally {
       r.unmount();
     }
   });
 
-  it("mobile bottom navigation exposes exactly Chat, Missions, Specialists and More", async () => {
+  it("mobile bottom navigation exposes Overview, Chats, Specialists and Plugins", async () => {
     const selected: string[] = [];
-    const r = await renderInDom(React.createElement(MobileTabBar, { active: "herder" as PrimaryView, onSelect: (view: string) => selected.push(view), activeMissionCount: 2 }));
+    const r = await renderInDom(React.createElement(MobileTabBar, { active: "overview" as PrimaryView, onSelect: (view: string) => selected.push(view) }));
     try {
       const bar = document.querySelector('[data-testid="mobile-tabbar"]') as HTMLElement;
       assert.ok(bar, "mobile bottom bar missing");
-      for (const id of ["herder", "missions", "specialists", "plugins"]) assert.ok(bar.querySelector(`[data-testid="mobile-tab-${id}"]`), `${id} tab hook missing`);
+      for (const id of ["overview", "chats", "specialists", "plugins"]) assert.ok(bar.querySelector(`[data-testid="mobile-tab-${id}"]`), `${id} tab hook missing`);
+      assert.equal(bar.querySelector('[data-testid="mobile-tab-missions"]'), null, "topics tab removed");
       assert.equal(bar.querySelector('[data-testid="mobile-tab-voice"]'), null, "voice must stay an overlay, never a tab");
-      assert.equal((bar.querySelector('[data-testid="mobile-missions-active-count"]')?.textContent || "").trim(), "2");
-      await click(bar.querySelector('[data-testid="mobile-tab-missions"]') as HTMLElement);
-      assert.deepEqual(selected, ["missions"]);
+      await click(bar.querySelector('[data-testid="mobile-tab-chats"]') as HTMLElement);
+      assert.deepEqual(selected, ["chats"]);
     } finally {
       r.unmount();
     }
@@ -139,7 +138,7 @@ describe("HERDER-UI-FINAL oracle (b): rail and mobile bottom bar are the primary
 describe("HERDER-UI-FINAL oracle (c): workspace switch keeps the stream + topbar context", () => {
   it("chat workspace row click routes through onSwitchWorkspace", async () => {
     const switches: string[] = [];
-    const r = await renderRail(railProps({ shellMode: "chat", onSwitchWorkspace: (ws: string) => switches.push(ws) }));
+    const r = await renderRail(railProps({ onSwitchWorkspace: (ws: string) => switches.push(ws) }));
     try {
       const item = await until(() => document.querySelector<HTMLElement>('[data-testid="ws-section-toggle-veadio"]'), "the veadio workspace row");
       await click(item);

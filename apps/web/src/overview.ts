@@ -1,0 +1,36 @@
+import type { OverviewCard } from "./services/overviewApi";
+
+/** Balanced row split: as few rows as possible, never wider than perRow,
+ *  smaller rows first. Four or more stacks use at least two rows so one
+ *  oversized row never dominates the overview. */
+export function gridRows(count: number, perRow = 4): number[] {
+  const width = Math.max(1, Math.floor(perRow));
+  const total = Math.max(0, Math.floor(count));
+  if (!total) return [];
+  const rows = Math.max(total >= 4 ? 2 : 1, Math.ceil(total / width));
+  const base = Math.floor(total / rows);
+  const larger = total % rows;
+  return Array.from({ length: rows }, (_, index) => base + (index >= rows - larger ? 1 : 0));
+}
+
+/** Everything a turn can leave behind counts as a result. */
+export const FINISHED: ReadonlySet<string> = new Set(["result", "images", "answer"]);
+
+function priority(card: OverviewCard, seen: (card: OverviewCard) => boolean): number {
+  if (card.kind === "waiting") return 0;
+  if (FINISHED.has(card.kind) && !seen(card)) return 1;
+  if (card.kind === "work") return 2;
+  if (card.kind === "date") return 3;
+  if (card.kind === "goal") return 4;
+  if (card.kind === "later") return 5;
+  return 6;
+}
+
+/** Stable priority order for the front of a workspace stack. `seen` is the
+ *  caller's read-state oracle; fresh results lead, read results trail. */
+export function orderCards(cards: readonly OverviewCard[], seen: (card: OverviewCard) => boolean): OverviewCard[] {
+  return cards
+    .map((card, index) => ({ card, index, priority: priority(card, seen) }))
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .map((row) => row.card);
+}

@@ -5,7 +5,6 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Header } from "./components/Header.tsx";
 import { MobileTabBar } from "./components/MobileTabBar.tsx";
-import type { ShellMode } from "./shellMode.ts";
 import type { NavEntry } from "./plugins/host.ts";
 
 async function render(el: React.ReactElement) {
@@ -17,28 +16,23 @@ async function render(el: React.ReactElement) {
 
 const pinned = { key: "x:board", viewId: "plugin:x:board", label: "Board", icon: "layout-grid", pluginId: "x" } as unknown as NavEntry;
 
-async function tabs(shellMode: ShellMode) {
-  const r = await render(
-    <MobileTabBar active="herder" onSelect={() => {}} shellMode={shellMode} pluginEntries={[pinned]} />,
-  );
-  const ids = [...r.host.querySelectorAll("button")].map((b) => b.dataset.testid);
-  r.unmount();
-  return ids;
-}
-
 describe("mobile navigation", () => {
-  it("lists the chats only in chat mode, topics and specialists only for the orchestrator", async () => {
-    assert.deepEqual(await tabs("chat"), [
-      "mobile-tab-chats", "mobile-tab-herder", "mobile-tab-plugin-x:board", "mobile-tab-plugins",
-    ]);
-    assert.deepEqual(await tabs("orchestrator"), [
-      "mobile-tab-herder", "mobile-tab-missions", "mobile-tab-specialists", "mobile-tab-plugin-x:board", "mobile-tab-plugins",
+  it("lists Overview first, then Chats, Specialists, one favorite and Plugins", async () => {
+    const r = await render(<MobileTabBar active="overview" onSelect={() => {}} pluginEntries={[pinned]} />);
+    const ids = [...r.host.querySelectorAll("button")].map((b) => b.dataset.testid);
+    r.unmount();
+    assert.deepEqual(ids, [
+      "mobile-tab-overview",
+      "mobile-tab-chats",
+      "mobile-tab-specialists",
+      "mobile-tab-plugin-x:board",
+      "mobile-tab-plugins",
     ]);
   });
 
   it("opens the chats as a page and marks its tab", async () => {
     const seen: string[] = [];
-    const r = await render(<MobileTabBar active="chats" onSelect={(view) => seen.push(view)} shellMode="chat" />);
+    const r = await render(<MobileTabBar active="chats" onSelect={(view) => seen.push(view)} />);
     const tab = r.host.querySelector<HTMLButtonElement>('[data-testid="mobile-tab-chats"]')!;
     assert.equal(tab.getAttribute("aria-current"), "page");
     await act(async () => tab.click());
@@ -46,15 +40,22 @@ describe("mobile navigation", () => {
     assert.deepEqual(seen, ["chats"]);
   });
 
-  it("switches the mode from the header with one tap, in both directions", async () => {
-    const seen: ShellMode[] = [];
-    for (const mode of ["chat", "orchestrator"] as const) {
-      const r = await render(<Header {...({ shellMode: mode, onChangeShellMode: (m: ShellMode) => seen.push(m) } as unknown as React.ComponentProps<typeof Header>)} />);
-      const button = (m: ShellMode) => r.host.querySelector<HTMLButtonElement>(`[data-testid="mobile-shell-mode-${m}"]`)!;
-      assert.equal(button(mode).getAttribute("aria-selected"), "true");
-      await act(async () => button(mode === "chat" ? "orchestrator" : "chat").click());
-      r.unmount();
-    }
-    assert.deepEqual(seen, ["orchestrator", "chat"]);
+  it("marks Overview only while it is open and routes its tap", async () => {
+    const seen: string[] = [];
+    const r = await render(<MobileTabBar active="overview" onSelect={(view) => seen.push(view)} />);
+    const tab = r.host.querySelector<HTMLButtonElement>('[data-testid="mobile-tab-overview"]')!;
+    assert.equal(tab.getAttribute("aria-current"), "page");
+    await act(async () => tab.click());
+    r.unmount();
+    assert.deepEqual(seen, ["overview"]);
+  });
+
+  it("keeps the Klanker identity in the header without a mode switch", async () => {
+    const r = await render(<Header {...({ mainClientName: "Klanker" } as unknown as React.ComponentProps<typeof Header>)} />);
+    assert.equal(r.host.querySelector('[data-testid="mobile-shell-mode-switch"]'), null);
+    assert.equal(r.host.querySelector('[data-testid="mobile-shell-mode-chat"]'), null);
+    assert.equal(r.host.querySelector('[data-testid="mobile-shell-mode-orchestrator"]'), null);
+    assert.ok(r.host.querySelector('[data-testid="main-client-topbar-identity"]'));
+    r.unmount();
   });
 });

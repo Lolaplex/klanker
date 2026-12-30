@@ -62,7 +62,7 @@ const PINNED_MINI: NavEntry = {
 
 function railProps(overrides: Record<string, unknown> = {}) {
   return {
-    active: "herder" as PrimaryView,
+    active: "overview" as PrimaryView,
     onSelect: () => {},
     mainClientName: "Jarvis",
     mainClientAvatar: "",
@@ -87,7 +87,7 @@ describe("MAIN-3B unified primary rail", () => {
     try {
       const rail = document.querySelector('[data-testid="primary-rail"]') as HTMLElement;
       assert.ok(rail, "primary rail missing");
-      for (const id of ["herder", "missions", "specialists", "plugins"]) {
+      for (const id of ["overview", "specialists", "plugins"]) {
         assert.ok(rail.querySelector(`[data-testid="primary-rail-${id}"]`), `rail entry ${id} missing`);
       }
       assert.equal(rail.querySelector('[data-testid="primary-rail-computer-use"]'), null, "Computer Use must not consume primary rail chrome");
@@ -96,19 +96,19 @@ describe("MAIN-3B unified primary rail", () => {
       assert.equal(rail.querySelector('[data-testid="klanker-sidebar"]'), null, "legacy KlankerList mounted in rail");
       assert.equal(rail.querySelector('[data-testid="main-client-rail-name"]'), null, "Klanker identity must stay in the topbar, not duplicate in the rail");
       assert.equal(rail.querySelector('[data-testid="main-client-rail-identity"]'), null, "Klanker identity must stay in the topbar, not duplicate in the rail");
-      const workspaces = rail.querySelector('[data-testid="primary-rail-workspaces"]') as HTMLElement;
-      assert.ok(workspaces, "workspace navigation missing");
-      assert.equal(workspaces.getAttribute("role"), "listitem");
+      assert.equal(rail.querySelector('[data-testid="primary-rail-workspaces"]'), null, "workspaces page navigation removed");
+      assert.equal(rail.querySelector('[data-testid="primary-rail-missions"]'), null, "topics navigation removed");
+      assert.ok(rail.querySelector('[data-testid="rail-new-workspace"]'), "workspace creation action missing");
     } finally { r.unmount(); }
   });
 
   it("routes direct view selection without a tab strip and keeps the mission count badge", async () => {
     const seen: string[] = [];
-    const r = await renderRail(railProps({ active: "missions", onSelect: (v: string) => seen.push(v), activeMissionCount: 3 }));
+    const r = await renderRail(railProps({ active: "overview", onSelect: (v: string) => seen.push(v) }));
     try {
-      assert.equal((document.querySelector('[data-testid="primary-rail-missions"]') as HTMLElement).getAttribute("aria-current"), "page");
+      assert.equal((document.querySelector('[data-testid="primary-rail-overview"]') as HTMLElement).getAttribute("aria-current"), "page");
       assert.equal(document.querySelector('[data-testid="herder-active-dot"]'), null, "Klanker live status dot must stay in the topbar identity");
-      assert.equal((document.querySelector('[data-testid="missions-active-count"]')?.textContent || "").trim(), "3");
+      assert.equal(document.querySelector('[data-testid="missions-active-count"]'), null, "topic count badge removed");
       await click(document.querySelector('[data-testid="primary-rail-specialists"]') as HTMLElement);
       assert.deepEqual(seen, ["specialists"]);
       assert.equal(document.querySelector('[data-testid="plugin-tab-strip"]'), null, "VSCode-style tab strip rendered");
@@ -137,7 +137,7 @@ describe("MAIN-3B unified primary rail", () => {
   it("opens no one-action context menu on Chat, Missions, Specialists or Plugins rail entries", async () => {
     const r = await renderRail(railProps());
     try {
-      for (const id of ["herder", "missions", "specialists", "plugins"]) {
+      for (const id of ["overview", "specialists", "plugins"]) {
         const entry = document.querySelector(`[data-testid="primary-rail-${id}"]`) as HTMLElement;
         assert.ok(entry, `rail entry ${id} missing`);
         const event = await rightClick(entry);
@@ -149,12 +149,13 @@ describe("MAIN-3B unified primary rail", () => {
 });
 
 describe("MAIN-3B mobile bottom navigation", () => {
-  it("renders Chat, Missions, Specialists and Plugins only", async () => {
-    const r = await renderInDom(React.createElement(MobileTabBar, { active: "herder" as PrimaryView, onSelect: () => {} }));
+  it("renders Overview, Chats, Specialists and Plugins only", async () => {
+    const r = await renderInDom(React.createElement(MobileTabBar, { active: "overview" as PrimaryView, onSelect: () => {} }));
     try {
       const bar = document.querySelector('[data-testid="mobile-tabbar"]') as HTMLElement;
       assert.ok(bar, "mobile tab bar missing");
-      for (const id of ["herder", "missions", "specialists", "plugins"]) assert.ok(bar.querySelector(`[data-testid="mobile-tab-${id}"]`), `mobile tab ${id} missing`);
+      for (const id of ["overview", "chats", "specialists", "plugins"]) assert.ok(bar.querySelector(`[data-testid="mobile-tab-${id}"]`), `mobile tab ${id} missing`);
+      assert.equal(bar.querySelector('[data-testid="mobile-tab-missions"]'), null, "topics tab removed");
       assert.equal(bar.querySelector('[data-testid="mobile-tab-voice"]'), null, "voice must not be a mobile tab");
       assert.equal(bar.querySelector('[data-testid="mobile-tab-nav"]'), null, "drawer/menu tab present");
     } finally { r.unmount(); }
@@ -177,8 +178,8 @@ describe("MAIN-3B mobile bottom navigation", () => {
       assert.equal(bar.querySelector('[data-testid="mobile-tab-plugin-ws.board:mini"]'), null, "second pinned plugin crowded the finite mobile bar");
       const order = Array.from(bar.querySelectorAll("button")).map((button) => button.getAttribute("data-testid"));
       assert.deepEqual(order, [
-        "mobile-tab-herder",
-        "mobile-tab-missions",
+        "mobile-tab-overview",
+        "mobile-tab-chats",
         "mobile-tab-specialists",
         "mobile-tab-plugin-ws.board:board",
         "mobile-tab-plugins",
@@ -190,12 +191,12 @@ describe("MAIN-3B mobile bottom navigation", () => {
 
   it("routes every mobile tab tap directly to its primary surface", async () => {
     const seen: string[] = [];
-    const r = await renderInDom(React.createElement(MobileTabBar, { active: "herder" as PrimaryView, onSelect: (v: string) => seen.push(v) }));
+    const r = await renderInDom(React.createElement(MobileTabBar, { active: "overview" as PrimaryView, onSelect: (v: string) => seen.push(v) }));
     try {
-      await click(document.querySelector('[data-testid="mobile-tab-missions"]') as HTMLElement);
+      await click(document.querySelector('[data-testid="mobile-tab-chats"]') as HTMLElement);
       await click(document.querySelector('[data-testid="mobile-tab-specialists"]') as HTMLElement);
       await click(document.querySelector('[data-testid="mobile-tab-plugins"]') as HTMLElement);
-      assert.deepEqual(seen, ["missions", "specialists", "plugins"]);
+      assert.deepEqual(seen, ["chats", "specialists", "plugins"]);
     } finally { r.unmount(); }
   });
 });

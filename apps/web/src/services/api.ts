@@ -1018,16 +1018,6 @@ function specialistWireFields(scope: SpecialistScope, fields: SpecialistWriteFie
 
 export type { OwnerDeviceFleet, OwnerDeviceRow } from "../types/klanker";
 
-export interface OrchestratorRouteResult {
-  action: "inline" | "attach" | "create" | "ask";
-  mission_id: string | null;
-  mission_title: string;
-  session_id: string;
-  reason: string;
-  via: "heuristic" | "llm" | "fallback";
-  workspace?: string;
-  candidates?: { id: string; label: string; shared: boolean }[];
-}
 
 export const api = {
   // --- settings (localStorage) -------------------------------------------
@@ -2055,23 +2045,6 @@ export const api = {
     );
   },
 
-  /** Pre-turn orchestrator topic routing. The relay owns the mission write;
-   *  callers fail open to inline chat when this endpoint is absent. */
-  async routeOrchestrator(
-    inst: KlankerInstance,
-    body: {
-      workspace?: string;
-      current?: string;
-      text: string;
-      has_attachments?: boolean;
-      from_home?: boolean;
-      provider?: string;
-      model?: string;
-    }
-  ): Promise<OrchestratorRouteResult> {
-    return jsonReq<OrchestratorRouteResult>(inst, "/v1/missions/route", body);
-  },
-
   /** Server-side sessions for (workspace, persona). */
   async listSessions(
     inst: KlankerInstance,
@@ -2084,7 +2057,7 @@ export const api = {
         `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sessions`,
         { headers: headers(inst) }
       );
-      // The home chat has its own place: the Orchestrator entry.
+      // The home chat has its own place: the Overview.
       return (r.sessions || []).map(mapSessionListRow).filter((row) => !row.id.startsWith("ses_home_"));
     } catch {
       return [];

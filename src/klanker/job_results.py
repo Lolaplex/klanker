@@ -169,6 +169,11 @@ def deliver_ready(host, send) -> int:
                 continue
             job = supervisor.get_run(path.parent.name) or {"run_id": path.parent.name, "status": "failed"}
             job = _settle_dead(ws, job, origin)
+            if str(job.get("status") or "") in TERMINAL_JOB_STATUSES:
+                from .jobs import continue_queued
+
+                if continue_queued(host, ws, job, origin):
+                    continue
             key = (str(origin.get("workspace") or ""), str(origin["session"]))
             chats.setdefault(key, []).append((ws, origin, job))
     woken = 0
@@ -269,3 +274,9 @@ class ResultDelivery:
                 deliver_due(self._host, self._paced_send)
             except Exception:  # noqa: BLE001
                 log.exception("chat order delivery failed")
+            try:
+                from .msgsync import project_uncovered
+
+                project_uncovered(self._host)
+            except Exception:  # noqa: BLE001
+                log.exception("messages could not be projected")

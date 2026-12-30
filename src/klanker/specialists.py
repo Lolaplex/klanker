@@ -49,8 +49,11 @@ def list_specialist_rows(ws) -> list[dict]:
         # target, even if a manifest wrongly carries the specialist role.
         if pid == "main_client" or pid == main_id:
             continue
+        from .staff import BUILTIN
+
         item = dict(row)
         item["id"] = pid
+        item["builtin"] = pid in BUILTIN
         item["workspace"] = str(getattr(ws, "id", "") or "")
         item["status"] = specialist_status(ws, pid, row)
         out.append(item)

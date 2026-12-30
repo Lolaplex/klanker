@@ -3942,6 +3942,29 @@ def _workspace_jobs_route(h: Any, method: str, path: str, query: dict[str, str])
         rows.sort(key=lambda row: str(row.get("created_at") or row.get("updated_at") or ""), reverse=True)
         h._write_json({"ok": True, "workspace": ws.id, "jobs": rows}, 200)
         return
+    if method == "POST" and len(parts) == 7 and parts[6] == "message":
+        job_id = urllib.parse.unquote(parts[5])
+        body = h._read_json() or {}
+        try:
+            from . import jobs
+
+            out = jobs.message_job(ws, job_id, str(body.get("text") or ""))
+        except KeyError as exc:
+            h.send_error(404, str(exc).strip("'"))
+            return
+        except ValueError as exc:
+            h.send_error(400, str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001
+            from .delegation import DelegationError
+
+            if isinstance(exc, DelegationError):
+                h.send_error(exc.status, exc.message)
+            else:
+                h.send_error(500, f"job message failed: {exc}")
+            return
+        h._write_json(out, 200)
+        return
     if method == "POST" and len(parts) == 7 and parts[6] == "cancel":
         job_id = urllib.parse.unquote(parts[5])
         if not job_id:
@@ -5293,6 +5316,31 @@ def _dispatch(h: Any, method: str) -> bool:
         return True
     if _devices_route(h, method, path.rstrip("/"), query):
         return True
+    try:
+        from . import teams
+
+        if teams.route(h, method, path.rstrip("/"), query) or teams.persona_route(h, method, path.rstrip("/"), query):
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.exception("teams surface failed: %s", exc)
+        _write_controlled_error(h, 503, "teams surface unavailable", str(exc))
+        return True
+    overview_parts = path.rstrip("/").split("/")
+    overview_route = (
+        (len(overview_parts) == 3 and overview_parts[1] == "v1" and overview_parts[2] == "overview")
+        or (len(overview_parts) == 5 and overview_parts[1] == "v1" and overview_parts[2] == "workspaces" and overview_parts[4] == "goal")
+        or (len(overview_parts) == 4 and overview_parts[1] == "v1" and overview_parts[2] == "chats" and overview_parts[3] == "move")
+    )
+    if overview_route:
+        if not _operator_edge_allowed(h, query, "overview"):
+            return True
+        try:
+            from . import overview
+        except Exception as exc:  # noqa: BLE001
+            log.exception("overview surface import failed: %s", exc)
+            _write_controlled_error(h, 503, "overview surface unavailable", str(exc))
+            return True
+        return overview.dispatch(h, method, path.rstrip("/"), query)
     later_parts = path.rstrip("/").split("/")
     if len(later_parts) >= 3 and later_parts[1] == "v1" and later_parts[2] == "later":
         if not _operator_edge_allowed(h, query, "later"):
@@ -5475,7 +5523,8 @@ def handler_class(base: type) -> type:
             Direct client claims are still discarded unless a dispatch hop is
             present (see actorplane.resolve_request_actor).
             """
-            body = super()._read_json()
+            # A route that only looked at the body hands it on, once.
+            body = self.__dict__.pop("_klanker_unread_body", None) or super()._read_json()
             if isinstance(body, dict):
                 self._klanker_last_body = body
             return body

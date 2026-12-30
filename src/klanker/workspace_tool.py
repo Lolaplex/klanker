@@ -32,6 +32,12 @@ def _is_shared(ws) -> bool:
 
 def _workspace(host, workspace_id: str):
     clean = str(workspace_id or "").strip()
+    if clean and not host.workspace_exists(clean):
+        # Models write the name they just read as often as the id.
+        named = [row for row in host.list_workspaces()
+                 if str(getattr(row, "label", "") or "").strip().casefold() == clean.casefold()]
+        if len(named) == 1:
+            clean = str(named[0].id)
     if not clean or not host.workspace_exists(clean):
         raise WorkspaceToolError(f"unknown workspace: {clean}")
     ws = host.workspace(clean)
@@ -218,7 +224,7 @@ def _continue_chat(host, args: dict) -> dict:
     if ws is None:
         raise WorkspaceToolError(f"unknown session: {session}")
     wanted_ws = str(args.get("workspace") or "").strip()
-    if wanted_ws and wanted_ws != str(ws.id):
+    if wanted_ws and str(_workspace(host, wanted_ws).id) != str(ws.id):
         raise WorkspaceToolError(f"session {session} is not in workspace {wanted_ws}")
     channel = str(meta.get("channel") or meta.get("origin_channel") or "")
     if channel in {"delegate", "delegation"}:

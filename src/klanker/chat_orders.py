@@ -36,6 +36,34 @@ def add(home_ws, order: dict[str, Any]) -> str:
     return order_id
 
 
+def retarget_queued(host, session: str, workspace: str, target: str) -> bool:
+    """Rewrite one still-queued order for ``session`` to another workspace."""
+    session = str(session or "")
+    workspace = str(workspace or "")
+    target = str(target or "")
+    if not session or not workspace or not target:
+        return False
+    for ws in host.list_workspaces():
+        folder = _orders_dir(ws)
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.json")):
+            try:
+                row = json.loads(path.read_text("utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("session") or "") != session or str(row.get("workspace") or "") != workspace:
+                continue
+            row["workspace"] = target
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(row, ensure_ascii=False), "utf-8")
+            os.replace(tmp, path)
+            return True
+    return False
+
+
 def build_order(home_ws, home_session: str, *, text: str, session: str, workspace: str,
                 user_id: str = "") -> dict[str, Any]:
     """One chat-stream request inheriting the running home turn's picks."""

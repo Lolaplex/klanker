@@ -302,3 +302,25 @@ def test_a_question_nobody_answered_for_weeks_is_forgotten(monkeypatch):
     monkeypatch.setattr(waiting, "_workspaces", lambda host, wanted="": [type("W", (), {"id": "a"})()])
     monkeypatch.setattr(waiting, "_dismissed_items", lambda ws: set())
     assert waiting._chat_entries(None, "") == []
+
+
+def test_a_workspace_without_a_second_device_is_projected_too(ws, host, monkeypatch):
+    def write(*lines):
+        with (Path(ws.traces) / "2026-11-22.jsonl").open("a", encoding="utf-8") as f:
+            f.writelines(json.dumps(line) + "\n" for line in lines)
+
+    Path(ws.traces).mkdir(parents=True, exist_ok=True)
+    write(_line("2026-11-22T10:00:00Z", "user", "Plan it"),
+          _line("2026-11-22T10:00:05Z", "assistant", "Which day?",
+                question={"question": "Which day?", "options": ["Mon", "Tue"]}))
+    assert msgsync.project_uncovered(host) == 1
+    assert [row["text"] for row in _entries(host)] == ["Which day?"]
+    assert msgsync.project_uncovered(host) == 0
+
+    class Runtime:
+        def covers(self, ws_id):
+            return ws_id == str(ws.id)
+
+    write(_line("2026-11-22T10:01:00Z", "user", "Mon"))
+    monkeypatch.setattr("klanker.wssync._runtime", lambda: Runtime())
+    assert msgsync.project_uncovered(host) == 0

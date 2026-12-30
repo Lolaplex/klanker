@@ -256,3 +256,12 @@ def test_chat_orders_retry_then_fail_loudly_in_home(ws, home_session):
     rows = _json_messages(ws, home_session)
     assert rows[-1]["role"] == "assistant"
     assert rows[-1]["content"].endswith("could not be started: HTTP 400")
+
+
+def test_a_workspace_can_be_named_by_its_label(ws, host, home_session, monkeypatch):
+    monkeypatch.setenv("AGENTS_PARENT_SESSION", home_session)
+    _running_home(ws, home_session)
+    assert workspace_tool.run("later.add", {"workspace": "alpha", "text": "a blog"})["workspace"] == "w1"
+    host.create("w2", label="Alpha")
+    with pytest.raises(workspace_tool.WorkspaceToolError, match="unknown workspace"):
+        workspace_tool.run("later.add", {"workspace": "alpha", "text": "which one"})

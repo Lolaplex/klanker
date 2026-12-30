@@ -3,32 +3,23 @@ import { RibbonGlyph } from "../plugins/mounts";
 import { MessagesSquare } from "lucide-react";
 import { CORE_ENTRIES, PLUGIN_MANAGER_ENTRY, navEntryAssetBase, type PrimaryView } from "./PrimaryRail";
 import { t as tr, useI18n } from "../i18n";
-import type { ShellMode } from "../shellMode";
 
 interface MobileTabBarProps {
   active: PrimaryView;
   onSelect: (view: PrimaryView) => void;
-  shellMode?: ShellMode;
-  /** Active/blocked mission count badge. */
-  activeMissionCount?: number;
   /** Pinned plugin entries. Mobile intentionally uses at most one favorite so
    *  the bar stays within five thumb-stable slots. */
   pluginEntries?: NavEntry[];
 }
 
-/** Mobile bottom navigation — the only primary navigation on small screens.
- *  Voice is deliberately absent: live voice opens as an overlay from the
- *  composer/topbar, never as a tab. Five slots maximum, never scrolling. */
+/** Mobile bottom navigation — Overview first, then the chat-list page. Five
+ *  slots maximum, never scrolling. */
 export function MobileTabBar({
   active,
   onSelect,
-  shellMode,
-  activeMissionCount = 0,
   pluginEntries = [],
 }: MobileTabBarProps) {
   const { t } = useI18n();
-  // The list of chats belongs to chat mode; the orchestrator has topics instead.
-  const core = shellMode === "chat" ? CORE_ENTRIES.filter((tab) => tab.id === "herder") : CORE_ENTRIES;
   const favorite = pluginEntries[0];
 
   const renderTab = ({ id, label, icon, navEntry }: {
@@ -59,11 +50,6 @@ export function MobileTabBar({
           ) : Icon ? (
             <Icon className="h-5 w-5" />
           ) : null}
-          {id === "missions" && activeMissionCount > 0 ? (
-            <span aria-label={tr("{count} topics with news", { count: activeMissionCount })} data-testid="mobile-missions-active-count" className="absolute -right-2 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-[8px] font-semibold leading-3 text-accent-ink">
-              {activeMissionCount}
-            </span>
-          ) : null}
         </span>
         <span className="max-w-full truncate text-[10px] font-medium leading-tight">{label}</span>
       </button>
@@ -78,8 +64,9 @@ export function MobileTabBar({
       style={{ paddingBottom: "var(--sab, env(safe-area-inset-bottom, 0px))" }}
     >
       <div className="mobile-tab-row flex h-14 w-full items-stretch">
-        {shellMode === "chat" ? renderTab({ id: "chats", label: tr("Chats"), icon: MessagesSquare }) : null}
-        {core.map((tab) => renderTab({ id: tab.id, label: t(tab.key), icon: tab.icon }))}
+        {renderTab({ id: "overview", label: t("navOverview"), icon: CORE_ENTRIES[0].icon })}
+        {renderTab({ id: "chats", label: tr("Chats"), icon: MessagesSquare })}
+        {renderTab({ id: "specialists", label: t("navSpecialists"), icon: CORE_ENTRIES[1].icon })}
         {favorite ? renderTab({ id: favorite.viewId, label: tr(favorite.label), navEntry: favorite }) : null}
         {renderTab({ id: PLUGIN_MANAGER_ENTRY.id, label: t("navPlugins"), icon: PLUGIN_MANAGER_ENTRY.icon })}
       </div>

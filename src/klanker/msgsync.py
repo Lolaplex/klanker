@@ -27,6 +27,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -368,7 +369,8 @@ def _refresh_session(conn, session_id: str, node: str) -> None:
     e = f"session:{session_id}"
     title = next(
         (str(r.get("text") or "")[:160] for r in live
-         if r.get("role") == "user" and str(r.get("text") or "").strip()),
+         if r.get("role") == "user" and str(r.get("text") or "").strip()
+         and not str(r.get("text") or "").startswith("[team] ")),
         "")
     last_active = live[-1].get("ts") if live else ""
     want = {"session:title": title or None,
@@ -614,8 +616,55 @@ def project_event(conn, node: str, ev, *, traces_dir=None, ws_id: str = "") -> s
     return "projected" if res.applied else "skipped"
 
 
+# A sync worker that starts now and the round for single devices never number
+# the same messages at once.
+_PROJECT_LOCK = threading.Lock()
+
+
+def project_uncovered(host) -> int:
+    """Project the workspaces no sync worker looks after, on a single device all.
+
+    Lists, search and the overview read the store, so it must be filled
+    without a second device too. Returns how many workspaces had news.
+    """
+    from agents_store.db import connect
+
+    from .wssync import _runtime
+
+    runtime = _runtime()
+    projected = 0
+    for ws in host.list_workspaces():
+        if (runtime is not None and runtime.covers(str(ws.id))) or not _has_news(ws):
+            continue
+        conn = connect(ws.dir / "store.db", check_same_thread=False)
+        try:
+            project_traces(conn, ws.dir, traces_dir=ws.traces, ws_id=str(ws.id))
+            projected += 1
+        finally:
+            conn.close()
+    return projected
+
+
+def _has_news(ws) -> bool:
+    offsets = _load_cursors(ws.dir).get("files")
+    offsets = offsets if isinstance(offsets, dict) else {}
+    for path in Path(ws.traces).glob("*.jsonl"):
+        try:
+            if path.stat().st_size != int(offsets.get(path.name) or 0):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def project_traces(conn, ws_dir, traces_dir=None, *,
                    node: str | None = None, ws_id: str = "") -> dict:
+    with _PROJECT_LOCK:
+        return _project_traces(conn, ws_dir, traces_dir, node=node, ws_id=ws_id)
+
+
+def _project_traces(conn, ws_dir, traces_dir=None, *,
+                    node: str | None = None, ws_id: str = "") -> dict:
     """Incrementally project every new message line of ``<ws>/traces``.
 
     Keeps ``{"files": {"<day>.jsonl": byte_offset}}`` in

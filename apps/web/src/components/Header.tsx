@@ -8,7 +8,6 @@ const HostPicker = React.lazy(() => import("./HostPicker").then((m) => ({ defaul
 import { useLongPress } from "../hooks/useLongPress";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { t as tr, useI18n } from "../i18n";
-import type { ShellMode } from "../shellMode";
 
 interface HeaderProps {
   activeInstance: KlankerInstance | null;
@@ -59,8 +58,6 @@ interface HeaderProps {
   notificationCenter?: React.ReactNode;
   /** Mobile-accessible transcript export/copy menu for the open chat. */
   exportMenu?: { disabled?: boolean; chatEmpty?: boolean; onExport: (format: "md" | "diagnostic", action: "download" | "copy") => void };
-  shellMode?: ShellMode;
-  onChangeShellMode?: (mode: ShellMode) => void;
 }
 
 type TauriWindow = {
@@ -189,8 +186,6 @@ const HeaderBase: React.FC<HeaderProps> = ({
   personaMark,
   notificationCenter,
   exportMenu,
-  shellMode,
-  onChangeShellMode,
 }) => {
   useI18n();
   const win = React.useMemo(() => tauriWindow(), []);
@@ -326,40 +321,13 @@ const HeaderBase: React.FC<HeaderProps> = ({
             {...identityLongPress}
             aria-label={tr("Customize Klanker")}
             data-testid="main-client-topbar-identity"
-            className={`flex min-h-[44px] items-center gap-2 rounded-lg py-1 text-left transition-colors hover:bg-hover ${onChangeShellMode ? "w-9 shrink-0 justify-center max-[359px]:hidden" : "min-w-0 px-2"}`}
+            className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
           >
             <span className="relative flex h-[26px] w-[26px] shrink-0 items-center justify-center">{personaMark}</span>
-            {onChangeShellMode ? null : (
-              <span className="min-w-0">
-                <span className="block truncate text-[13px] font-semibold leading-5 text-ink-primary">{klankerText}</span>
-              </span>
-            )}
+            <span className="min-w-0">
+              <span className="block truncate text-[13px] font-semibold leading-5 text-ink-primary">{klankerText}</span>
+            </span>
           </button>
-          {onChangeShellMode ? (
-            <div
-              role="tablist"
-              aria-label={tr("Interface mode")}
-              data-testid="mobile-shell-mode-switch"
-              className="flex h-11 shrink-0 items-center rounded-lg border border-subtle bg-surface px-0.5 text-[12px] font-medium"
-            >
-              {(["chat", "orchestrator"] as const).map((m) => {
-                const active = (shellMode ?? "chat") === m;
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-testid={`mobile-shell-mode-${m}`}
-                    onClick={() => onChangeShellMode(m)}
-                    className={`h-10 rounded-md px-2 transition-colors ${active ? "bg-elevated text-ink-primary" : "text-ink-dim"}`}
-                  >
-                    {tr(m === "chat" ? "Chat" : "Orchestrator")}
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
         </div>
 
         <div className="flex h-11 shrink-0 items-center justify-center gap-1" data-testid="mobile-notification-cluster">

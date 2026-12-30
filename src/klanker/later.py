@@ -21,6 +21,8 @@ def later_items(conn) -> list[dict]:
     rows = []
     for mission in mission_store.list_missions(conn, include_archived=True):
         meta = mission.get("meta") or {}
+        if str(mission.get("mission_id") or "").startswith("goal-"):
+            continue
         if meta.get("dismissed") or str(meta.get("status") or "") not in OPEN_STATUSES:
             continue
         if any(str(link.get("kind") or "") == "thread" for link in mission.get("links") or []):
@@ -148,14 +150,20 @@ def _create(h: Any) -> None:
     if body is None:
         return
     workspace_id = str(body.get("workspace") or "").strip()
-    text = str(body.get("text") or "")
+    text = str(body.get("text") or body.get("title") or "")
+    host = _host()
+    if not workspace_id:
+        from .orchestrator_home import home_workspace
+
+        home = home_workspace(host)
+        workspace_id = str(home.id) if home is not None else ""
     if not workspace_id:
         h.send_error(400, "workspace is required")
         return
     if not text.strip():
         h.send_error(400, "text is required")
         return
-    matches = _workspaces(_host(), workspace_id)
+    matches = _workspaces(host, workspace_id)
     if not matches:
         h.send_error(404, f"workspace not found: {workspace_id}")
         return

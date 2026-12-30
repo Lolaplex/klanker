@@ -1,7 +1,18 @@
 export const LS_SESSION_READ = "klanker.session.readTs";
 
+const LS_FIRST_USE = "klanker.session.firstUse";
 const MAX_ENTRIES = 500;
 const bootTs = Date.now();
+
+/** When this browser first showed Klanker: older chats count as read, later ones do not. */
+function firstUse(storage: Storage | undefined = typeof localStorage === "undefined" ? undefined : localStorage): number {
+  try {
+    const known = Number(storage?.getItem(LS_FIRST_USE));
+    if (known > 0) return known;
+    storage?.setItem(LS_FIRST_USE, String(bootTs));
+  } catch {}
+  return bootTs;
+}
 
 type ReadMap = Record<string, number>;
 
@@ -44,8 +55,8 @@ export function markSessionRead(ws: string, session: string, ts = Date.now()): v
 
 /**
  * Client unread oracle for contact rows. Ancient pre-existing sessions are
- * lazily treated as read on first boot; activity newer than this app boot is
- * live activity and can be unread even before a stored baseline exists.
+ * treated as read; what finished since the first use is unread until opened,
+ * also when it finished while the app was closed.
  */
 export function isSessionUnread(
   ws: string,
@@ -62,16 +73,7 @@ export function isSessionUnread(
   const rows = loadReads(storage);
   const readTs = rows[key];
   if (readTs !== undefined) return activeTs > readTs;
-  if (activeTs <= bootTs) {
-    if (storage) {
-      rows[key] = Math.max(activeTs, bootTs);
-      saveReads(rows, storage);
-    } else {
-      markSessionRead(ws, session, Math.max(activeTs, bootTs));
-    }
-    return false;
-  }
-  return true;
+  return activeTs > firstUse(storage);
 }
 
 /** Test hook: reset the stored client-side read map. */

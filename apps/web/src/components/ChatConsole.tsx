@@ -95,10 +95,10 @@ interface ChatConsoleProps {
   onDecide: (allow: boolean, remember?: boolean) => void;
   /** Rich workspace-aware empty state rendered instead of the fallback. */
   emptyState?: React.ReactNode;
-  /** Topic-session context strip; absent inside the orchestrator command stream. */
   /** Switch and note of a temporary chat. */
   temporaryNote?: React.ReactNode;
-  topicBanner?: { title: string; back?: string; onBackToOrchestrator: () => void } | null;
+  /** Small context strip above the transcript, with one return action. */
+  topBanner?: { title: string; action: string; onAction: () => void } | null;
   /** Open the topic session referenced by an orchestrator routing card. */
   onOpenRoutedSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string, specialist?: string) => void;
   /** Inline delegation lifecycle rows for the Main-Client stream. */
@@ -123,14 +123,11 @@ interface ChatConsoleProps {
   /** Execution host picker forwarded into the power composer strip. */
   /** Optional host selector plumbed through to the composer model picker. */
   hostSelector?: ModelPickerHostSelector | null;
-  /** When provided, renders the centered multimodal Orchestrator Command Organ
-   *  instead of the linear chat transcript wall, keeping PowerComposer wired. */
+  /** Page shown instead of the transcript, above the usual composer. */
   orchestratorSurface?: React.ReactNode;
-  orchestratorHeader?: {
-    title: string;
-    subtitle?: string;
-    avatar?: React.ReactNode;
-  } | null;
+  /** What the last message started, right above the composer. */
+  orchestratorNotes?: React.ReactNode;
+  composerPlaceholder?: string;
 }
 
 const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
@@ -174,7 +171,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   onDecide,
   emptyState,
   temporaryNote = null,
-  topicBanner = null,
+  topBanner = null,
   onOpenRoutedSession,
   delegationRows = [],
   onOpenDelegation,
@@ -186,7 +183,8 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   thinkingMark,
   visibleWindow = 80,
   orchestratorSurface,
-  orchestratorHeader = null,
+  orchestratorNotes,
+  composerPlaceholder,
 }) => {
   useI18n();
   const [files, setFiles] = useState<OutAttachment[]>([]);
@@ -612,6 +610,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       canStop={isLoading || remoteActive}
       sendHold={sendHold}
       displaySpeaker={displaySpeaker}
+      placeholder={composerPlaceholder}
       session={activeSession}
       workspace={wsId}
       persona={personaId}
@@ -638,15 +637,15 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
 
   return (
     <div className="relative flex-1 flex flex-col bg-main overflow-hidden font-mono text-xs">
-      {topicBanner ? (
-        <div className="border-b border-subtle bg-surface px-4 py-1.5 flex items-center justify-between text-[11px]" data-testid="topic-banner">
-          <span className="min-w-0 truncate text-ink-secondary">{topicBanner.title}</span>
+      {topBanner ? (
+        <div className="border-b border-subtle bg-surface px-4 py-1.5 flex items-center justify-between text-[11px]" data-testid="top-banner">
+          <span className="min-w-0 truncate text-ink-secondary">{topBanner.title}</span>
           <button
             type="button"
-            onClick={topicBanner.onBackToOrchestrator}
+            onClick={topBanner.onAction}
             className="ml-3 shrink-0 rounded-md border border-subtle px-2 py-0.5 text-[10px] text-ink-secondary transition-colors hover:border-strong hover:text-ink-primary"
           >
-            {topicBanner.back || tr("← Orchestrator")}
+            {topBanner.action}
           </button>
         </div>
       ) : null}
@@ -670,42 +669,15 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       )}
 
       {orchestratorSurface ? (
-        <div className="flex-1 overflow-y-auto overscroll-y-contain px-4 py-6 md:px-6" data-testid="orchestrator-intake-shell">
-          {/* On a phone the mark sits as high as in an empty chat, whatever follows below. */}
-          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center gap-6 max-md:justify-start max-md:pt-[max(0px,calc(50vh-298px-(env(safe-area-inset-top,0px)+var(--sab))/2))]">
-            {orchestratorHeader ? (
-              <div className="flex flex-col items-center gap-3 text-center">
-                {orchestratorHeader.avatar ? <div className="shrink-0">{orchestratorHeader.avatar}</div> : null}
-                <h1 className="text-lg font-medium tracking-tight text-ink-primary">{orchestratorHeader.title}</h1>
-                {orchestratorHeader.subtitle ? (
-                  <p className="text-[11px] text-ink-muted">{orchestratorHeader.subtitle}</p>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="w-full">{composerNode}</div>
-            {(isLoading || (remoteActive && last?.role === "user")) ? (
-              <div className="w-full px-1">
-                <TurnStatusInline status={streamStatus} mark={thinkingMark} />
-              </div>
-            ) : null}
-            {delegationRows.length > 0 ? (
-              <React.Suspense fallback={null}>
-                <LazyDelegationChips
-                  rows={delegationRows}
-                  onOpen={onOpenDelegation}
-                  onCancel={onCancelDelegation}
-                  onApprove={onApproveDelegation}
-                  onReply={onReplyDelegation}
-                  instance={instance}
-                  workspace={wsId}
-                  session={activeSession}
-                  messages={messages}
-                />
-              </React.Suspense>
-            ) : null}
-            {orchestratorSurface}
+        <React.Fragment>
+          {orchestratorSurface}
+          <div className="mx-auto flex w-full max-w-4xl shrink-0 flex-col gap-2 px-4 pt-2 empty:hidden">
+            {(isLoading || (remoteActive && last?.role === "user"))
+              ? <TurnStatusInline status={streamStatus} mark={thinkingMark} />
+              : orchestratorNotes}
           </div>
-        </div>
+          {composerNode}
+        </React.Fragment>
       ) : (
         <React.Fragment>
       {/* Message List */}

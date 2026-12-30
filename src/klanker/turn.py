@@ -356,6 +356,24 @@ def apply_unbounded_env(args: list[str]) -> list[str]:
     return args
 
 
+def apply_team_env(ws: object, args: list[str]) -> None:
+    """Mark a turn in a team chat and keep its speaker visible to tracing."""
+    session = session_from_argv(args)
+    persona = persona_from_argv(args)
+    if not session or not persona:
+        return
+    try:
+        from . import teams
+
+        if not teams.team_id_for(ws, session):
+            return
+        os.environ["AGENTS_TEAM_CHAT"] = "1"
+        os.environ["AGENTS_PERSONA"] = persona
+        os.environ["AGENTS_TEAM_BRIEF"] = teams.brief(ws, session, persona)
+    except Exception:  # noqa: BLE001 - an ordinary turn must never fail on team metadata
+        log.debug("team turn setup failed", exc_info=True)
+
+
 def arm_job_tools(args: list[str]) -> None:
     """Commands the harness tools of this turn call back into klanker with."""
     # Gate env is armed unconditionally: the in-process hook covers this
@@ -390,6 +408,7 @@ def prepare(args: list[str]) -> None:
     os.environ.setdefault("AGENTS_MODULES_DIR", str(ws.modules))
     refresh_plugin_tools(ws)
     apply_orchestrator_mode(ws, args)
+    apply_team_env(ws, args)
     arm_job_tools(args)
 
 
@@ -422,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     apply_unbounded_env(args)
     apply_actor_plane_env(ws, args)
     apply_orchestrator_mode(ws, args)
+    apply_team_env(ws, args)
     if not turn_is_temporary():
         os.environ["AGENTS_STORE_DB"] = str(ws.store_db)
     if not os.environ.get("AGENTS_ACTOR_DID", "").strip():

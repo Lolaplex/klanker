@@ -4625,6 +4625,9 @@ class SyncRuntime:
             out.extend(self._hub_workers.values())
             return out
 
+    def covers(self, ws_id: str) -> bool:
+        return any(w.ws_id == ws_id for w in self._workers())
+
     def _project_msgs(self, w: WsSync) -> None:
         """Fold trace message lines appended since the last tick into
         msg:* datoms (incremental byte cursor, no full rescan), live memory
