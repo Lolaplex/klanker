@@ -3054,8 +3054,12 @@ def _member_profile_route(h: Any, method: str, path: str,
 # loud 404 rather than silently serving.
 _PLUGIN_DIST_CSP = (
     "default-src 'none'; script-src {own}; connect-src 'none'; "
-    "style-src {own} 'unsafe-inline'; img-src {own} data:; font-src {own}"
+    "style-src {own} 'unsafe-inline'; img-src {own} data:; font-src {own}; "
+    "frame-ancestors {app}"
 )
+# The desktop app shows plugins of a server from an address of its own.
+_DESKTOP_APP = ("tauri://localhost http://tauri.localhost https://tauri.localhost "
+                "http://localhost:* http://127.0.0.1:*")
 
 
 def _plugin_csp(h: Any, folder: str) -> str:
@@ -3063,13 +3067,18 @@ def _plugin_csp(h: Any, folder: str) -> str:
 
     The window has no origin of its own (sandboxed), and Safari then matches
     ``'self'`` with nothing: the page stays white. So its address is named.
+
+    ``frame-ancestors`` names who may show it. A proxy in front often adds
+    ``X-Frame-Options: DENY`` to everything; browsers ignore that one when
+    ``frame-ancestors`` is there.
     """
-    own = "'self'"
+    own = app = "'self'"
     host = str(h.headers.get("Host") or "").strip()
     if re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?|\[[0-9A-Fa-f:]+\](:\d+)?", host):
         path = f"{host}/plugins/{urllib.parse.quote(urllib.parse.unquote(folder), safe='@')}/dist/"
         own = f"'self' https://{path} http://{path}"
-    return _PLUGIN_DIST_CSP.format(own=own)
+        app = f"'self' https://{host} http://{host}"
+    return _PLUGIN_DIST_CSP.format(own=own, app=f"{app} {_DESKTOP_APP}")
 
 # Mirrors agents_relay.web._MIME (which lacks .mjs) — the graft owns its own
 # response so an upstream gap cannot downgrade vendored ESM to octet-stream.
