@@ -16,6 +16,8 @@ from typing import Any
 
 log = logging.getLogger("klanker.teams")
 
+# The answer that ends a team round: the lead closes, nobody speaks after.
+ENOUGH = "Enough"
 _MENTION_RE = re.compile(r"@([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 
@@ -250,7 +252,7 @@ def _record_limit_question(ws, session: str, speaker: str, n: int) -> None:
 
     question = {
         "question": f"The team has exchanged {n} messages. Shall it go on?",
-        "options": ["Go on", "Enough"],
+        "options": ["Go on", ENOUGH],
     }
     record_message(
         session,
@@ -282,8 +284,10 @@ def after_turn(host, ws, session: str, status: str, *, request: dict[str, Any] |
     messages = _trace_messages(ws, session)
     cut = -1
     for index, item in enumerate(messages):
-        if item["role"] == "user" and not item["content"].startswith("[team] "):
+        if item["role"] == "user" and not item["content"].startswith(("[team] ", "[resume] ")):
             cut = index
+    if cut >= 0 and messages[cut]["content"].strip() == ENOUGH:
+        return
     round_messages = messages[cut + 1:]
     answers = [item for item in round_messages if item["role"] == "assistant"]
     if not answers:

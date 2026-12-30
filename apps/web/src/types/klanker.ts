@@ -535,6 +535,7 @@ export interface NotificationItem {
   session?: string;
   source?: string;
   ref_id?: string;
+  dedupe_key?: string;
   read: boolean;
   read_at?: string;
   dismissed?: boolean;

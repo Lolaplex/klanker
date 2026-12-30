@@ -63,10 +63,17 @@ export interface OverviewDateCard extends OverviewCardBase {
   when: string;
 }
 
+/** The model picked in the chat bar, for chats that start without a message there. */
+export interface StartPick {
+  provider?: string;
+  model?: string;
+}
+
 export interface OverviewLaterItem {
   id: string;
   title: string;
   who?: string;
+  workspace?: string;
 }
 
 export interface OverviewLaterCard extends OverviewCardBase {
@@ -154,6 +161,6 @@ export async function removeLater(inst: KlankerInstance, id: string): Promise<vo
   await apiRequest(inst, `/v1/later/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-export async function startLater(inst: KlankerInstance, id: string): Promise<LaterStartResponse> {
-  return apiJson<LaterStartResponse>(inst, `/v1/later/${encodeURIComponent(id)}/start`, {});
+export async function startLater(inst: KlankerInstance, id: string, pick: StartPick = {}): Promise<LaterStartResponse> {
+  return apiJson<LaterStartResponse>(inst, `/v1/later/${encodeURIComponent(id)}/start`, pick);
 }

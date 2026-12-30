@@ -1,4 +1,12 @@
-import type { OverviewCard } from "./services/overviewApi";
+import type { OverviewCard, OverviewLaterItem, OverviewWorkspace } from "./services/overviewApi";
+
+/** Fill the short later lists of the overview with every task, each in its own workspace. */
+export function allLater(rows: OverviewWorkspace[], items: OverviewLaterItem[]): OverviewWorkspace[] {
+  return rows.map((ws) => ({
+    ...ws,
+    cards: ws.cards.map((card) => (card.kind === "later" ? { ...card, items: items.filter((item) => item.workspace === ws.id) } : card)),
+  }));
+}
 
 /** Balanced row split: as few rows as possible, never wider than perRow,
  *  smaller rows first. Four or more stacks use at least two rows so one

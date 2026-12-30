@@ -155,10 +155,16 @@ def test_failed_turn_appears_and_stopped_does_not(ws, host, conn):
     assert rows[0]["text"] == "provider exploded"
 
 
-def test_dismissed_stays_away_but_new_question_appears(ws, host, conn):
+def test_dismissed_stays_away_but_new_question_appears(ws, host, conn, monkeypatch):
+    import agents_relay.notifications as notifications
+
+    cleared = []
+    monkeypatch.setattr(notifications, "resolve_by_ref", lambda _c, ref, *, notif_type="": cleared.append((ref, notif_type)))
     _project_question(ws, conn)
     row = _entries(host)[0]
+    cleared.clear()
     waiting.dismiss(ws, conn, "s1", row["created_at"])
+    assert cleared == [("s1", "question"), ("s1", "failure")]
     assert _entries(host) == []
 
     _project(ws, conn, [
@@ -278,6 +284,27 @@ def test_http_reply_calls_answer_through_http_send(ws, authed, conn, monkeypatch
         assert origin["session"] == "s1"
         assert origin["workspace"] == "w1"
         assert origin["persona"] == "main"
+    finally:
+        waiting.set_local_api("", "")
+
+
+def test_an_answer_goes_to_the_model_the_chat_runs_on(ws, host, conn, monkeypatch):
+    from agents_traces.assemble import record_message
+    from agents_traces.store import TraceStore
+    from klanker import job_results
+
+    sent = []
+    monkeypatch.setattr(job_results, "_send", lambda origin, *_rest: sent.append(dict(origin)) or 200)
+    waiting.set_local_api("http://relay.test", "tok")
+    try:
+        store = TraceStore(traces_dir=ws.traces)
+        for minute, picks in ((1, {"provider": "old", "model": "o1"}), (2, {"provider": "p1", "model": "m1"}), (3, {})):
+            record_message("s1", "assistant", "text", store=store, workspace="w1", persona="main",
+                           metadata_extra=picks, ts=f"2026-11-22T10:0{minute}:00Z")
+        assert waiting.answer(host, ws, "s1", "left") == 200
+        assert (sent[0]["provider"], sent[0]["model"]) == ("p1", "m1")
+        assert waiting.answer(host, ws, "s2", "left") == 200
+        assert "provider" not in sent[1]
     finally:
         waiting.set_local_api("", "")
 

@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { t as tr } from "../i18n";
 import { Bell } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 import { NeedsYouQueue, useNeedsYouQueue, type NeedsYouQueueController } from "./NeedsYouPanel";
-import { PlannedList } from "./PlannedList";
 import { NotificationCenterBody, type NotificationCenterProps } from "./NotificationCenter";
+
+const PlannedList = lazy(() => import("./PlannedList"));
 
 const bellBtn =
   "relative inline-flex h-11 min-h-[44px] w-11 min-w-[44px] items-center justify-center gap-1 rounded-full border border-transparent bg-transparent text-[11px] font-mono text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary md:h-8 md:min-h-0 md:w-8 md:min-w-8 md:rounded-md md:border-subtle md:px-2 md:hover:border-strong";
@@ -98,7 +99,7 @@ function AttentionCenterSurface({ instance, queue, onOpenChat, ...notifications 
             </div>
           ) : tab === "planned" ? (
             <div role="tabpanel" aria-label={tr("Planned")} data-testid="attention-planned-panel">
-              <PlannedList instance={instance} />
+              <Suspense fallback={null}><PlannedList instance={instance} /></Suspense>
             </div>
           ) : (
             <div role="tabpanel" aria-label="Activity" data-testid="attention-activity-panel">

@@ -189,7 +189,21 @@ def dismiss(ws, conn, session: str, ended_at: str) -> dict:
     if str(item.get("status") or "") != "resolved":
         item = needsyou_store.resolve_item(
             conn, item_id, action="reject", note="seen", actor="operator")
+    _clear_notice(session)
     return item
+
+
+def _clear_notice(session: str) -> None:
+    """The bell keeps no entry of a chat that waits no longer."""
+    try:
+        from agents_relay import notifications
+    except ImportError:  # relay notification plane absent
+        return
+    for notif_type in ("question", "failure"):
+        try:
+            notifications.resolve_by_ref(None, session, notif_type=notif_type)
+        except Exception:  # noqa: BLE001 - resolution is best-effort
+            pass
 
 
 def _workspace(host, ws_id: str):
@@ -235,11 +249,7 @@ def announce(ws_id: str, rows: list[tuple[str, str, str, dict]]) -> None:
             if not sid:
                 continue
             if role == "user":
-                for notif_type in ("question", "failure"):
-                    try:
-                        notifications.resolve_by_ref(None, sid, notif_type=notif_type)
-                    except Exception:  # noqa: BLE001 - resolution is best-effort
-                        pass
+                _clear_notice(sid)
             if role in ("user", "assistant"):
                 current = latest.get(sid)
                 if current is None or ts >= current[0]:
@@ -284,6 +294,21 @@ def announce(ws_id: str, rows: list[tuple[str, str, str, dict]]) -> None:
         pass
 
 
+def _last_model(ws, session: str) -> dict[str, str]:
+    """Provider and model of the newest answer in the chat; empty when unknown."""
+    from agents_traces.store import TraceStore
+
+    newest, picks = "", {}
+    for ev in TraceStore(traces_dir=Path(ws.traces)).iter_events(session_id=session):
+        meta = getattr(ev, "metadata", None) or {}
+        if getattr(ev, "type", "") != "message" or meta.get("role") != "assistant" or not meta.get("provider"):
+            continue
+        if str(ev.ts) >= newest:
+            newest = str(ev.ts)
+            picks = {key: str(meta[key]) for key in ("provider", "model") if meta.get(key)}
+    return picks
+
+
 def answer(host, ws, session: str, text: str) -> int:
     """Start a turn in ``session``; HTTP status, 0 when not configured."""
     del host  # the synced row already carries the per-chat turn fields
@@ -299,6 +324,7 @@ def answer(host, ws, session: str, text: str) -> int:
         origin = {
             "session": sid,
             "workspace": str(ws.id),
+            **_last_model(ws, sid),
         }
         persona = str(meta.get("persona") or "") if isinstance(meta, dict) else ""
         if persona:

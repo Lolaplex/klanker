@@ -1,3 +1,4 @@
+import { optionLabel, serverText } from "../serverText";
 import { Bot, Copy, GitFork, Info, Paperclip, RotateCcw, User, Volume2 } from "lucide-react";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { focusWithoutScroll, shouldSubmitOnEnter } from "../chatUi";
@@ -61,6 +62,11 @@ export interface TeamChatInfo {
   speakers: TeamChatSpeaker[];
 }
 
+interface OpenQuestion {
+  text: string;
+  options: string[];
+}
+
 interface ChatConsoleProps {
   instance: KlankerInstance;
   /** Console headline — `Workspace · Persona` for the open chat
@@ -119,6 +125,8 @@ interface ChatConsoleProps {
   /** Switch and note of a temporary chat. */
   temporaryNote?: React.ReactNode;
   /** Small context strip above the transcript, with one return action. */
+  /** The question of this chat that still waits for an answer. */
+  openQuestion?: OpenQuestion;
   topBanner?: { title: string; action: string; onAction: () => void } | null;
   /** Open the topic session referenced by an orchestrator routing card. */
   onOpenRoutedSession?: (sessionId: string, missionId?: string, missionTitle?: string, workspace?: string, specialist?: string) => void;
@@ -161,6 +169,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   input,
   chatId = "",
   onInput,
+  openQuestion,
   onSendMessage,
   onStop,
   onOpenLiveVoice,
@@ -789,6 +798,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
                 thinkingMark={streamingBubble && m.id === last?.id ? thinkingMark : undefined}
                 imageFor={(name) => imageCacheRef.current.get(name) || null}
                 onRegenerate={originalIndex === lastAssistantIdx && !isLoading ? regenerate : undefined}
+                question={m.id === last?.id && m.role === "klanker" && !isLoading ? openQuestion : undefined}
                 continueChat={m.id === last?.id && !isLoading && activeSession ? { workspace: wsId, session: activeSession } : undefined}
                 onFork={forkFrom(m)}
                 chatUsageRef={chatUsageRef}
@@ -1012,6 +1022,7 @@ interface MessageBubbleProps {
   onRegenerate?: () => void;
   /** Last message only: the chat a broken-off answer can go on in. */
   continueChat?: { workspace?: string; session: string };
+  question?: OpenQuestion;
   onFork?: () => void;
   /** Turn usage aggregated from session trace events — fills the metrics
    *  line when the message row lost its client-side usage fields. */
@@ -1044,6 +1055,8 @@ function messageBubblePropsEqual(prev: MessageBubbleProps, next: MessageBubblePr
     && prev.liveThought === next.liveThought
     && prev.thinkingMark === next.thinkingMark
     && !!prev.onRegenerate === !!next.onRegenerate
+    && prev.question?.text === next.question?.text
+    && prev.question?.options.join("\n") === next.question?.options.join("\n")
     && prev.continueChat?.session === next.continueChat?.session
     && prev.continueChat?.workspace === next.continueChat?.workspace
     && !!prev.onFork === !!next.onFork
@@ -1069,6 +1082,7 @@ export const MessageBubble = React.memo(function MessageBubble({
   imageFor,
   onRegenerate,
   continueChat,
+  question,
   onFork,
   metricsFallback,
   chatUsageRef,
@@ -1310,13 +1324,23 @@ export const MessageBubble = React.memo(function MessageBubble({
             <TurnStatusInline status={streamStatus} mark={thinkingMark} />
           ) : message.role === "klanker" && message.content ? (
             thinkSplit?.thinking && !thinkSplit.body && thinkSplit.thinkingOpen ? null : (
-              <MarkdownMessage text={thinkSplit ? thinkSplit.body : message.content} isStreaming={streaming} />
+              <MarkdownMessage text={serverText(thinkSplit ? thinkSplit.body : message.content)} isStreaming={streaming} />
             )
           ) : (
             <div className="whitespace-pre-wrap break-words font-sans text-[14px] leading-[1.65]">
-              {message.content || (thinking ? streamStatus || tr("Thinking…") : "")}
+              {serverText(message.content) || (thinking ? streamStatus || tr("Thinking…") : "")}
             </div>
           )}
+          {question?.options.length ? (
+            <div className="mt-2 flex flex-wrap gap-2" data-testid="question-options">
+              {question.options.map((option) => (
+                <button key={option} type="button" className="flex min-h-8 items-center rounded-md border border-strong bg-elevated px-3 text-[11px] text-ink-primary hover:bg-hover [@media(hover:none)]:min-h-11"
+                  onClick={() => window.dispatchEvent(new CustomEvent<string>("klanker:openui-action", { detail: option }))}>
+                  {optionLabel(option, question.text)}
+                </button>
+              ))}
+            </div>
+          ) : null}
           {message.interrupted ? (
             <InterruptedNote instance={instance} message={message} chat={continueChat} />
           ) : null}

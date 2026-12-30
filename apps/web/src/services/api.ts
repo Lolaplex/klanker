@@ -2129,8 +2129,11 @@ export const api = {
       );
       // The home chat has its own place: the Overview.
       return (r.sessions || []).map(mapSessionListRow).filter((row) => !row.id.startsWith("ses_home_"));
-    } catch {
-      return [];
+    } catch (e) {
+      // Only "not there" means no chats. A server that is starting or away
+      // must not leave an empty list behind.
+      if (e instanceof Error && /^404\b/.test(e.message)) return [];
+      throw e;
     }
   },
 

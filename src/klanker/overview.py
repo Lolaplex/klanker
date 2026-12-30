@@ -471,6 +471,10 @@ def _result_cards(ws, sessions: dict[str, dict], active: set[tuple[str, str]], w
     cards = []
     for _stamp, session, meta, last_active in candidates[:3]:
         text = _plain(meta.get("last_message"))
+        if text.endswith("[interrupted]"):
+            text = text.removesuffix("[interrupted]").rstrip()
+            if not text:
+                continue
         bits = _result_bits(ws, session, last_active, text)
         title = str(meta.get("title") or text or "Chat")
         card = {

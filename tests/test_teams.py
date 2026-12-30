@@ -234,6 +234,23 @@ def test_go_on_starts_counting_again(host, ws):
     assert "Shall it go on" not in orders[0]["text"]
 
 
+def test_enough_lets_the_lead_close_and_nobody_speaks_after(host, ws):
+    _team(ws, limit=2)
+    session = _start_team_chat(host, ws)
+    _msg(ws, session, "assistant", "@Ben please look", 1, persona="ada")
+    teams.after_turn(host, ws, session, "done")
+    _take_orders(ws)
+    _msg(ws, session, "user", "Enough", None)
+    _msg(ws, session, "assistant", "Here it is. @Ben thank you", None, persona="ada")
+    teams.after_turn(host, ws, session, "done")
+    assert _orders(ws) == []
+    # A restart in between is not a new word of the person.
+    _msg(ws, session, "user", "[resume] Klanker restarted while you were working on this.", None)
+    _msg(ws, session, "assistant", "The result. @Ben thank you", None, persona="ada")
+    teams.after_turn(host, ws, session, "done")
+    assert _orders(ws) == []
+
+
 def test_a_failure_stops_the_team(host, ws):
     session = _start_team_chat(host, ws)
     _msg(ws, session, "assistant", "broken", 1, persona="ada",

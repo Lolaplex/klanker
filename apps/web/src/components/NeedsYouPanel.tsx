@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { t as tr } from "../i18n";
+import { optionLabel, serverText } from "../serverText";
 import { Inbox, Check, X, Clock, MessageSquare } from "lucide-react";
 import type { KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
@@ -140,7 +141,7 @@ export function NeedsYouQueue({ queue, onOpenChat }: {
               disabled={disabled}
               onClick={() => sendReply(item, option)}
             >
-              {option}
+              {optionLabel(option, item.text)}
             </QueueButton>
           ))}
           <QueueButton testid={`needsyou-answer-${item.id}`} disabled={disabled} onClick={() => setReplyFor(item.id)}>
@@ -240,7 +241,7 @@ export function NeedsYouQueue({ queue, onOpenChat }: {
               <span className="text-[9px] text-ink-dim">{relTime(item.created_at)}</span>
             </div>
             {item.text && (
-              <div className="mt-1 line-clamp-3 text-[10px] text-ink-secondary" data-testid={`needsyou-text-${item.id}`}>{item.text}</div>
+              <div className="mt-1 line-clamp-3 text-[10px] text-ink-secondary" data-testid={`needsyou-text-${item.id}`}>{serverText(item.text)}</div>
             )}
             {item.recommended_action && (
               <div className="mt-1 text-[10px] text-ink-secondary">{item.recommended_action}</div>

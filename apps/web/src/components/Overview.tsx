@@ -13,10 +13,12 @@ import type {
   OverviewWaitingCard,
   OverviewWorkCard,
   OverviewWorkspace,
+  StartPick,
 } from "../services/overviewApi";
 import { FINISHED, gridRows, orderCards } from "../overview";
 import { isSessionUnread } from "../readState";
 import { t as tr, useI18n } from "../i18n";
+import { optionLabel, serverText } from "../serverText";
 import "./overview.css";
 import type { MainClientProfile } from "../mainClient";
 import type { SpecialistScope } from "../services/api";
@@ -43,6 +45,7 @@ export interface OverviewProps {
   onEditAgent?: (id: string, scope?: SpecialistScope) => void;
   onNewAgent?: () => void;
   onOpenTeam?: (ws: string, session: string, lead: string) => void;
+  startPick?: StartPick;
 }
 
 function relTime(iso: string): string {
@@ -97,12 +100,14 @@ function WaitingActions({ card, onAction }: {
     setReplyOpen(false);
     setReplyText("");
   };
-  const btn = (label: string, action: () => void, primary = false, testid = "") => (
+  const btn = (label: string, action: () => void, primary = false, testid = "", name = "") => (
     <button
       key={`${label}-${testid}`}
       type="button"
       data-testid={testid || undefined}
-      className={`ov-btn${primary ? " ov-btn-primary" : ""}`}
+      aria-label={name || undefined}
+      title={name || undefined}
+      className={`ov-btn${primary ? " ov-btn-primary" : ""}${name ? " ov-btn-icon" : ""}`}
       onClick={(event) => {
         stop(event);
         action();
@@ -135,9 +140,9 @@ function WaitingActions({ card, onAction }: {
     const options = Array.isArray(item.options) ? item.options.filter((option) => option.trim()) : [];
     return (
       <div className="ov-foot">
-        {options.map((option) => btn(option, () => send(option), true, `overview-needsyou-reply-${item.id}`))}
-        {btn(t("Answer"), () => setReplyOpen(true), false, `overview-needsyou-answer-${item.id}`)}
-        {btn(t("Dismiss"), () => void onAction(item, "dismiss"), false, `overview-needsyou-dismiss-${item.id}`)}
+        {options.map((option) => btn(optionLabel(option, item.text), () => send(option), true, `overview-needsyou-reply-${item.id}`))}
+        {options.length ? btn("…", () => setReplyOpen(true), false, `overview-needsyou-answer-${item.id}`, t("Answer")) : btn(t("Answer"), () => setReplyOpen(true), true, `overview-needsyou-answer-${item.id}`)}
+        {btn("×", () => void onAction(item, "dismiss"), false, `overview-needsyou-dismiss-${item.id}`, t("Dismiss"))}
       </div>
     );
   }
@@ -230,8 +235,8 @@ function LaterRows({ ws, card, all, onStart, onRemove, instance }: {
           <span>{item.title}</span>
           <AssigneeBadge instance={instance} who={item.who} className="border-white/20 text-white/70" />
           <span className="ov-later-actions">
-            <button type="button" className="ov-mini-btn" data-testid={`overview-later-start-${item.id}`} onClick={(event) => { stop(event); void onStart(ws, item.id); }}>▷</button>
-            {all ? <button type="button" className="ov-mini-btn" data-testid={`overview-later-remove-${item.id}`} onClick={(event) => { stop(event); void onRemove(ws, item.id); }}>×</button> : null}
+            <button type="button" className="ov-mini-btn" aria-label={`${tr("Start")}: ${item.title}`} data-testid={`overview-later-start-${item.id}`} onClick={(event) => { stop(event); void onStart(ws, item.id); }}>▷</button>
+            {all ? <button type="button" className="ov-mini-btn" aria-label={`${tr("Delete")}: ${item.title}`} data-testid={`overview-later-remove-${item.id}`} onClick={(event) => { stop(event); void onRemove(ws, item.id); }}>×</button> : null}
           </span>
         </div>
       ))}
@@ -264,7 +269,7 @@ function CardBody({ ws, card, deck, goalEdit, props }: {
     return (
       <>
         <div className="ov-title">{item.title || card.title}</div>
-        {item.text ? <div className="ov-sub">{item.text}</div> : null}
+        {item.text ? <div className="ov-sub">{serverText(item.text)}</div> : null}
         <WaitingActions card={card} onAction={props.onNeedsYouAction} />
       </>
     );
@@ -507,6 +512,7 @@ function OpenWorkspace({ ws, row, cards, props }: {
           onEditAgent={props.onEditAgent}
           onNewAgent={props.onNewAgent}
           onOpenTeam={props.onOpenTeam}
+          startPick={props.startPick}
         />
       </Suspense>
     </div>

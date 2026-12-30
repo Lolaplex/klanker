@@ -132,6 +132,15 @@ def test_later_http_start_orders_chat_and_links_thread(ws, conn, authed):
     assert len(list((ws.relay_state / "orders").glob("*.json"))) == 1
 
 
+def test_a_task_started_by_hand_takes_the_model_picked_in_the_chat_bar(ws, conn, authed):
+    mission_id = _mission(conn, "start me")
+    h = call(H(f"/v1/later/{mission_id}/start", body={"provider": "p1", "model": "m1", "user_id": "x"}), "POST")
+    assert h.error is None, h.error
+    order = json.loads(next((ws.relay_state / "orders").glob("*.json")).read_text("utf-8"))
+    assert (order["provider"], order["model"]) == ("p1", "m1")
+    assert order.get("user_id") != "x"
+
+
 def test_later_http_requires_operator_edge(ws, monkeypatch):
     import agents_relay.http_adapter as ha
 

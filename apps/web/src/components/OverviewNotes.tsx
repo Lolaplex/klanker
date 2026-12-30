@@ -52,7 +52,7 @@ export function latestAnswer(messages: ChatMessage[]): string {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
     if (message.role !== "klanker" || message.routeCard || !message.content?.trim()) continue;
-    return message.content.trim();
+    return message.content.replace(/\*\*|`+/g, "").trim();
   }
   return "";
 }

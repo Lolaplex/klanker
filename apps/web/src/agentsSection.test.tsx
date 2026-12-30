@@ -279,6 +279,7 @@ test("team cards show member faces, create validates membership, and start posts
       agents={[qa, writer]}
       teams={[{ id: "reviewers", name: "Reviewers", role: "specialist", system_append: "Review together", team: { members: ["qa", "writer"], lead: "qa", limit: 12 }, scope: "workspace" }]}
       onOpenTeam={(ws, session, lead) => opened.push(`${ws}:${session}:${lead}`)}
+      startPick={{ provider: "p1", model: "m1" }}
     />,
   );
   try {
@@ -291,7 +292,7 @@ test("team cards show member faces, create validates membership, and start posts
     await click(document.querySelector('[data-testid="team-task-send"]')!);
     await until(() => calls.find((call) => call.url === "https://relay.example/v1/teams/reviewers/start"), "the team start POST");
     const start = calls.find((call) => call.url === "https://relay.example/v1/teams/reviewers/start")!;
-    assert.deepEqual(JSON.parse(String(start.init?.body)), { workspace: "alpha", text: "Check the release" });
+    assert.deepEqual(JSON.parse(String(start.init?.body)), { workspace: "alpha", text: "Check the release", provider: "p1", model: "m1" });
     assert.deepEqual(opened, ["alpha:ses-team:qa"]);
 
     await click(document.querySelector('[data-testid="new-team-btn"]')!);

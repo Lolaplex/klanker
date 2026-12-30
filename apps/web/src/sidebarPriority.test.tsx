@@ -254,4 +254,36 @@ describe("sidebar active-workspace priority", () => {
     }
   });
 
+
+  it("asks again for the chats of a server that is still starting", async () => {
+    let asked = 0;
+    const fetchStub = installFetch((url) => {
+      if (url.pathname === "/v1/workspaces") return json({ workspaces: workspaceRows() });
+      if (url.pathname === "/v1/personas") return json({ personas: [{ id: "default", name: "Agent" }] });
+      if (url.pathname === "/v1/workspaces/beta/personas/default/sessions") {
+        asked += 1;
+        return asked === 1 ? json({ ok: false, status: "warming" }, 503) : json({ sessions: [{ id: "ses_b", title: "beta chat" }] });
+      }
+      if (url.pathname.endsWith("/sessions")) return json({ sessions: [] });
+      return json({ ok: true });
+    });
+    let tree = null as unknown as ReturnType<typeof useSidebarTree>;
+    function Probe() {
+      const [sel, setSel] = useState("alpha");
+      tree = useSidebarTree(hookArgs(sel, setSel));
+      return null;
+    }
+    const r = await renderInDom(<Probe />);
+    try {
+      await flush(20);
+      await act(async () => tree.expandWs("beta"));
+      await flush(50);
+      assert.equal(tree.sessionRowsOf("beta", "default"), undefined, "a failed request must not look like an empty list");
+      await flush(2300);
+      assert.deepEqual(tree.sessionRowsOf("beta", "default")?.map((row) => row.session), ["ses_b"]);
+    } finally {
+      r.unmount();
+      fetchStub.restore();
+    }
+  });
 });

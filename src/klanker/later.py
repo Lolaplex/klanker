@@ -205,6 +205,8 @@ def _start(h: Any, mission_id: str) -> None:
     from .orchestrator_home import home_session_id, home_workspace
     from .ownership import owner_uid
 
+    body = h._read_json()
+    picked = body if isinstance(body, dict) else {}
     host = _host()
     ws, conn, mission = _find_mission(host, mission_id)
     if conn is None:
@@ -232,6 +234,7 @@ def _start(h: Any, mission_id: str) -> None:
             action="create",
             user_id=uid,
             mission_id=mission_id,
+            choice={key: str(picked[key]) for key in ("provider", "model") if picked.get(key)},
         )
         mission_store.add_link(conn, mission_id, kind="thread", ref=session, actor="klanker")
         try:

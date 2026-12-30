@@ -512,6 +512,17 @@ def test_a_card_names_the_agent_its_chat_belongs_to(host, ws, conn, authed):
     assert card["persona"] == "nora"
 
 
+def test_an_answer_that_broke_off_at_once_is_no_result(host, ws, conn, authed):
+    for session, text in (("ses_none", "[interrupted]"), ("ses_half", "half a text\n\n[interrupted]")):
+        project(ws, conn, [
+            line(iso_at(-60), "user", "check it", session=session),
+            line(iso_at(-50), "assistant", text, session=session),
+        ])
+    cards = {c.get("session"): c for w in overview_mod.overview_payload(host)["workspaces"] for c in w["cards"]}
+    assert "ses_none" not in cards
+    assert cards["ses_half"]["text"] == "half a text"
+
+
 def test_a_run_whose_first_message_is_not_stored_yet_is_known(host, ws, conn, authed):
     _entry, journal = activate_run(ws, session="ses_new", run_id="run_new")
     _entry["meta"]["persona"] = "nora"

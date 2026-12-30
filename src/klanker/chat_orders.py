@@ -94,7 +94,7 @@ def build_order(home_ws, home_session: str, *, text: str, session: str, workspac
 
 def queue_chat(home_ws, home_session: str, target_ws, *, text: str, session: str,
                title: str = "", action: str = "create", user_id: str = "",
-               mission_id: str = "") -> dict[str, Any]:
+               mission_id: str = "", choice: dict[str, str] | None = None) -> dict[str, Any]:
     """Queue a chat order and leave only its route card in the home chat."""
     from agents_relay.workspaces import set_session_title
 
@@ -111,6 +111,7 @@ def queue_chat(home_ws, home_session: str, target_ws, *, text: str, session: str
         workspace=str(target_ws.id),
         user_id=user_id,
     )
+    order.update(choice or {})
     if mission_id:
         order["mission_id"] = str(mission_id)
     add(home_ws, order)

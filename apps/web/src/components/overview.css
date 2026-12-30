@@ -219,6 +219,8 @@
   cursor: pointer;
 }
 .ov-btn-primary { background: var(--ov-ink); color: var(--ov-paper); }
+.ov-foot .ov-btn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ov-foot .ov-btn-icon { flex: none; }
 .ov-btn:disabled { opacity: 0.45; cursor: default; }
 .ov-answer-input {
   min-width: 0;

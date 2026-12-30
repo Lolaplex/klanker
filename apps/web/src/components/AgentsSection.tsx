@@ -7,6 +7,7 @@ import { listMissionJobs, type MissionJob } from "../services/missionControl";
 import { specialistRosterKey, swrKey, useSWR } from "../hooks/useSWR";
 import { personaVisibleLabel } from "../firstPersona";
 import type { MainClientProfile } from "../mainClient";
+import type { StartPick } from "../services/overviewApi";
 import type { BlockLook, PersonaPicture } from "../activity/appearance";
 import { PersonaActivityAvatar } from "./PersonaActivityAvatar";
 import { useLongPress } from "../hooks/useLongPress";
@@ -50,6 +51,7 @@ export interface AgentsSectionProps {
   onEditAgent?: (id: string, scope?: SpecialistScope) => void;
   onNewAgent?: () => void;
   onOpenTeam?: (workspace: string, session: string, lead: string) => void;
+  startPick?: StartPick;
 }
 
 function isTeamRow(row: AgentRow): boolean {
@@ -302,6 +304,7 @@ export function AgentsSection({
   onEditAgent,
   onNewAgent,
   onOpenTeam,
+  startPick,
 }: AgentsSectionProps) {
   useI18n();
   const { openMenu } = useContextMenu();
@@ -610,7 +613,7 @@ export function AgentsSection({
     setBusyId(row.id);
     setNote("");
     try {
-      const started = await api.startTeam(instance, row.id, { workspace, text });
+      const started = await api.startTeam(instance, row.id, { workspace, text, ...startPick });
       setStartText("");
       setStartTeamId("");
       onOpenTeam?.(workspace, started.session, row.team?.lead || "");
@@ -619,7 +622,7 @@ export function AgentsSection({
     } finally {
       setBusyId("");
     }
-  }, [instance, startText, busyId, workspace, onOpenTeam]);
+  }, [instance, startText, busyId, workspace, onOpenTeam, startPick]);
 
   return (
     <section className="ov-agents" data-testid="agents-section" aria-label={tr("Agents")}>

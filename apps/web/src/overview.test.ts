@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gridRows, orderCards, type OverviewCard } from "./overview.ts";
+import { allLater, gridRows, orderCards, type OverviewCard } from "./overview.ts";
 
 test("gridRows uses the approved desktop splits for rows of four", () => {
   assert.deepEqual(gridRows(1, 4), [1]);
@@ -62,4 +62,12 @@ test("orderCards puts waiting, fresh results, work, date, goal and later before 
 test("orderCards is stable inside one priority group", () => {
   const cards = [card("work-a", "work"), card("waiting-a", "waiting"), card("work-b", "work"), card("waiting-b", "waiting")];
   assert.deepEqual(orderCards(cards, () => false).map((row) => row.key), ["waiting-a", "waiting-b", "work-a", "work-b"]);
+});
+
+test("a workspace lists only its own later tasks", () => {
+  const card = (key: string) => ({ key, kind: "later", title: "Later", at: "", items: [], count: 1 });
+  const rows = [{ id: "w1", name: "A", cards: [card("a")] }, { id: "w2", name: "B", cards: [card("b")] }];
+  const items = [{ id: "1", title: "one", workspace: "w1" }, { id: "2", title: "two", workspace: "w2" }, { id: "3", title: "three", workspace: "w1" }];
+  const ids = allLater(rows as never, items).map((ws) => ws.cards.map((entry) => (entry as unknown as { items: { id: string }[] }).items.map((item) => item.id)));
+  assert.deepEqual(ids, [[["1", "3"]], [["2"]]]);
 });

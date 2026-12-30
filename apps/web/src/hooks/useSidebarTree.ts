@@ -545,9 +545,13 @@ export function useSidebarTree(args: {
   }, [instId, status?.state, sseHealthy]);
 
   const sessionSubscriptions = useRef(new Map<string, () => void>());
+  const sessionRetryTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const subs = sessionSubscriptions.current;
+    const retries = sessionRetryTimers.current;
     return () => {
+      for (const timer of retries) clearTimeout(timer);
+      retries.clear();
       for (const off of subs.values()) off();
       subs.clear();
     };
@@ -618,7 +622,7 @@ export function useSidebarTree(args: {
     }
   };
 
-  const expandPersona = (ws: string, persona: string): Promise<void> => {
+  const expandPersona = (ws: string, persona: string, attempt = 0): Promise<void> => {
     const inst = activeInstance;
     if (!inst) return Promise.resolve();
     const key = `${ws} ${persona}`;
@@ -635,7 +639,15 @@ export function useSidebarTree(args: {
     if (trackInitialLoad) beginInitialSessionLoad(key);
     return fetchSWR(cacheKey, () => api.listSessions(inst, ws, persona), { ttlMs: 15_000, persist: "local" })
       .then((rows) => applySessionList(ws, persona, rows))
-      .catch(() => setServerSessions((prev) => (prev[key] ? prev : { ...prev, [key]: [] })))
+      .catch(() => {
+        // Unknown is not empty: ask again, for example while the server starts.
+        if (attempt >= 5) return;
+        const timer = setTimeout(() => {
+          sessionRetryTimers.current.delete(timer);
+          void expandPersona(ws, persona, attempt + 1);
+        }, 2000 * (attempt + 1));
+        sessionRetryTimers.current.add(timer);
+      })
       .finally(() => {
         if (trackInitialLoad) endInitialSessionLoad(key);
       });

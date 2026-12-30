@@ -165,7 +165,7 @@ import {
   personaVisibleLabel,
   type PersonaNameTarget,
 } from "./firstPersona";
-import { buildDiagnosticBundleJson, chatToMarkdown, copyText, exportStem, saveTextWithDialog } from "./chatExport";
+import { copyText } from "./lib/clipboard";
 import { forkSession } from "./services/workbenchApi";
 import { fetchSWR, invalidateSWR, invalidateSWRDomain, peekSWR, swrKey, useSWR, wireSwrInvalidations, writeSWR } from "./services/swrCache";
 import { providerRowsKey, sessionListKey } from "./services/sessionCache";
@@ -177,6 +177,7 @@ import {
 } from "./services/turnMode";
 import { isSessionUnread, markSessionRead, sessionReadKey } from "./readState";
 import { newestSession } from "./sidebarTime";
+import { allLater } from "./overview";
 import { readStartView } from "./startView";
 import { loadWorkspaceOrder, resolveWorkspaceOrder } from "./lib/workspaceOrder";
 import {
@@ -187,6 +188,7 @@ import {
   setWorkspaceGoal,
   startLater,
   type OverviewWorkspace,
+  type StartPick,
 } from "./services/overviewApi";
 import { readThemePreference, resolveMode, setThemePreference } from "./theme";
 import {
@@ -692,10 +694,7 @@ export function App() {
       if (needsLaterRows) {
         try {
           const items = await listLater(activeInstance);
-          rows = rows.map((ws) => ({
-            ...ws,
-            cards: ws.cards.map((card) => card.kind === "later" ? { ...card, items } : card),
-          }));
+          rows = allLater(rows, items);
         } catch {
           /* old relays without /v1/later keep their card payload */
         }
@@ -766,10 +765,11 @@ export function App() {
     await needsYouQueue.act(...args);
     void refreshOverview();
   };
+  const startPickRef = useRef<StartPick>({});
   const handleOverviewLaterStart = async (_ws: string, id: string) => {
     if (!activeInstance) return;
     try {
-      const started = await startLater(activeInstance, id);
+      const started = await startLater(activeInstance, id, startPickRef.current);
       void refreshOverview();
       if (started.workspace && started.session) openOverviewChat(started.workspace, started.session);
     } catch (e) {
@@ -1100,6 +1100,11 @@ export function App() {
     }
     return known ? [...rows.values()] : undefined;
   };
+  const waitingItem = needsYouQueue.openItems.find((item) => item.type === "question" && item.workspace === selWs && item.session === openChat?.session);
+  const openQuestion = useMemo(
+    () => (waitingItem ? { text: waitingItem.text || "", options: (waitingItem.options || []).filter((option) => option.trim()) } : undefined),
+    [waitingItem]
+  );
   const railSessions = effectiveSelWs ? railRowsOf(effectiveSelWs) ?? [] : [];
 
   const sessionsByWorkspace = useMemo(() => {
@@ -1804,7 +1809,10 @@ export function App() {
         else newChat(ws, persona);
         onSelected?.();
       })
-      .catch(() => onSelected?.());
+      .catch(() => {
+        if (selWsRef.current === ws && selPersonaRef.current === persona) newChat(ws, persona);
+        onSelected?.();
+      });
   };
 
   const openRoutedSession = (sessionId: string, _missionId = "", _missionTitle = "", workspace = "", specialist = "") => {
@@ -2207,6 +2215,10 @@ export function App() {
     : resolvedDisplayedPick.provider
       ? { provider: resolvedDisplayedPick.provider, model: resolvedDisplayedPick.model, options: storedDisplayedPick?.options }
       : storedDisplayedPick;
+  // Another device has its own providers; there its own default counts.
+  startPickRef.current = chatProviderScope.kind !== "remote" && displayedChatPick?.provider
+    ? { provider: displayedChatPick.provider, ...(displayedChatPick.model ? { model: displayedChatPick.model } : {}) }
+    : {};
 
   const handleExecutionOptionsChange = useCallback((patch: Partial<NonNullable<ChatPick["options"]>>) => {
     const stored = chatPicksRef.current[pickKey];
@@ -2826,22 +2838,23 @@ export function App() {
   }, []);
 
   const deliverChatExport = useCallback((fmt: "md" | "diagnostic", stem: string, text: string, action: "download" | "copy") => {
+    const save: typeof import("./chatExport").saveTextWithDialog = async (...args) => (await import("./chatExport")).saveTextWithDialog(...args);
     if (action === "copy") {
       void copyText(text).then((ok) => pushToast(ok ? "copied chat as Markdown" : "copy failed", ok ? "success" : "error"));
       return;
     }
     if (fmt === "md") {
-      void saveTextWithDialog(`${stem}.md`, text, "text/markdown", { filterName: "Markdown", extension: "md" }).then((outcome) => {
+      void save(`${stem}.md`, text, "text/markdown", { filterName: "Markdown", extension: "md" }).then((outcome) => {
         if (outcome !== "cancelled") pushToast("saved chat (.md)", "success");
       });
       return;
     }
-    void saveTextWithDialog(`${stem}-diagnostics.json`, text, "application/json", { filterName: "JSON", extension: "json" }).then((outcome) => {
+    void save(`${stem}-diagnostics.json`, text, "application/json", { filterName: "JSON", extension: "json" }).then((outcome) => {
       if (outcome !== "cancelled") pushToast("saved diagnostic bundle (.json)", "success");
     });
   }, [pushToast]);
 
-  const exportOpenChat = useCallback((fmt: "md" | "diagnostic", action: "download" | "copy" = "download") => {
+  const exportOpenChat = useCallback(async (fmt: "md" | "diagnostic", action: "download" | "copy" = "download") => {
     if (fmt === "md" && !messages.length) {
       pushToast("nothing to export yet", "info");
       return;
@@ -2849,6 +2862,7 @@ export function App() {
     const speaker = personaVisibleLabel(tree.personasOf(selWs)?.find((p) => p.id === selPersona), selPersona) || activeInstance?.name || "klanker";
     const session = `${effectiveSelWs} · ${selPersona || "default"} · ${openChat?.session || "new"}`;
     const doc = { agent: activeInstance?.name || "klanker", speaker, session, messages };
+    const { buildDiagnosticBundleJson, chatToMarkdown, exportStem } = await import("./chatExport");
     const stem = exportStem(session || "chat");
     const sessionId = openChat?.session || "";
     if (fmt === "md") {
@@ -3804,6 +3818,7 @@ export function App() {
                     onInput={setOpenChatInput}
                     onSendMessage={handleSendMessage}
                     onStop={handleStop}
+                    openQuestion={openQuestion}
                     orchestratorSurface={showOverviewSurface ? (
                       <Suspense fallback={null}>
                         <Overview
@@ -3823,6 +3838,7 @@ export function App() {
                           onEditAgent={(id, scope) => setPersonaEditor({ ws: overviewOpenWorkspace || effectiveSelWs, persona: id, specialistScope: scope })}
                           onNewAgent={() => openPersonaNameStep(overviewOpenWorkspace || effectiveSelWs)}
                           onOpenTeam={openOverviewChat}
+                          startPick={startPickRef.current}
                         />
                       </Suspense>
                     ) : undefined}
@@ -4095,11 +4111,12 @@ export function App() {
             initialTab={addWorkspace}
             onClose={() => setAddWorkspace(null)}
             onCreated={(wsId) => {
-              setSelWs(wsId);
+              newChatFromOverview(wsId);
               void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
             }}
             onJoined={(ws) => {
-              if (ws) setSelWs(ws);
+              // Goal and tasks of the other person are there already.
+              if (ws) openWorkspaceInOverview(ws);
               void api.listWorkspaces(activeInstance).then(tree.setWorkspaces).catch(() => {});
             }}
           />
