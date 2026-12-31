@@ -3661,6 +3661,59 @@ export function App() {
     onOpenSync: () => openSettings("devices"),
   };
 
+  const attentionSurfaceProps = activeInstance ? {
+    instance: activeInstance,
+    queue: needsYouQueue,
+    onOpenChat: openOverviewChat,
+    items: notifications.items,
+    unreadCount: notifications.unreadCount,
+    loading: notifications.loading,
+    error: notifications.error,
+    onMarkRead: (id: string, read?: boolean) => notifications.markRead(id, read),
+    onDismiss: (id: string) => notifications.dismiss(id),
+    onMarkAllRead: () => notifications.markAllRead(),
+    onRefresh: () => notifications.refresh(),
+    onOpenSettings: () => {
+      setAttentionPageOpen(false);
+      openSettings("notifications");
+    },
+    onNavigate: openNotificationTarget,
+  } : null;
+
+  const chatEmptyNode = (() => {
+    const rawWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\\/]+$/, "");
+    const isInternalScratchWorkdir = /(?:^|[\\/])workspaces[\\/][^\\/]+[\\/]work$/i.test(rawWorkdir);
+    const explicitWorkdir = rawWorkdir && !isInternalScratchWorkdir ? rawWorkdir : "";
+    return (
+      <Suspense fallback={null}>
+        <OnboardingEmpty
+          loading={tree.workspacesLoading}
+          workspace={shownWorkspaceLabel}
+          persona={mainClient.name || personaLabel || selPersona}
+          personaRole={selectedPersonaRow?.role || ""}
+          avatar={mainClientMark(56, "sidebar")}
+          hasWorkspace={Boolean(selWs)}
+          hasPersona={Boolean(selPersona)}
+          hasRepo={Boolean(
+            explicitWorkdir ||
+            (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
+            (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
+          )}
+          pendingApprovals={approvals.pendingCount}
+          openHandoffs={selectedPersonaRow?.unread ?? 0}
+          onPrompt={(text) => {
+            setOpenChatInput(text);
+            window.dispatchEvent(new Event("klanker:focus-composer"));
+          }}
+          onNewWorkspace={() => tree.workspaces.length === 0 && setAddWorkspace("create")}
+          onOpenInbox={() => {
+            if (!selWs) return;
+            openWorkspacePanel(selWs, "inbox");
+          }}
+        />
+      </Suspense>
+    );
+  })();
 
   return (
     <ActivityProvider value={activityEnv}>
@@ -3755,24 +3808,12 @@ export function App() {
           ) : null : undefined}
           pendingApprovals={approvals.pendingCount}
           personaMark={headerMark}
-          notificationCenter={activeInstance ? (
+          notificationCenter={attentionSurfaceProps ? (
             <Suspense fallback={null}>
               <AttentionCenter
-                instance={activeInstance}
-                queue={needsYouQueue}
-                onOpenChat={openOverviewChat}
+                {...attentionSurfaceProps}
                 onOpenMobilePage={() => setAttentionPageOpen((open) => !open)}
                 mobilePageOpen={attentionPageOpen}
-                items={notifications.items}
-                unreadCount={notifications.unreadCount}
-                loading={notifications.loading}
-                error={notifications.error}
-                onMarkRead={(id, read) => notifications.markRead(id, read)}
-                onDismiss={(id) => notifications.dismiss(id)}
-                onMarkAllRead={() => notifications.markAllRead()}
-                onRefresh={() => notifications.refresh()}
-                onOpenSettings={() => openSettings("notifications")}
-                onNavigate={openNotificationTarget}
               />
             </Suspense>
           ) : undefined}
@@ -3875,26 +3916,13 @@ export function App() {
                         </button>
                       </div>
                       <Suspense fallback={null}>
-                        <AttentionCenterContent
-                          instance={activeInstance}
-                          queue={needsYouQueue}
-                          onOpenChat={openOverviewChat}
-                          close={() => setAttentionPageOpen(false)}
-                          fullHeight
-                          items={notifications.items}
-                          unreadCount={notifications.unreadCount}
-                          loading={notifications.loading}
-                          error={notifications.error}
-                          onMarkRead={(id, read) => notifications.markRead(id, read)}
-                          onDismiss={(id) => notifications.dismiss(id)}
-                          onMarkAllRead={() => notifications.markAllRead()}
-                          onRefresh={() => notifications.refresh()}
-                          onOpenSettings={() => {
-                            setAttentionPageOpen(false);
-                            openSettings("notifications");
-                          }}
-                          onNavigate={openNotificationTarget}
-                        />
+                        {attentionSurfaceProps ? (
+                          <AttentionCenterContent
+                            {...attentionSurfaceProps}
+                            close={() => setAttentionPageOpen(false)}
+                            fullHeight
+                          />
+                        ) : null}
                       </Suspense>
                     </section>
                   ) : plugins.host && activePlugin && pluginTabMeta ? (
@@ -3981,6 +4009,7 @@ export function App() {
                           onNewAgent={() => openPersonaNameStep(overviewOpenWorkspace || effectiveSelWs)}
                           onOpenTeam={openOverviewChat}
                           startPick={startPickRef.current}
+                          emptyFallback={chatEmptyNode}
                         />
                       </Suspense>
                     ) : undefined}
@@ -4077,40 +4106,7 @@ export function App() {
                     onCancelDelegation={cancelDelegationTarget}
                     onApproveDelegation={approveDelegationTarget}
                     onReplyDelegation={replyDelegationTarget}
-                    emptyState={(() => {
-                      const rawWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\\/]+$/, "");
-                      const isInternalScratchWorkdir = /(?:^|[\\/])workspaces[\\/][^\\/]+[\\/]work$/i.test(rawWorkdir);
-                      const explicitWorkdir = rawWorkdir && !isInternalScratchWorkdir ? rawWorkdir : "";
-                      return (
-                        <Suspense fallback={null}>
-                        <OnboardingEmpty
-                          loading={tree.workspacesLoading}
-                          workspace={shownWorkspaceLabel}
-                          persona={mainClient.name || personaLabel || selPersona}
-                          personaRole={selectedPersonaRow?.role || ""}
-                          avatar={mainClientMark(56, "sidebar")}
-                          hasWorkspace={Boolean(selWs)}
-                          hasPersona={Boolean(selPersona)}
-                          hasRepo={Boolean(
-                            explicitWorkdir ||
-                            (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
-                            (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
-                          )}
-                          pendingApprovals={approvals.pendingCount}
-                          openHandoffs={selectedPersonaRow?.unread ?? 0}
-                          onPrompt={(text) => {
-                            setOpenChatInput(text);
-                            window.dispatchEvent(new Event("klanker:focus-composer"));
-                          }}
-                          onNewWorkspace={() => tree.workspaces.length === 0 && setAddWorkspace("create")}
-                          onOpenInbox={() => {
-                            if (!selWs) return;
-                            openWorkspacePanel(selWs, "inbox");
-                          }}
-                        />
-                        </Suspense>
-                      );
-                    })()}
+                    emptyState={chatEmptyNode}
                     approvalQueue={{ index: 1, total: approvals.pendingCount }}
                     approvalRows={approvals.pendingRows}
                     pending={approvals.pending}

@@ -815,8 +815,6 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "Remove": "Entfernen",
   "Remove from bar": "Aus Leiste nehmen",
   "Attention": "Mitteilungen",
-  "Open tasks, approvals, and replies from your workspaces show up here.": "Offene Aufgaben, Freigaben und Antworten aus deinen Workspaces erscheinen hier.",
-  "Start a new chat or type below.": "Starte einen neuen Chat oder schreib unten.",
   "Build your own apps and extensions for Klanker": "Baue eigene Apps und Erweiterungen für Klanker",
   "Comes with Klanker": "Kommt mit Klanker",
   "Self-made": "Selbst gebaut",

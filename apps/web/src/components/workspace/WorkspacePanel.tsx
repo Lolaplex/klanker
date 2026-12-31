@@ -180,6 +180,41 @@ export function WorkspacePanel({
     };
   }, []);
 
+  const renderWorkspaceList = (onDone: () => void, touch = false) => (
+    <div className={touch ? "h-full overflow-y-auto overscroll-y-contain py-1" : "py-1"} role="list" data-testid={touch ? "workspace-panel-picker-page" : undefined}>
+      {workspaces.map((w) => (
+        <button
+          key={w.id}
+          type="button"
+          role="listitem"
+          data-testid={`workspace-panel-pick-${w.id}`}
+          onClick={() => {
+            onDone();
+            onSelectWorkspace?.(w.id);
+          }}
+          className={touch ? `${pickRow} min-h-11` : pickRow}
+        >
+          <Check className={`h-3.5 w-3.5 shrink-0 ${w.id === workspace ? "text-ink-primary" : "opacity-0"}`} />
+          <span className="min-w-0 flex-1 truncate">{w.label || w.id}</span>
+          {w.id === activeWorkspaceId ? <span className="shrink-0 text-[10px] text-ink-muted">{tr("this chat")}</span> : null}
+        </button>
+      ))}
+      <div className="my-1 border-t border-subtle" />
+      {onNewWorkspace ? (
+        <button type="button" onClick={() => { onDone(); onNewWorkspace(); }} className={touch ? `${pickRow} min-h-11` : pickRow}>
+          <Plus className="h-3.5 w-3.5 shrink-0" />
+          {tr("New workspace")}
+        </button>
+      ) : null}
+      {onJoinWorkspace ? (
+        <button type="button" onClick={() => { onDone(); onJoinWorkspace(); }} className={touch ? `${pickRow} min-h-11` : pickRow}>
+          <UserPlus className="h-3.5 w-3.5 shrink-0" />
+          {tr("Join workspace")}
+        </button>
+      ) : null}
+    </div>
+  );
+
   // Width caps track the viewport so an enlarged rail plus the left sidebar
   // can never push the chat column (or this rail's own close button) off the
   // 800px-min window.
@@ -243,20 +278,7 @@ export function WorkspacePanel({
                 </button>
               }
             >
-              {({ close }) => (
-                <div className="py-1" role="list">
-                  {workspaces.map((w) => (
-                    <button key={w.id} type="button" role="listitem" data-testid={`workspace-panel-pick-${w.id}`} onClick={() => { close(); onSelectWorkspace?.(w.id); }} className={pickRow}>
-                      <Check className={`h-3.5 w-3.5 shrink-0 ${w.id === workspace ? "text-ink-primary" : "opacity-0"}`} />
-                      <span className="min-w-0 flex-1 truncate">{w.label || w.id}</span>
-                      {w.id === activeWorkspaceId ? <span className="shrink-0 text-[10px] text-ink-muted">{tr("this chat")}</span> : null}
-                    </button>
-                  ))}
-                  <div className="my-1 border-t border-subtle" />
-                  {onNewWorkspace ? <button type="button" onClick={() => { close(); onNewWorkspace(); }} className={pickRow}><Plus className="h-3.5 w-3.5 shrink-0" />{tr("New workspace")}</button> : null}
-                  {onJoinWorkspace ? <button type="button" onClick={() => { close(); onJoinWorkspace(); }} className={pickRow}><UserPlus className="h-3.5 w-3.5 shrink-0" />{tr("Join workspace")}</button> : null}
-                </div>
-              )}
+              {({ close }) => renderWorkspaceList(close, false)}
             </AdaptivePopover>
             )
           ) : (
@@ -278,18 +300,7 @@ export function WorkspacePanel({
       ) : null}
       <div key={`${instance.id}:${workspace}`} className="min-h-0 flex-1 overflow-hidden">
         {tab === "workspaces" ? (
-          <div className="h-full overflow-y-auto overscroll-y-contain py-1" role="list" data-testid="workspace-panel-picker-page">
-            {workspaces.map((w) => (
-              <button key={w.id} type="button" role="listitem" data-testid={`workspace-panel-pick-${w.id}`} onClick={() => { onSelectWorkspace?.(w.id); setTab("overview"); }} className={`${pickRow} min-h-11`}>
-                <Check className={`h-3.5 w-3.5 shrink-0 ${w.id === workspace ? "text-ink-primary" : "opacity-0"}`} />
-                <span className="min-w-0 flex-1 truncate">{w.label || w.id}</span>
-                {w.id === activeWorkspaceId ? <span className="shrink-0 text-[10px] text-ink-muted">{tr("this chat")}</span> : null}
-              </button>
-            ))}
-            <div className="my-1 border-t border-subtle" />
-            {onNewWorkspace ? <button type="button" onClick={() => { setTab("overview"); onNewWorkspace(); }} className={`${pickRow} min-h-11`}><Plus className="h-3.5 w-3.5 shrink-0" />{tr("New workspace")}</button> : null}
-            {onJoinWorkspace ? <button type="button" onClick={() => { setTab("overview"); onJoinWorkspace(); }} className={`${pickRow} min-h-11`}><UserPlus className="h-3.5 w-3.5 shrink-0" />{tr("Join workspace")}</button> : null}
-          </div>
+          renderWorkspaceList(() => setPickingWorkspace(false), true)
         ) : null}
         {tab === "overview" ? (
           <WorkspaceOverview instance={instance} workspace={row} hosts={hosts} session={session} unread={unread} onOpen={setTab} />

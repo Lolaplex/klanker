@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Fresh installs now start with zero plugins added; the Plugins page shows an Added section first (empty until you add one) and a separate Plugin Pool below, with compact `+` and pin icon buttons.
 - On phones, Attention (Action Required, Activity, Planned) and Workspaces open as full-screen views instead of variable-height bottom sheets, while Chat Export stays a compact sheet. Editing Planned entries scrolls into view above the iOS keyboard and hides the bottom tab bar while typing.
-- Overview now uses the same unified chat bar height and bottom spacing above the mobile footer as normal chats, and its empty state sits in a clean anchored card with quick workspace links.
+- Overview now uses the same unified chat bar height and bottom spacing above the mobile footer as normal chats, and reuses the standard empty chat canvas when nothing is open.
 - Clicking cards on Overview (including Answers, routines, and webhook alerts) opens the matching conversation instead of an empty draft.
 - Team cards and summaries now show singular `"1 message"` / `"1 Nachricht"` when there is one message.
 - Error responses (`4xx`/`5xx`) from ABI routes carry `Cache-Control: no-store` and `Cloudflare-CDN-Cache-Control: no-store`, and the service worker fetches new-build assets with `cache: "no-store"`.

@@ -288,16 +288,16 @@ test("a hidden stack stays away after a reload, says when it waits, and comes ba
   }
 });
 
-test("the empty overview anchors quick workspace pills that open the workspace", async () => {
+test("the empty overview renders the shared empty chat fallback when supplied", async () => {
   localStorage.removeItem(HIDDEN_STACKS_STORAGE_KEY);
-  const opened: (string | null)[] = [];
-  const view = await render(<Overview {...props({ onOpenWorkspace: (id) => opened.push(id) })} />);
+  const view = await render(
+    <Overview {...props({ emptyFallback: <div data-testid="shared-empty-canvas">Klanker canvas</div> })} />
+  );
   try {
-    const panel = view.host.querySelector('[data-testid="overview-nothing-open"]');
-    assert.ok(panel, "the empty panel is missing");
-    assert.ok(panel.textContent?.includes("Nothing open"));
-    await click(view.host.querySelector('[data-testid="overview-empty-ws-ws-one"]')!);
-    assert.deepEqual(opened, ["ws-one"]);
+    const slot = view.host.querySelector('[data-testid="overview-nothing-open"]');
+    assert.ok(slot, "empty overview slot is missing");
+    assert.ok(slot.querySelector('[data-testid="shared-empty-canvas"]'), "shared empty chat canvas not rendered");
+    assert.equal(slot.textContent, "Klanker canvas");
   } finally {
     await view.unmount();
   }
