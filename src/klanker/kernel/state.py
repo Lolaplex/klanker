@@ -542,6 +542,49 @@ class StateStore:
         self._emit(workspace, "synced-store", key, plugin_id, row)
         return {"key": key, "rev": row["rev"]}
 
+    def erase(self, plugin_id: str, stores: list[Path], workspaces: list) -> list[dict[str, Any]]:
+        """Delete everything a plugin saved, on the other computers too.
+        Returns the rows that went, as ``uistate.changed`` carries them."""
+        from agents_store import ingest as store_ingest
+
+        from ..msgsync import _fresh_ord, actor, local_node_id, next_seq
+
+        gone: dict[str, dict[str, Any]] = {}
+        for db in dict.fromkeys(stores):
+            if not db.is_file():
+                continue
+            conn = self._synced_conn(db)
+            with self._lock(db):
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    node = local_node_id()
+                    for key, row in (synced_scope_rows(conn).get(plugin_id) or {}).items():
+                        entity = synced_entity(plugin_id, key)
+                        rev = row["rev"] + 1
+                        origin = actor("state", node, f"{plugin_id}/{key}")
+                        result = store_ingest.ingest(conn, origin, next_seq(conn, origin), _fresh_ord(conn, node), [
+                            (entity, "state:value", "null", True),
+                            (entity, "state:rev", str(rev), True),
+                            (entity, "state:deleted", "true", True),
+                        ])
+                        if result.refused:
+                            raise VerbError("internal", "synced-store datoms refused by ingest", {"key": key, "refused": result.refused})
+                        gone[key] = {"scope": plugin_id, "key": key, "rev": rev, "value": None, "deleted": True}
+                    conn.execute("COMMIT")
+                except BaseException:
+                    conn.execute("ROLLBACK")
+                    raise
+        for workspace in workspaces:
+            path = self.path_for(workspace, "local-ui", plugin_id)
+            legacy = self._legacy_path_for(workspace, plugin_id)
+            if not path.is_file() and not (legacy and legacy.is_file()):
+                continue
+            with self._locked(path):
+                for key, row in self._load(path, legacy)["keys"].items():
+                    gone.setdefault(key, {"scope": plugin_id, "key": key, "rev": int(row["rev"]) + 1, "value": None, "deleted": True})
+                path.unlink(missing_ok=True)
+        return list(gone.values())
+
     def _save(self, path: Path, rows: dict[str, Any]) -> None:
         _atomic_write_json(path, rows)
 

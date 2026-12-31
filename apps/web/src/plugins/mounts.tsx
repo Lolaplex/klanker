@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, BookOpen, Calendar, FileText, Globe, Hammer, LayoutGrid, Mail, Map as MapIcon,
+  Activity, BookOpen, Calendar, FileText, Globe, Hammer, Image as ImageIcon, LayoutGrid, Mail, Map as MapIcon,
   Monitor, PenTool, Puzzle, Terminal, Mic, X,
 } from "lucide-react";
 import type { PluginHost, OverlayEntry, RibbonEntry } from "./host";
@@ -10,7 +10,7 @@ import type { LoadedPlugin, PluginIcon } from "./types";
 const SYMBOL_ICONS: Record<string, typeof Activity> = {
   activity: Activity, "book-open": BookOpen, calendar: Calendar, globe: Globe, hammer: Hammer, mail: Mail,
   "layout-grid": LayoutGrid, map: MapIcon, monitor: Monitor, "pen-tool": PenTool,
-  terminal: Terminal, mic: Mic, notes: FileText,
+  terminal: Terminal, mic: Mic, image: ImageIcon, notes: FileText,
 };
 
 export function RibbonGlyph({ icon, assetBase, className = "h-4 w-4" }: { icon?: PluginIcon; assetBase?: string; className?: string }) {
@@ -57,7 +57,10 @@ export function PluginTabSurface({
   tabKey: string;
   nativeProps?: Record<string, unknown>;
 }) {
-  const native = nativeTabMount(tabKey);
+  // The id alone proves nothing: somebody can build a plugin called "notes".
+  const native = plugin.origin === "first-party" || plugin.row.packaged ? nativeTabMount(tabKey) : undefined;
+  const pluginId = plugin.manifest.id;
+  const own = useMemo(() => ({ bridge: host.bridgeFor(pluginId), workspaceId: host.workspaceId, pluginId }), [host, pluginId]);
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -90,7 +93,7 @@ export function PluginTabSurface({
       ) : null}
       {native ? (
         <div className="flex min-h-0 flex-1 flex-col" data-native-mount={tabKey}>
-          {native(nativeProps ?? {})}
+          {native({ ...own, ...nativeProps })}
         </div>
       ) : (
         <div ref={ref} className="min-h-0 flex-1" />

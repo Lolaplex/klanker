@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 (globalThis as any).window = { location: { hostname: "localhost" } };
 (globalThis as any).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 (globalThis as any).document = { hidden: false, hasFocus: () => true };
+(globalThis as any).MutationObserver = class { observe() {} disconnect() {} };
 
 const { validateManifest, renderKind, tierAllows } = await import("./plugins/types.ts");
 const { PluginHost, PluginScope, pluginAssetUrl } = await import("./plugins/host.ts");

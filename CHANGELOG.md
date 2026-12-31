@@ -15,13 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - What Klanker starts in another workspace comes back: the result stands as a card in the main chat without a model call. Klanker only takes a turn of its own when something is left to do, when you wanted the answer there, or when something failed.
 - Teams show their members with the figures of the app in the chat list, on the start page and on the cards. Agents without a look of their own get a figure that stays theirs.
 - Helpers of a chat are shown inside that chat; you can look in, write to them and stop them.
+- Plugins are added and removed like apps on a phone, also Meet and Workshop. Removing asks whether to keep the data: kept, everything is there again when you add the plugin later; deleted, it is gone on all your devices. What lies with your mail or calendar provider is never touched. Being in the bar stays a choice of its own.
 - Share a workspace with another person by user id. Memory, goal and "later" go both ways and work offline; chats and personal notes stay private. Changes to the same note are merged, and both versions are kept.
+
+### Changed
+- Notes, Mail, Images and Calendar are parts of the app instead of windows inside it: same look, same controls, full height on the phone. Your data, permissions and the place in the bar stay as they were.
+- Plugins you build yourself stay isolated, but look like the rest: the kit brings the type, buttons, cards and lists of the app, and an open one follows when you change theme or language.
 
 ### Removed
 - The pages for topics and for all agents are gone. Goal and "later" are in the workspace on the start page, agents too; old links open the start page.
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+- An open plugin gets changes from other devices again after the phone slept or Klanker restarted.
 - Notes of a workspace in the folders `concepts`, `entities`, `workflows`, `notes` and `projects` reach your other devices. They were taken for personal notes: they never left the device, and in a new workspace they dropped out of the sync at the first restart. Notes that really were personal stay out.
 - An entry under the bell opens the chat it is about, also when it belongs to another agent than the lead, and closes the sheet on the phone. A tapped push message about a waiting chat opens that chat instead of the start page.
 - The overview opens again in a workspace whose list of agents does not name its lead. The app jumped to the first agent in the list and showed its last chat instead, on phones and computers.

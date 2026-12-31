@@ -42,6 +42,8 @@ export interface PluginBridge {
   };
 }
 
+const RECONNECT_MS = 2000;
+
 export function createBridge(deps: BridgeDeps): PluginBridge {
   const { inst, workspaceId, pluginId } = deps;
   const scope = { workspace_id: workspaceId };
@@ -75,8 +77,21 @@ export function createBridge(deps: BridgeDeps): PluginBridge {
     stream: {
       subscribe(topics, onFrame) {
         const ctrl = new AbortController();
-        void api.abiStream(inst, topics, onFrame, { signal: ctrl.signal }).catch(() => {});
-        return () => ctrl.abort();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let wait = RECONNECT_MS;
+        // A phone that slept or a server that restarted ends the stream. A new
+        // one starts with a full picture, so nothing in between is missed.
+        const open = (): void => {
+          void api.abiStream(inst, topics, (frame) => { wait = RECONNECT_MS; onFrame(frame); }, { signal: ctrl.signal })
+            .catch(() => null)
+            .then(() => {
+              if (ctrl.signal.aborted) return;
+              timer = setTimeout(open, wait);
+              wait = Math.min(wait * 2, 60_000);
+            });
+        };
+        open();
+        return () => { clearTimeout(timer); ctrl.abort(); };
       },
     },
     jobs: {

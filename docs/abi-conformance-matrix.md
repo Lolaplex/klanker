@@ -93,9 +93,9 @@ Declared verbs: **113**.  Real-kernel probe:
 | kernel | `plugin.reload` | ok | pass (1) | pass (1) | missing |
 | kernel | `plugin.share` | ok | unmeasured | unmeasured | pass (1) |
 | kernel | `plugin.uninstall` | ok | pass (2) | pass (2) | missing |
-| kernel | `state.get` | ok | pass (2) | pass (2) | pass (6) |
+| kernel | `state.get` | ok | pass (2) | pass (2) | pass (7) |
 | kernel | `state.patch` | ok | pass (1) | pass (1) | pass (2) |
-| kernel | `state.set` | ok | pass (5) | pass (5) | pass (9) |
+| kernel | `state.set` | ok | pass (5) | pass (5) | pass (10) |
 | kernel | `stream.subscribe` | ok | pass (8) | pass (8) | pass (7) |
 | kernel | `system.describe` | ok | pass (2) | pass (2) | pass (4) |
 | kernel | `system.health` | ok | pass (2) | pass (3) | pass (2) |

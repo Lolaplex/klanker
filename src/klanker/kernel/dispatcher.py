@@ -19,7 +19,7 @@ from .events import StreamHub, deepcopy_json
 from .host_rpc import HostRpcRegistry
 from .jobs import JobRegistry
 from .mediation import SecretMediation
-from .plugins import PluginManager
+from .plugins import BUILT_IN, PluginManager
 from .presence import PresenceProjector
 from .state import StateStore
 from .triggers import TriggerIngress
@@ -911,6 +911,11 @@ class Kernel:
             payload["plugin"] = deepcopy_json(row)
         self.hub.publish_delta("plugin", op, payload, mutate)
 
+    def _set_built_in(self, workspace_id: str, plugin_id: str, on: bool) -> dict[str, Any]:
+        self.plugins.set_built_in(plugin_id, on)
+        self._plugin_delta("patch", workspace_id, plugin_id, None)
+        return {"plugin_id": plugin_id, "installed": True, "enabled": True} if on else {"plugin_id": plugin_id, "uninstalled": True}
+
     def _plugin_dispatch(self, verb: str, envelope: dict[str, Any], caller: dict[str, Any]) -> dict[str, Any]:
         params = envelope["params"]
         workspace_id = envelope["scope"]["workspace_id"]
@@ -933,6 +938,8 @@ class Kernel:
             self._require_operator_control(caller, "plugin.install")
             if "package" in params:
                 self._require_keys(params, ["package"], {"package"}, "plugin.install")
+                if params["package"] in BUILT_IN:
+                    return self._set_built_in(workspace_id, params["package"], True)
                 result = self.plugins.install_packaged(workspace, params["package"], audit=self._capability_audit)
             else:
                 self._require_keys(params, ["manifest"], {"manifest", "source", "design"}, "plugin.install")
@@ -946,7 +953,7 @@ class Kernel:
             row = self.plugins.get(workspace, result["plugin_id"])["plugin"]
             self._plugin_delta("insert", workspace_id, result["plugin_id"], row)
             return result
-        accepts = {"plugin_id"} | {"plugin.enable": {"accept"}, "plugin.share": {"to"}}.get(verb, set())
+        accepts = {"plugin_id"} | {"plugin.enable": {"accept"}, "plugin.share": {"to"}, "plugin.uninstall": {"data"}}.get(verb, set())
         self._require_keys(params, ["plugin_id"], accepts, verb)
         plugin_id = params.get("plugin_id")
         if not isinstance(plugin_id, str) or not plugin_id:
@@ -963,7 +970,17 @@ class Kernel:
             self._plugin_delta("patch", workspace_id, plugin_id, self.plugins.get(workspace, plugin_id)["plugin"])
             return result
         if verb == "plugin.uninstall":
-            result = self.plugins.uninstall(workspace, plugin_id)
+            data = params.get("data", False)
+            if not isinstance(data, bool):
+                raise VerbError("invalid_request", "plugin.uninstall data must be a boolean")
+            if plugin_id in BUILT_IN:
+                return self._set_built_in(workspace_id, plugin_id, False)
+            result = self.plugins.uninstall(workspace, plugin_id, self.state_store if data else None)
+            erased = result.pop("erased", None)
+            if erased is not None:
+                result["erased"] = True
+                for touched in erased["workspaces"]:
+                    self.note_synced_state(touched, erased["rows"])
             self._plugin_delta("remove", workspace_id, plugin_id, None)
             return result
         if verb == "plugin.share":

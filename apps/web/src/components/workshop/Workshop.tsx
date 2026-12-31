@@ -102,7 +102,7 @@ export function Workshop({ inst, workspaceId, entries, onOpen, onBuild }: Worksh
               })}
             </ul>
           ) : (
-            <SurfaceEmpty icon={<Hammer className="h-5 w-5" />} title={tr("Nothing built yet")} description={tr("What you have built appears here. You switch it on yourself.")} />
+            <SurfaceEmpty icon={<Hammer className="h-5 w-5" />} title={tr("Nothing built yet")} description={tr("What you have built appears here. You add it yourself.")} />
           )}
           {switches.error ? <p role="alert" className="text-[11px] text-danger">{switches.error}</p> : null}
         </SurfaceSection>

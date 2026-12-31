@@ -34,6 +34,7 @@ import { PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries } from "./p
 import { MAP_TAB_KEY } from "./plugins/builtinMap";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
 import { MEET_TAB_KEY } from "./plugins/builtinMeet";
+import "./plugins/native/register";
 import type { RibbonEntry } from "./plugins/host";
 import { dialogs } from "./services/dialogs";
 import { DialogHost } from "./components/DialogHost";
@@ -905,8 +906,10 @@ export function App() {
     },
     [activeInstance, openDelegationTarget, pushToast]
   );
+  const hasTab = (key: string) => plugins.tabs.some((tab) => tab.key === key);
   const openMeetTab = () => {
-    setActivePluginTab(MEET_TAB_KEY);
+    if (hasTab(MEET_TAB_KEY)) setActivePluginTab(MEET_TAB_KEY);
+    else setPrimaryView("plugins"); // removed: there it can be added again
   };
 
   const togglePluginOverlay = useCallback((entry: RibbonEntry) => {
@@ -1412,6 +1415,7 @@ export function App() {
     const severe = ["error", "critical", "urgent"].includes((toast.severity || "").toLowerCase()) || toast.notification.type === "failure";
     const message = toast.body ? `${toast.title}\n${toast.body}` : toast.title;
     if (toast.notification.type === "meeting.detected") {
+      if (!hasTab(MEET_TAB_KEY)) return; // the person removed it
       // the detection popup: offer capture, land on the meet tab either way
       const inst = activeInstance;
       const ws = toast.notification.workspace || selWsRef.current;
@@ -3103,7 +3107,7 @@ export function App() {
       { id: "copy-md", section: tr("Actions"), label: tr("Copy chat as Markdown"), keywords: "clipboard transcript md", disabled: messages.length === 0, run: () => exportOpenChat("md", "copy") },
       { id: "stop-turn", section: tr("Actions"), label: tr("Stop current turn"), shortcut: "⌘.", disabled: !isLoadingTurn, run: handleStop },
       { id: "toggle-workshop", section: tr("App"), label: workshopOpen ? tr("Back to chat") : tr("Open workbench"), keywords: "build plugin app extension", run: toggleWorkshop },
-      { id: "open-workspace-map", section: tr("App"), label: tr("Open workshop"), keywords: "map workspaces devices", run: () => setActivePluginTab(MAP_TAB_KEY) },
+      ...(!hasTab(MAP_TAB_KEY) ? [] : [{ id: "open-workspace-map", section: tr("App"), label: tr("Open workshop"), keywords: "map workspaces devices", run: () => setActivePluginTab(MAP_TAB_KEY) }]),
       { id: "toggle-workbench", section: tr("App"), label: workbenchOpen ? tr("Hide workspace panel") : tr("Show workspace panel"), shortcut: "⌘J", run: () => toggleWorkspacePanelRef.current() },
       { id: "toggle-theme", section: tr("App"), label: tr("Toggle dark / white theme"), keywords: "light inverted mode", run: toggleTheme },
       { id: "settings", section: tr("App"), label: tr("Open app settings"), run: () => openSettings() },
@@ -3112,7 +3116,7 @@ export function App() {
     );
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast]);
+  }, [plugins.tabs, tree.workspaces, tree.personasOf, tree.sessionRowsOf, openChat?.id, openChat?.session, messages.length, isLoadingTurn, workbenchOpen, selWs, selPersona, headerChatTitle, exportOpenChat, forkChat, toggleTheme, pushToast]);
 
   const activeFace = useSyncExternalStore(
     subscribeLooks,

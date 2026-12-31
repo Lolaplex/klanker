@@ -96,6 +96,8 @@ export interface PluginRow {
   changed?: boolean;
   /** Another version its package offers. */
   update?: string;
+  /** A part of the app itself. It keeps nothing of its own. */
+  builtIn?: boolean;
   /** Switched on, but its program still needs a yes on this computer. */
   waiting?: boolean;
 }

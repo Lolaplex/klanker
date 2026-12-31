@@ -1,0 +1,18 @@
+export const deNotesTranslations: Record<string, string> = {
+  Notes: "Notizen",
+  "New note": "Neue Notiz",
+  "Select or create a note.": "Notiz auswählen oder erstellen.",
+  "Write here…": "Hier schreiben…",
+  Untitled: "Ohne Titel",
+  saved: "Gespeichert",
+  "unsaved changes": "Ungespeicherte Änderungen",
+  "notes saving…": "Speichert…",
+  "merged concurrent edit": "Gleichzeitige Änderung zusammengeführt",
+  "updated remotely — delete canceled": "Auf anderem Gerät geändert — Löschen abgebrochen",
+  "Last saved": "Zuletzt gespeichert",
+  "save failed": "Speichern fehlgeschlagen",
+  "create failed": "Erstellen fehlgeschlagen",
+  "delete failed": "Löschen fehlgeschlagen",
+  "load failed": "Laden fehlgeschlagen",
+  "All notes": "Alle Notizen",
+};

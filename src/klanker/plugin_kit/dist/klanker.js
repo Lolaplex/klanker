@@ -13,6 +13,7 @@
 
   addEventListener("message", (event) => {
     if (event.source !== parent) return;
+    if (event.data?.method === "ui.context") return dress(event.data.params);
     const done = waiting.get(event.data?.id);
     if (!done) return;
     waiting.delete(event.data.id);
@@ -46,11 +47,14 @@
       return JSON.parse(text);
     },
   };
-  klanker.ready = ask("ui.context").then((ui) => {
+  // Now, and again whenever the person changes the look of Klanker.
+  function dress(ui) {
     klanker.lang = ui.lang;
     document.documentElement.lang = ui.lang;
     document.documentElement.classList.toggle("light", ui.theme === "light");
     for (const [name, value] of Object.entries(ui.colors)) document.documentElement.style.setProperty(`--${name}`, value);
-  });
+    if (ui.font) document.documentElement.style.setProperty("--font", ui.font);
+  }
+  klanker.ready = ask("ui.context").then(dress);
   window.klanker = klanker;
 })();

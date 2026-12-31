@@ -49,6 +49,10 @@ class MailError(RuntimeError):
 
 # ---- the account ---------------------------------------------------------
 
+def vault_key(uid: str) -> str:
+    return "MAIL_ACCOUNT_" + re.sub(r"[^A-Z0-9]", "_", uid.upper())
+
+
 def _key() -> str:
     """The name of this person's entry in the vault of this computer."""
     from agents_workspace import Workspace
@@ -68,7 +72,7 @@ def _key() -> str:
         raise MailError("This person is not known on this computer.") from exc
     if not uid:
         raise MailError("This person is not known on this computer.")
-    return "MAIL_ACCOUNT_" + re.sub(r"[^A-Z0-9]", "_", str(uid).upper())
+    return vault_key(str(uid))
 
 
 def account() -> dict[str, str]:
