@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, AudioLines, Mic, Paperclip, Square, X } from "lucide-react";
+const VoiceRecordingBar = lazy(() => import("./VoiceRecordingBar"));
 import type { ExecutionOptions, KlankerInstance, ModelPick, ProviderRow, AgentCommand } from "../types/klanker";
 import { api } from "../services/api";
 import {
@@ -10,7 +11,8 @@ import {
   writeTurnMode,
   type TurnMode,
 } from "../services/turnMode";
-import { listWorkspaceFiles, transcribeVoice } from "../services/streamExtrasApi";
+import { listWorkspaceFiles } from "../services/streamExtrasApi";
+import type { VoiceSessionHandle } from "../services/voiceRecorder";
 import { humanSize } from "../artifacts";
 import type { OutAttachment } from "../pickedFile";
 import type { UsageStats } from "./ToolTimeline";
@@ -77,28 +79,6 @@ export function chooseRecorderMimeType(
   return "";
 }
 
-/** Minimal Web Speech API surface — SpeechRecognition lives behind a
- *  webkit prefix and isn't in lib.dom yet, so the shape is declared here. */
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((ev: {
-    resultIndex: number;
-    results: { length: number; [i: number]: { isFinal: boolean; [j: number]: { transcript: string } } };
-  }) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-}
-
-function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
-  const w = window as unknown as Record<string, unknown>;
-  const ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
-  return typeof ctor === "function" ? (ctor as new () => SpeechRecognitionLike) : null;
-}
-
 export function PowerComposer(props: {
   instance: KlankerInstance;
   input: string;
@@ -147,6 +127,8 @@ export function PowerComposer(props: {
   /** Honest relay STT capability; null/undefined means unknown on old relays. */
   sttConfigured?: boolean | null;
   sttReason?: string | null;
+  sttProvider?: string | null;
+  sttStreaming?: boolean | null;
   /** Execution host picker rendered into the composer strip. */
   /** Optional host selector forwarded to the model picker. */
   hostSelector?: ModelPickerHostSelector | null;
@@ -158,9 +140,9 @@ export function PowerComposer(props: {
     executionOptions, onExecutionOptionsChange, helperPick, onPickHelpers,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
-    sttConfigured = null, sttReason = null, hostSelector = null,
+    sttConfigured = null, sttReason = null, sttProvider = null, sttStreaming = null, hostSelector = null,
   } = props;
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [dragOver, setDragOver] = useState(false);
   const dragDepthRef = useRef(0);
   // Live draft stays local. The root only sees it on blur, unmount/chat
@@ -194,55 +176,36 @@ export function PowerComposer(props: {
   const input = draft;
   const [menuIndex, setMenuIndex] = useState(0);
   const [mentions, setMentions] = useState<Mention[]>([]);
-  const [note, setNote] = useState("");
-  const [recording, setRecording] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
   const [recElapsed, setRecElapsed] = useState(0);
   const recStartRef = useRef(0);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recorderStreamRef = useRef<MediaStream | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
   const mentionReqRef = useRef(0);
   const resizeRafRef = useRef(0);
   const autosizeRef = useRef({ text: externalInput, height: 0 });
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const srStopRef = useRef(false);
-  const dictateBaseRef = useRef("");
-  const dictatedRef = useRef("");
-  // Voice lane: the configured backend STT (voice.transcribe) always wins;
-  // live browser dictation is only the unset-path fallback. Resolved once
-  // per mount via capability.resolve, then persisted so a later unset flips
-  // it back without re-probing every click.
-  const [voiceLane, setVoiceLane] = useState<"unknown" | "backend" | "sr">(() => {
-    try { return (localStorage.getItem("klanker:voice-lane") as "backend" | "sr" | null) ?? "unknown"; }
-    catch { return "unknown"; }
-  });
-  const setLane = (lane: "backend" | "sr") => {
-    setVoiceLane(lane);
-    try { localStorage.setItem("klanker:voice-lane", lane); } catch { /* storage optional */ }
-  };
-  useEffect(() => {
-    let dead = false;
-    void api.abiCall<{ status?: string }>(
-      instance,
-      "capability.resolve",
-      { capability_id: "voice.transcribe" },
-      { workspace_id: workspace }
-    ).then((r) => {
-      if (dead) return;
-      setLane(r?.status === "ok" ? "backend" : "sr");
-    }).catch(() => { /* probe failure keeps last-known lane */ });
-    return () => { dead = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instance, workspace]);
+  const [voicePhase, setVoicePhase] = useState<"idle" | "requesting" | "recording" | "transcribing">("idle");
+  const [voiceLevels, setVoiceLevels] = useState<number[]>(() => Array(12).fill(0.15));
+  const [voiceNotice, setVoiceNotice] = useState<{ text: string; showSetup?: boolean; tone?: "info" | "error" } | null>(null);
+  const voiceHandleRef = useRef<VoiceSessionHandle | null>(null);
+  const voiceStartAbortRef = useRef<AbortController | null>(null);
+  const voiceBaseDraftRef = useRef("");
+  const voicePhaseRef = useRef(voicePhase);
 
   useEffect(() => {
-    if (!recording) return;
+    if (sttConfigured === true && voiceNotice?.showSetup) setVoiceNotice(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sttConfigured]);
+
+  useEffect(() => () => {
+    voiceStartAbortRef.current?.abort();
+    voiceHandleRef.current?.cancel();
+  }, []);
+
+  useEffect(() => {
+    if (voicePhase !== "recording") return;
     recStartRef.current = Date.now();
     setRecElapsed(0);
     const t = window.setInterval(() => setRecElapsed((Date.now() - recStartRef.current) / 1000), 250);
     return () => window.clearInterval(t);
-  }, [recording]);
+  }, [voicePhase]);
   const agentCommands = providers.find((row) => row.name === (pick?.provider || pickProvider))?.commands;
   const slashes = useMemo(() => slashMatches(input, agentCommands), [agentCommands, input]);
   const mquery = useMemo(() => mentionQuery(input), [input]);
@@ -298,17 +261,6 @@ export function PowerComposer(props: {
       resizeRafRef.current = 0;
     };
   }, [input, textareaRef]);
-
-  useEffect(() => {
-    if (!note) return;
-    const t = setTimeout(() => setNote(""), 4000);
-    return () => clearTimeout(t);
-  }, [note]);
-
-  useEffect(() => () => {
-    if (recognitionRef.current) { srStopRef.current = true; recognitionRef.current.stop(); }
-    recorderRef.current?.stop();
-  }, []);
 
   useEffect(() => {
     const insertMention = (event: Event) => {
@@ -480,176 +432,123 @@ export function PowerComposer(props: {
     }
   };
 
-  const stopRecorderStream = useCallback(() => {
-    const stream = recorderStreamRef.current;
-    recorderStreamRef.current = null;
-    if (stream) {
-      for (const track of stream.getTracks()) {
-        try { track.stop(); } catch { /* already stopped */ }
-      }
-    }
-  }, []);
-
-  useEffect(() => () => {
-    const rec = recorderRef.current;
-    recorderRef.current = null;
-    if (rec && rec.state !== "inactive") {
-      try { rec.stop(); } catch { /* cleanup continues below */ }
-    }
-    stopRecorderStream();
-  }, [stopRecorderStream]);
-
-  const startRecording = async () => {
-    const Ctor = speechRecognitionCtor();
-    // The configured STT lane wins; live dictation is only the unset path.
-    if (Ctor && voiceLane === "sr") {
-      // Live lane: interim results stream straight into the composer — no
-      // audio upload, no backend transcription round-trip.
-      try {
-        const rec = new Ctor();
-        rec.lang = locale;
-        rec.continuous = true;
-        rec.interimResults = true;
-        dictateBaseRef.current = draftRef.current;
-        dictatedRef.current = "";
-        srStopRef.current = false;
-        rec.onresult = (ev) => {
-          let interim = "";
-          for (let i = ev.resultIndex; i < ev.results.length; i++) {
-            const r = ev.results[i];
-            if (r.isFinal) dictatedRef.current += (dictatedRef.current ? " " : "") + r[0].transcript.trim();
-            else interim += r[0].transcript;
-          }
-          const base = dictateBaseRef.current;
-          const sep = base && !base.endsWith(" ") ? " " : "";
-          const tail = dictatedRef.current + (interim ? (dictatedRef.current ? " " : "") + interim : "");
-          setDraftValue(`${base}${sep}${tail}`, true);
-        };
-        rec.onerror = (ev) => {
-          if (ev.error && ev.error !== "no-speech" && ev.error !== "aborted") setNote(`speech: ${ev.error}`);
-        };
-        rec.onend = () => {
-          // The recognizer ends on a silence gap; keep dictating until the
-          // mic button is pressed again.
-          if (!srStopRef.current) {
-            try { rec.start(); return; } catch { /* fall through */ }
-          }
-          recognitionRef.current = null;
-          setRecording(false);
-          setNote("");
-        };
-        recognitionRef.current = rec;
-        rec.start();
-        setRecording(true);
-        setNote("listening…");
-        return;
-      } catch {
-        recognitionRef.current = null;
-      }
-    }
+  const startVoice = async () => {
+    if (voicePhaseRef.current !== "idle") return;
+    setVoiceNotice(null);
     if (sttConfigured === false) {
-      setNote("Spracheingabe ist auf diesem Host nicht konfiguriert — Tastatur-Diktat nutzen oder STT in Einstellungen aktivieren.");
+      setVoiceNotice({ text: t("composerSttNotConfigured"), showSetup: true, tone: "info" });
       return;
     }
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setNote("microphone unavailable");
+    if (!window.isSecureContext) {
+      setVoiceNotice({ text: t("composerMicRequiresHttps"), tone: "error" });
       return;
     }
-    let stream: MediaStream | null = null;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const chosenMime = chooseRecorderMimeType(
-        typeof MediaRecorder.isTypeSupported === "function" ? (mime) => MediaRecorder.isTypeSupported(mime) : undefined
-      );
-      const rec = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
-      chunksRef.current = [];
-      recorderStreamRef.current = stream;
-      rec.ondataavailable = (ev) => { if (ev.data.size) chunksRef.current.push(ev.data); };
-      rec.onerror = () => {
-        recorderRef.current = null;
-        stopRecorderStream();
-        setRecording(false);
-        setTranscribing(false);
-        setNote("Aufnahme fehlgeschlagen");
-      };
-      rec.onstop = () => {
-        const actualType = chunksRef.current.find((chunk) => chunk.type)?.type || rec.mimeType || chosenMime || "";
-        const blob = new Blob(chunksRef.current, { type: actualType });
-        chunksRef.current = [];
-        recorderRef.current = null;
-        stopRecorderStream();
-        setRecording(false);
-        setTranscribing(true);
-        setNote("Transkribiere...");
-        void transcribeVoice(instance, blob).then((r) => {
-          if (r.ok) {
-            setLane("backend");
-            const cur = draftRef.current;
-            setDraftValue(`${cur}${cur.endsWith(" ") || !cur ? "" : " "}${r.text}`, true);
-            setNote("");
-          } else {
-            if (r.unavailable) setLane("sr");
-            setNote(r.unavailable ? "voice transcription unavailable" : r.error);
-          }
-        }).catch((e) => {
-          setNote(e instanceof Error ? e.message : "voice transcription failed");
-        }).finally(() => {
-          setTranscribing(false);
-        });
-      };
-      recorderRef.current = rec;
-      rec.start();
-      setRecording(true);
-      setNote("recording…");
-    } catch {
-      if (stream) {
-        for (const track of stream.getTracks()) {
-          try { track.stop(); } catch { /* already stopped */ }
-        }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setVoiceNotice({ text: t("composerMicUnavailable"), tone: "error" });
+      return;
+    }
+    voicePhaseRef.current = "requesting";
+    setVoicePhase("requesting");
+    voiceBaseDraftRef.current = draftRef.current;
+    const startAbort = new AbortController();
+    voiceStartAbortRef.current = startAbort;
+    // Unlock AudioContext synchronously inside the tap gesture (required on iOS Safari).
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    let preAudioCtx: AudioContext | null = null;
+    if (AC) {
+      try {
+        preAudioCtx = new AC();
+        if (preAudioCtx.state === "suspended") void preAudioCtx.resume().catch(() => {});
+      } catch {
+        preAudioCtx = null;
       }
-      recorderRef.current = null;
-      recorderStreamRef.current = null;
-      setRecording(false);
-      setNote("microphone unavailable");
+    }
+    void import("./VoiceRecordingBar");
+    try {
+      const { startVoiceSession, joinTranscript } = await import("../services/voiceRecorder");
+      const handedCtx = preAudioCtx;
+      preAudioCtx = null;
+      const handle = await startVoiceSession({
+        instance,
+        streaming: Boolean(sttStreaming),
+        chooseMimeType: chooseRecorderMimeType,
+        audioContext: handedCtx,
+        callbacks: {
+          onLevels: setVoiceLevels,
+          onLiveText: (spoken) => setDraftValue(joinTranscript(voiceBaseDraftRef.current, spoken), true),
+          onPhase: (p) => {
+            voicePhaseRef.current = p;
+            setVoicePhase(p);
+            if (p === "idle") voiceHandleRef.current = null;
+          },
+          onDone: (finalText) => {
+            setDraftValue(joinTranscript(voiceBaseDraftRef.current, finalText), true);
+            setVoiceNotice(null);
+            voiceHandleRef.current = null;
+          },
+          onError: ({ message, unavailable, code }) => {
+            voiceHandleRef.current = null;
+            voicePhaseRef.current = "idle";
+            setVoicePhase("idle");
+            const text = unavailable
+              ? t("composerSttNotConfigured")
+              : code === "no_audio"
+                ? t("composerVoiceNoAudio")
+                : code === "no_speech"
+                  ? t("composerVoiceNoSpeech")
+                  : code === "timeout"
+                    ? t("composerVoiceTimeout")
+                    : message || t("composerVoiceFailed");
+            setVoiceNotice({
+              text,
+              showSetup: Boolean(unavailable),
+              tone: unavailable ? "info" : "error",
+            });
+          },
+        },
+      }, startAbort.signal);
+      if (startAbort.signal.aborted) {
+        handle.cancel();
+        return;
+      }
+      voiceHandleRef.current = handle;
+    } catch (err) {
+      if (preAudioCtx) {
+        try { void preAudioCtx.close().catch(() => {}); } catch {}
+      }
+      if (!startAbort.signal.aborted) {
+        const denied = err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+        setVoiceNotice({
+          text: denied ? t("composerMicDenied") : t("composerMicUnavailable"),
+          tone: "error",
+        });
+      }
+      voicePhaseRef.current = "idle";
+      setVoicePhase("idle");
+    } finally {
+      if (voiceStartAbortRef.current === startAbort) voiceStartAbortRef.current = null;
     }
   };
 
-  const stopRecording = () => {
-    if (recognitionRef.current) {
-      // Commit only finalized segments — the trailing interim is dropped.
-      srStopRef.current = true;
-      recognitionRef.current.stop();
-      const base = dictateBaseRef.current;
-      const sep = base && !base.endsWith(" ") ? " " : "";
-      setDraftValue(`${base}${sep}${dictatedRef.current}`, true);
-      recognitionRef.current = null;
-      setRecording(false);
-      setNote("");
-      return;
-    }
-    const rec = recorderRef.current;
-    recorderRef.current = null;
-    if (rec && rec.state !== "inactive") {
-      try {
-        rec.stop();
-      } catch {
-        stopRecorderStream();
-        setRecording(false);
-        setTranscribing(false);
-      }
-    } else {
-      stopRecorderStream();
-      setRecording(false);
-    }
+  const stopVoice = () => {
+    voiceHandleRef.current?.finish();
+  };
+
+  const cancelVoice = () => {
+    const wasTranscribing = voicePhaseRef.current === "transcribing";
+    voiceStartAbortRef.current?.abort();
+    voiceStartAbortRef.current = null;
+    voiceHandleRef.current?.cancel();
+    voiceHandleRef.current = null;
+    // Cancel while recording discards audio and restores the pre-recording draft.
+    // Cancel while transcribing only aborts the slow tail and keeps text already streamed in.
+    if (!wasTranscribing) setDraftValue(voiceBaseDraftRef.current, true);
+    voicePhaseRef.current = "idle";
+    setVoicePhase("idle");
+    setVoiceLevels(Array(12).fill(0.15));
   };
 
   const hasDraft = !!input.trim() || files.length > 0;
-  const sttBlocked = sttConfigured === false && voiceLane !== "sr";
-  const micTitle = sttBlocked
-    ? sttReason || "Spracheingabe ist auf diesem Host nicht konfiguriert"
-    : transcribing
-      ? "Transkribiere..."
-      : t("composerVoiceInput");
   const sendButton = canStop && !input.trim() ? (
     <button
       type="button"
@@ -763,10 +662,53 @@ export function PowerComposer(props: {
             className="w-full min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent font-mono leading-snug text-ink-primary outline-none placeholder-ink-dim self-center px-3.5 py-3 text-sm"
           />
         </div>
+        {voiceNotice ? (
+          <div data-testid="composer-voice-notice" role="status" className="flex items-center justify-between gap-2 border-t border-subtle px-3 py-1.5 text-[11px]">
+            <span
+              title={voiceNotice.showSetup && sttReason ? sttReason : undefined}
+              className={voiceNotice.tone === "error" ? "min-w-0 leading-snug text-danger" : "min-w-0 leading-snug text-ink-secondary"}
+            >
+              {voiceNotice.text}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1">
+              {voiceNotice.showSetup && onOpenProviderSettings ? (
+                <button
+                  type="button"
+                  data-testid="composer-voice-setup"
+                  onClick={() => { setVoiceNotice(null); onOpenProviderSettings(); }}
+                  className="shrink-0 rounded-md border border-strong bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-primary transition-colors hover:bg-hover"
+                >
+                  {t("composerVoiceSetup")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setVoiceNotice(null)}
+                aria-label={t("Close")}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          </div>
+        ) : null}
         {/* One row at every width, collapsing by the strip's own width via
             container queries (composer-strip), not the viewport. Left: what
             runs the turn (agent mode, model). Right: inputs and
             send. Everything except the model picker is a bare icon. */}
+        {voicePhase !== "idle" ? (
+          <Suspense fallback={null}>
+            <VoiceRecordingBar
+              phase={voicePhase}
+              levels={voiceLevels}
+              elapsed={recElapsed}
+              streaming={Boolean(sttStreaming)}
+              provider={sttProvider}
+              onStop={stopVoice}
+              onCancel={cancelVoice}
+            />
+          </Suspense>
+        ) : (
         <div className="composer-strip flex min-w-0 items-center gap-1.5 border-t border-subtle px-2.5 pb-2 pt-1 text-[10px] text-ink-muted">
           {isAcp && modes.length ? (
             <AgentModePicker
@@ -800,13 +742,8 @@ export function PowerComposer(props: {
             hostSelector={hostSelector}
           />
           <div className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1.5">
-            {recording ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/50 px-2 py-0.5 text-[10px] text-red-500" data-testid="composer-recording" title={t("composerListening")}>
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />
-                {Math.floor(recElapsed / 60)}:{String(Math.floor(recElapsed) % 60).padStart(2, "0")}
-              </span>
-            ) : note || steerNote ? (
-              <span className="min-w-0 max-w-28 truncate text-[10px] text-ink-muted md:max-w-40" title={note || steerNote}>{note || steerNote}</span>
+            {steerNote ? (
+              <span className="min-w-0 max-w-28 truncate text-[10px] text-ink-muted md:max-w-40" title={steerNote}>{steerNote}</span>
             ) : null}
             <button type="button" onClick={() => fileRef.current?.click()} title={t("composerAttach")} aria-label={t("composerAttach")} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-primary md:h-7 md:w-7">
               <Paperclip className="h-4 w-4 md:h-3.5 md:w-3.5" />
@@ -825,17 +762,18 @@ export function PowerComposer(props: {
             ) : null}
             <button
               type="button"
-              onClick={recording ? stopRecording : () => void startRecording()}
+              onClick={() => void startVoice()}
               aria-label={t("composerVoiceInput")}
-              aria-disabled={sttBlocked && !recording}
-              title={recording ? t("composerStopDictation") : micTitle}
-              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors md:h-8 md:w-8 ${recording ? "bg-red-500/15 text-red-500" : sttBlocked ? "cursor-not-allowed text-ink-dim/50" : "text-ink-muted hover:bg-hover hover:text-ink-primary"}`}
+              aria-disabled={sttConfigured === false}
+              title={sttConfigured === false ? (sttReason || t("composerSttNotConfigured")) : t("composerVoiceInput")}
+              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors md:h-8 md:w-8 ${sttConfigured === false ? "text-ink-dim/50 hover:bg-hover hover:text-ink-secondary" : "text-ink-muted hover:bg-hover hover:text-ink-primary"}`}
             >
-              <Mic className={`h-4 w-4 md:h-3.5 md:w-3.5 ${recording || transcribing ? "animate-pulse" : ""}`} />
+              <Mic className="h-4 w-4 md:h-3.5 md:w-3.5" />
             </button>
             {sendButton}
           </div>
         </div>
+        )}
       </form>
     </div>
   );

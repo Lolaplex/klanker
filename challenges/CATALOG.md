@@ -127,12 +127,13 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | user-identity-convergence | wire | — | any | landed | D |
 | user-sync-operator-ux | serve | — | web | landed | D |
 | voice-one-path | serve | — | any | landed | V |
+| voice-transcript-cleanup | web | — | web | open | D |
 | ws-invite-signed-grants | wire | — | any | waived | M |
 | ws-signing-keys | wire | — | any | open | M |
 
 ## Unblocked now (all needs landed/waived)
 
-```agent-identity-github-app, agent-native-extras, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, compiled-core, critic-loop, deepseek-chat-demo-harvest, desktop-multi-pane-workspace, exec-backends, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, image-generation, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, mail-and-connectors, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-canvas, plugin-design-studio, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scanned-documents, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ui-contrast-and-legibility, ws-signing-keys
+```agent-identity-github-app, agent-native-extras, apps-reorg, board-followups, chat-files-and-photos, chat-temporary, coding-comfort, coding-context, cold-start-auth, compiled-core, critic-loop, deepseek-chat-demo-harvest, desktop-multi-pane-workspace, exec-backends, generative-spaces, goblin-harvest, icm-workspace-router-and-staged-missions, image-generation, intent-ui, jarvis-continuum-threads, macos-keychain-read-cache, mail-and-connectors, memory-abi-conformance, monorepo-one-release, onboarding-host-step-redesign, onboarding-interview, pair-without-server, pairing-challenge-response, parallel-chats, permission-levels, plugin-audio-booth, plugin-board-live, plugin-books, plugin-browser, plugin-calendar-view, plugin-canvas, plugin-design-studio, plugin-dwa, plugin-home, plugin-issues-board, plugin-node-flow, plugin-scope, plugin-sheet, plugin-studio, plugin-terminal, plugin-voxry-remote-desktop, plugin-way, plugin-world-map, portable-actor-identity, pull-request-tool, sandboxed-desktop-stream, scanned-documents, scrub-tombstone-metadata, self-host-templates, sync-single-chat-truth, tasks-and-triggers, ui-contrast-and-legibility, voice-transcript-cleanup, ws-signing-keys
 ```
 
 <!-- board:end -->

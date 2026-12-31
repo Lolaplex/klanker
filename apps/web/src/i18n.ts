@@ -116,6 +116,20 @@ export const enTranslations = {
   composerVoiceInput: "Voice input",
   composerStopDictation: "Stop — finish dictation",
   composerListening: "listening — click the mic again to finish",
+  composerSttNotConfigured: "Speech-to-text is not configured",
+  composerVoiceSetup: "Set up",
+  composerVoiceStarting: "Starting microphone…",
+  composerVoiceCancel: "Cancel recording",
+  composerVoiceDone: "Done",
+  composerVoiceLive: "Live",
+  composerVoiceTranscribing: "Transcribing…",
+  composerMicUnavailable: "Microphone unavailable",
+  composerMicRequiresHttps: "Microphone requires a secure HTTPS connection",
+  composerMicDenied: "Microphone access blocked — allow it in browser settings",
+  composerVoiceFailed: "Voice transcription failed",
+  composerVoiceNoAudio: "No audio captured",
+  composerVoiceNoSpeech: "No speech recognized",
+  composerVoiceTimeout: "Transcription timed out",
 } as const;
 
 export type TranslationKey = keyof typeof enTranslations | (string & {});

@@ -123,6 +123,7 @@ const ComputerUsePanel = lazy(() => import("./components/ComputerUsePanel"));
 const PluginGalleryPanel = lazy(() => import("./components/PluginGalleryPanel"));
 import type { WorkbenchDetail, WorkspacePanelSection } from "./components/workspace/types";
 import { WorkspaceChip } from "./components/workspace/WorkspaceChip";
+import { isChatTopbarVisible } from "./chatUi";
 import { useKeyboardViewport } from "./hooks/useKeyboardViewport";
 import { useInstances } from "./hooks/useInstances";
 import { usePersistChats } from "./hooks/usePersistChats";
@@ -328,6 +329,8 @@ export function App() {
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [sttConfigured, setSttConfigured] = useState<boolean | null>(null);
   const [sttReason, setSttReason] = useState<string | null>(null);
+  const [sttProvider, setSttProvider] = useState<string | null>(null);
+  const [sttStreaming, setSttStreaming] = useState<boolean | null>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   // Per-chat host switch (klanker#152): in-flight flag + result note.
   const [hostSwitching, setHostSwitching] = useState(false);
@@ -511,13 +514,20 @@ export function App() {
   const needsYouQueue = useNeedsYouQueue(activeInstance);
   const relayCompat = useRelayCompat({ activeInstance, managedId: inst.managedId, herd: inst.herd });
 
-  // Probe optional store / voice capabilities for active running relay.
+  // Probe optional store / voice capabilities for active relay.
+  // In browser/PWA mode with no saved remotes, `herd[local]` can stay null
+  // while same-origin API calls already work — only block on known non-running
+  // states (starting/warming/stopped/lost/unauthorized).
   useEffect(() => {
     const inst0 = activeInstance;
-    if (!inst0 || herdStatus?.state !== "running") {
+    const state = herdStatus?.state;
+    const blocked = Boolean(state && state !== "running");
+    if (!inst0 || blocked) {
       setVoiceSupported(false);
       setSttConfigured(null);
       setSttReason(null);
+      setSttProvider(null);
+      setSttStreaming(null);
       return;
     }
     let stop = false;
@@ -526,11 +536,14 @@ export function App() {
       setVoiceSupported(c.voice);
       setSttConfigured(c.sttConfigured);
       setSttReason(c.sttReason);
+      setSttProvider(c.sttProvider ?? null);
+      setSttStreaming(c.sttStreaming ?? null);
     });
     return () => {
       stop = true;
     };
-  }, [activeInstance?.id, herdStatus?.state, activeInstance]);
+    // settingsOpen re-fetch: saving an API key in Settings refreshes STT readiness on close.
+  }, [activeInstance?.id, herdStatus?.state, activeInstance, settingsOpen]);
 
   // Workspace-scoped voice read-aloud preference.
   useEffect(() => {
@@ -3256,6 +3269,17 @@ export function App() {
   const showOverviewSurface = Boolean(
     primaryView === "overview" && overviewSurfaceOpen && homeChatOpen && !overviewQuietEmpty
   );
+  const pluginSurfaceOpen = Boolean(plugins.host && activePlugin && pluginTabMeta);
+  const chatTopbarVisible = isChatTopbarVisible({
+    hasActiveInstance: Boolean(activeInstance),
+    attentionPageOpen,
+    pluginSurfaceOpen,
+    primaryView,
+    showOverviewSurface,
+    overviewSurfaceOpen,
+    homeChatOpen,
+    messageCount: messages.length,
+  });
   const overviewWorkspaceRow = overviewOpenWorkspace
     ? tree.workspaces.find((row) => row.id === overviewOpenWorkspace)
     : undefined;
@@ -3803,9 +3827,9 @@ export function App() {
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           mainClientName={mainClient.name}
           onCustomizeMainClient={() => setMainClientEditorOpen(true)}
-          workspaceChip={chatWorkspace ? (compact) => compact || !showOverviewSurface ? (
+          workspaceChip={chatTopbarVisible && chatWorkspace ? (compact) => (
             <WorkspaceChip workspace={chatWorkspace} hosts={tree.wsHostsOf(chatWorkspace.id)} open={workbenchOpen} onClick={toggleWorkspacePanel} compact={compact} />
-          ) : null : undefined}
+          ) : undefined}
           pendingApprovals={approvals.pendingCount}
           personaMark={headerMark}
           notificationCenter={attentionSurfaceProps ? (
@@ -3817,7 +3841,7 @@ export function App() {
               />
             </Suspense>
           ) : undefined}
-          exportMenu={{ disabled: !activeInstance && messages.length === 0, chatEmpty: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) }}
+          exportMenu={chatTopbarVisible ? { disabled: !activeInstance && messages.length === 0, chatEmpty: messages.length === 0, onExport: (fmt, action) => exportOpenChat(fmt, action) } : undefined}
           mobileHost={null}
           controls={undefined}
         />
@@ -3964,7 +3988,9 @@ export function App() {
                         onSelectSession={handleRailSelectSession}
                         onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
                         onNewChat={() => {
-                                            setPrimaryView("overview");
+                          setPrimaryView("overview");
+                          setOverviewOpenWorkspace(null);
+                          setOverviewSurfaceOpen(false);
                           if (selWs) newChat(selWs, defaultPersonaOf(selWs));
                         }}
                         onNewChatInWorkspace={handleRailNewChatInWorkspace}
@@ -4070,10 +4096,12 @@ export function App() {
                         refreshProviders();
                       }
                     }}
-                    onOpenProviderSettings={openSettings}
+                    onOpenProviderSettings={() => openSettings("providers")}
                     remoteApprovalLabel={remoteApprovalLabel}
                     sttConfigured={sttConfigured}
                     sttReason={sttReason}
+                    sttProvider={sttProvider}
+                    sttStreaming={sttStreaming}
                     hostSelector={modelPickerHostSelector}
                     onStar={(p, star) => {
                       if (activeInstance) {
