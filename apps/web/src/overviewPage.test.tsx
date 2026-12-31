@@ -287,3 +287,18 @@ test("a hidden stack stays away after a reload, says when it waits, and comes ba
     localStorage.removeItem(HIDDEN_STACKS_STORAGE_KEY);
   }
 });
+
+test("the empty overview renders the shared empty chat fallback when supplied", async () => {
+  localStorage.removeItem(HIDDEN_STACKS_STORAGE_KEY);
+  const view = await render(
+    <Overview {...props({ emptyFallback: <div data-testid="shared-empty-canvas">Klanker canvas</div> })} />
+  );
+  try {
+    const slot = view.host.querySelector('[data-testid="overview-nothing-open"]');
+    assert.ok(slot, "empty overview slot is missing");
+    assert.ok(slot.querySelector('[data-testid="shared-empty-canvas"]'), "shared empty chat canvas not rendered");
+    assert.equal(slot.textContent, "Klanker canvas");
+  } finally {
+    await view.unmount();
+  }
+});

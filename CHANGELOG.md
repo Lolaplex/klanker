@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+- Fresh installs now start with zero plugins added; the Plugins page shows an Added section first (empty until you add one) and a separate Plugin Pool below, with compact `+` and pin icon buttons.
+- On phones, Attention (Action Required, Activity, Planned) and Workspaces open as full-screen views instead of variable-height bottom sheets, while Chat Export stays a compact sheet. Editing Planned entries scrolls into view above the iOS keyboard and hides the bottom tab bar while typing.
+- Overview now uses the same unified chat bar height and bottom spacing above the mobile footer as normal chats, and reuses the standard empty chat canvas when nothing is open.
+- Clicking cards on Overview (including Answers, routines, and webhook alerts) opens the matching conversation instead of an empty draft.
+- Team cards and summaries now show singular `"1 message"` / `"1 Nachricht"` when there is one message.
+- Error responses (`4xx`/`5xx`) from ABI routes carry `Cache-Control: no-store` and `Cloudflare-CDN-Cache-Control: no-store`, and the service worker fetches new-build assets with `cache: "no-store"`.
 - An open plugin gets changes from other devices again after the phone slept or Klanker restarted.
 - Notes of a workspace in the folders `concepts`, `entities`, `workflows`, `notes` and `projects` reach your other devices. They were taken for personal notes: they never left the device, and in a new workspace they dropped out of the sync at the first restart. Notes that really were personal stay out.
 - An entry under the bell opens the chat it is about, also when it belongs to another agent than the lead, and closes the sheet on the phone. A tapped push message about a waiting chat opens that chat instead of the start page.

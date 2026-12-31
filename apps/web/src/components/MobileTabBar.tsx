@@ -63,7 +63,7 @@ export function MobileTabBar({
     <nav
       aria-label="Primary"
       data-testid="mobile-tabbar"
-      className="flex md:hidden shrink-0 overflow-hidden border-t border-subtle bg-main"
+      className="mobile-tab-bar flex md:hidden shrink-0 overflow-hidden border-t border-subtle bg-main"
       style={{ paddingBottom: "var(--sab, env(safe-area-inset-bottom, 0px))" }}
     >
       <div className="mobile-tab-row flex h-14 w-full items-stretch">

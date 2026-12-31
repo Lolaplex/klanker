@@ -48,6 +48,7 @@ export interface NotificationCenterProps {
   onOpenSettings: () => void;
   onNavigate?: (item: NotificationItem) => void;
   onRefresh?: () => void | Promise<void>;
+  fullHeight?: boolean;
 }
 
 /** Notification feed without trigger/popover chrome. The direct
@@ -65,6 +66,7 @@ export function NotificationCenterBody({
   onNavigate,
   onRefresh,
   closePopover,
+  fullHeight = false,
 }: NotificationCenterProps & { closePopover?: () => void }) {
   const [filter, setFilter] = useState<"all" | "unread">("all");
   const pull = usePullToRefresh(() => onRefresh?.(), { enabled: Boolean(onRefresh) });
@@ -80,7 +82,7 @@ export function NotificationCenterBody({
   };
 
   return (
-    <div className="flex min-h-0 flex-col font-mono text-[11px]" data-testid="notification-center">
+    <div className={`flex min-h-0 flex-col font-mono text-[11px]${fullHeight ? " flex-1" : ""}`} data-testid="notification-center">
       <div className="flex items-center gap-1 border-b border-subtle px-2 py-2">
         <div className="flex rounded-md border border-subtle bg-elevated p-0.5" role="tablist" aria-label="Notification filter">
           {(["all", "unread"] as const).map((value) => (
@@ -133,7 +135,7 @@ export function NotificationCenterBody({
 
       <div
         ref={pull.ref}
-        className="max-h-[60vh] overflow-y-auto overscroll-y-contain"
+        className={`${fullHeight ? "min-h-0 flex-1" : "max-h-[60vh]"} overflow-y-auto overscroll-y-contain`}
         {...pull.bind}
       >
         <PullToRefreshIndicator distance={pull.distance} armed={pull.armed} refreshing={pull.refreshing} />

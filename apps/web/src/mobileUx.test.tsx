@@ -227,8 +227,47 @@ describe("mobile native shell regression", () => {
     assert.equal(shouldUseBottomSheet("mouse"), false);
   });
 
+  it("routes mobile attention bell to a full-screen page while keeping chat export as a sheet", async () => {
+    const old = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    let mobilePageOpened = 0;
+    const origFetch = globalThis.fetch;
+    (globalThis as { fetch: unknown }).fetch = async () =>
+      new Response(JSON.stringify({ ok: true, items: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    const r = await renderInDom(
+      <Header
+        activeInstance={inst}
+        onOpenSettings={() => {}}
+        onOpenWorkspace={() => {}}
+        onOpenNav={() => {}}
+        exportMenu={{ disabled: false, chatEmpty: false, onExport: () => {} }}
+        notificationCenter={
+          <AttentionCenter
+            instance={inst}
+            items={[]}
+            unreadCount={0}
+            onMarkRead={() => {}}
+            onDismiss={() => {}}
+            onMarkAllRead={() => {}}
+            onOpenSettings={() => {}}
+            onOpenMobilePage={() => { mobilePageOpened += 1; }}
+          />
+        }
+        mobileHost={null}
+      />
+    );
+    try {
+      await click(document.querySelector('[data-testid="attention-bell"]') as HTMLElement);
+      assert.equal(mobilePageOpened, 1, "mobile bell should open dedicated full-screen page");
+      assert.equal(document.querySelector('[data-testid="attention-center"]'), null, "mobile bell must not mount a bottom sheet");
 
-
-
+      await click(document.querySelector('[data-testid="mobile-export"]') as HTMLElement);
+      assert.ok(document.querySelector('[data-testid="mobile-export-menu"]'), "chat export must remain a sheet menu on mobile");
+    } finally {
+      r.unmount();
+      (globalThis as { fetch: unknown }).fetch = origFetch;
+      if (old) Object.defineProperty(window, "innerWidth", old);
+    }
+  });
 
 });

@@ -92,7 +92,10 @@ import type { createTeamSpeakerSplitter } from "./teamTurn";
 import { MIN_RELAY } from "./relayCompat";
 const AuthGate = lazy(() => import("./components/AuthGate").then((m) => ({ default: m.AuthGate })));
 const WorkspacePanel = lazy(() => import("./components/workspace/WorkspacePanel").then((m) => ({ default: m.WorkspacePanel })));
+import { X } from "lucide-react";
+import { useBackDismiss } from "./hooks/useBackDismiss";
 const AttentionCenter = lazy(() => import("./components/AttentionCenter").then((m) => ({ default: m.AttentionCenter })));
+const AttentionCenterContent = lazy(() => import("./components/AttentionCenter").then((m) => ({ default: m.AttentionCenterContent })));
 const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal").then((m) => ({ default: m.PersonaEditorModal })));
 const InstanceSheet = lazy(() => import("./components/InstanceSheet").then((m) => ({ default: m.InstanceSheet })));
@@ -338,6 +341,7 @@ export function App() {
   const [panelWs, setPanelWs] = useState<string | null>(null);
   const toggleWorkspacePanelRef = useRef<() => void>(() => {});
   const openWorkspacePanel = useCallback((ws: string, section: WorkspacePanelSection = "overview") => {
+    setAttentionPageOpen(false);
     setPanelWs(ws || null);
     setPanelSection(section);
     setWorkbenchOpen(true);
@@ -356,6 +360,8 @@ export function App() {
   const [overviewOpenWorkspace, setOverviewOpenWorkspace] = useState<string | null>(null);
   const [overviewData, setOverviewData] = useState<OverviewWorkspace[]>([]);
   const [overviewLoaded, setOverviewLoaded] = useState(false);
+  const [attentionPageOpen, setAttentionPageOpen] = useState(false);
+  useBackDismiss(attentionPageOpen, () => setAttentionPageOpen(false));
   const [workspaceOrder, setWorkspaceOrder] = useState<string[] | null>(() => loadWorkspaceOrder());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [delegationChips, setDelegationChips] = useState<DelegationChip[]>([]);
@@ -725,7 +731,23 @@ export function App() {
     void refreshOverview();
   }, [refreshOverview]);
 
+  const resolveSessionPersona = (ws: string, session: string, hint?: string): string => {
+    const cleanHint = (hint || "").trim();
+    if (cleanHint) return cleanHint;
+    if (ws && session) {
+      const personas = tree.treePersonas[ws] || [];
+      for (const p of personas) {
+        const rows = tree.sessionRowsOf(ws, p.id) || [];
+        if (rows.some((r) => r.session === session || r.chatId === session)) {
+          return p.id;
+        }
+      }
+    }
+    return defaultPersonaOf(ws);
+  };
+
   const openOverview = () => {
+    setAttentionPageOpen(false);
     setActivePluginTab(null);
     setPrimaryView("overview");
     setOverviewOpenWorkspace(null);
@@ -745,12 +767,13 @@ export function App() {
 
   const openOverviewChat = (ws: string, session: string, persona?: string) => {
     if (!ws || !session) return;
+    setAttentionPageOpen(false);
     setActivePluginTab(null);
     setPrimaryView("overview");
     setOverviewOpenWorkspace(null);
     setOverviewSurfaceOpen(false);
     tree.expandWs(ws);
-    selectChat(ws, persona || defaultPersonaOf(ws), session, true);
+    selectChat(ws, resolveSessionPersona(ws, session, persona), session, true);
   };
 
   const openTeamSheet = (ws: string) => {
@@ -929,6 +952,7 @@ export function App() {
   // overlay; shell-native surfaces swap the center panel directly. Selecting
   // any rail entry leaves the plugin-tab surface so the panel is visible.
   const selectPrimaryView = useCallback((view: PrimaryView) => {
+    setAttentionPageOpen(false);
     if (view.startsWith("plugin:")) {
       const contributionKey = view.slice("plugin:".length);
       const entry = plugins.nav.find((candidate) => candidate.key === contributionKey);
@@ -1519,6 +1543,7 @@ export function App() {
     [offlineCacheActive, offlineMeta, tree.workspaces]
   );
   const openNotificationTarget = (item: NotificationItem) => {
+    setAttentionPageOpen(false);
     if (item.type === "meeting.detected") {
       openMeetTab();
       return;
@@ -1526,25 +1551,46 @@ export function App() {
     let ws = item.workspace || selWsRef.current;
     let persona = item.persona || "";
     let session = item.session || "";
+    let externalUrl = "";
     if (item.url) {
       try {
         const parsed = new URL(item.url, window.location.origin);
-        ws = parsed.searchParams.get("workspace") || parsed.searchParams.get("ws") || ws;
-        persona = parsed.searchParams.get("persona") || persona;
-        session = parsed.searchParams.get("session") || session;
-        const pathMatch = /\/workspaces\/([^/?#]+)\/sessions\/([^/?#]+)/.exec(parsed.pathname);
-        if (pathMatch) {
-          ws = decodeURIComponent(pathMatch[1]);
-          session = decodeURIComponent(pathMatch[2]);
+        const sameOrigin = item.url.startsWith("/") || parsed.origin === window.location.origin;
+        if (sameOrigin) {
+          ws = parsed.searchParams.get("workspace") || parsed.searchParams.get("ws") || ws;
+          persona = parsed.searchParams.get("persona") || persona;
+          session = parsed.searchParams.get("session") || session;
+          const pathMatch = /\/workspaces\/([^/?#]+)\/sessions\/([^/?#]+)/.exec(parsed.pathname);
+          if (pathMatch) {
+            ws = decodeURIComponent(pathMatch[1]);
+            session = decodeURIComponent(pathMatch[2]);
+          }
+        } else if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          externalUrl = parsed.href;
         }
       } catch {}
     }
+    if (session && ws) {
+      setActivePluginTab(null);
+      setPrimaryView("overview");
+      setOverviewOpenWorkspace(null);
+      setOverviewSurfaceOpen(false);
+      tree.expandWs(ws);
+      selectChat(ws, resolveSessionPersona(ws, session, persona), session, true);
+      return;
+    }
+    if (externalUrl) {
+      window.open(externalUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (!ws) return;
-    if (!persona) persona = ws === selWsRef.current ? selPersonaRef.current || "default" : "default";
-    if (session) {
-      selectChat(ws, persona, session, true);
-    } else if (persona) {
-      selectPersona(ws, persona);
+    const resolvedPersona = persona || defaultPersonaOf(ws);
+    setActivePluginTab(null);
+    setPrimaryView("overview");
+    setOverviewOpenWorkspace(null);
+    setOverviewSurfaceOpen(false);
+    if (resolvedPersona) {
+      selectPersona(ws, resolvedPersona);
     } else {
       tree.expandWs(ws);
       setSelWs(ws);
@@ -3615,6 +3661,59 @@ export function App() {
     onOpenSync: () => openSettings("devices"),
   };
 
+  const attentionSurfaceProps = activeInstance ? {
+    instance: activeInstance,
+    queue: needsYouQueue,
+    onOpenChat: openOverviewChat,
+    items: notifications.items,
+    unreadCount: notifications.unreadCount,
+    loading: notifications.loading,
+    error: notifications.error,
+    onMarkRead: (id: string, read?: boolean) => notifications.markRead(id, read),
+    onDismiss: (id: string) => notifications.dismiss(id),
+    onMarkAllRead: () => notifications.markAllRead(),
+    onRefresh: () => notifications.refresh(),
+    onOpenSettings: () => {
+      setAttentionPageOpen(false);
+      openSettings("notifications");
+    },
+    onNavigate: openNotificationTarget,
+  } : null;
+
+  const chatEmptyNode = (() => {
+    const rawWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\\/]+$/, "");
+    const isInternalScratchWorkdir = /(?:^|[\\/])workspaces[\\/][^\\/]+[\\/]work$/i.test(rawWorkdir);
+    const explicitWorkdir = rawWorkdir && !isInternalScratchWorkdir ? rawWorkdir : "";
+    return (
+      <Suspense fallback={null}>
+        <OnboardingEmpty
+          loading={tree.workspacesLoading}
+          workspace={shownWorkspaceLabel}
+          persona={mainClient.name || personaLabel || selPersona}
+          personaRole={selectedPersonaRow?.role || ""}
+          avatar={mainClientMark(56, "sidebar")}
+          hasWorkspace={Boolean(selWs)}
+          hasPersona={Boolean(selPersona)}
+          hasRepo={Boolean(
+            explicitWorkdir ||
+            (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
+            (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
+          )}
+          pendingApprovals={approvals.pendingCount}
+          openHandoffs={selectedPersonaRow?.unread ?? 0}
+          onPrompt={(text) => {
+            setOpenChatInput(text);
+            window.dispatchEvent(new Event("klanker:focus-composer"));
+          }}
+          onNewWorkspace={() => tree.workspaces.length === 0 && setAddWorkspace("create")}
+          onOpenInbox={() => {
+            if (!selWs) return;
+            openWorkspacePanel(selWs, "inbox");
+          }}
+        />
+      </Suspense>
+    );
+  })();
 
   return (
     <ActivityProvider value={activityEnv}>
@@ -3709,22 +3808,12 @@ export function App() {
           ) : null : undefined}
           pendingApprovals={approvals.pendingCount}
           personaMark={headerMark}
-          notificationCenter={activeInstance ? (
+          notificationCenter={attentionSurfaceProps ? (
             <Suspense fallback={null}>
               <AttentionCenter
-                instance={activeInstance}
-                queue={needsYouQueue}
-                onOpenChat={openOverviewChat}
-                items={notifications.items}
-                unreadCount={notifications.unreadCount}
-                loading={notifications.loading}
-                error={notifications.error}
-                onMarkRead={(id, read) => notifications.markRead(id, read)}
-                onDismiss={(id) => notifications.dismiss(id)}
-                onMarkAllRead={() => notifications.markAllRead()}
-                onRefresh={() => notifications.refresh()}
-                onOpenSettings={() => openSettings("notifications")}
-                onNavigate={openNotificationTarget}
+                {...attentionSurfaceProps}
+                onOpenMobilePage={() => setAttentionPageOpen((open) => !open)}
+                mobilePageOpen={attentionPageOpen}
               />
             </Suspense>
           ) : undefined}
@@ -3808,7 +3897,35 @@ export function App() {
               )}
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
-                  {plugins.host && activePlugin && pluginTabMeta ? (
+                  {attentionPageOpen ? (
+                    <section
+                      data-testid="attention-mobile-page"
+                      aria-label={tr("Attention")}
+                      className="flex min-h-0 flex-1 flex-col bg-main"
+                    >
+                      <div className="flex h-12 shrink-0 items-center justify-between border-b border-subtle px-3">
+                        <h1 className="truncate text-[14px] font-semibold text-ink-primary">{tr("Attention")}</h1>
+                        <button
+                          type="button"
+                          data-testid="attention-mobile-close"
+                          aria-label={tr("Close")}
+                          onClick={() => setAttentionPageOpen(false)}
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <Suspense fallback={null}>
+                        {attentionSurfaceProps ? (
+                          <AttentionCenterContent
+                            {...attentionSurfaceProps}
+                            close={() => setAttentionPageOpen(false)}
+                            fullHeight
+                          />
+                        ) : null}
+                      </Suspense>
+                    </section>
+                  ) : plugins.host && activePlugin && pluginTabMeta ? (
                     <PluginTabSurface key={pluginTabMeta.key} host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
                   ) : primaryView === "computer-use" && shellDebugMode ? (
                     <Suspense fallback={null}>
@@ -3892,6 +4009,7 @@ export function App() {
                           onNewAgent={() => openPersonaNameStep(overviewOpenWorkspace || effectiveSelWs)}
                           onOpenTeam={openOverviewChat}
                           startPick={startPickRef.current}
+                          emptyFallback={chatEmptyNode}
                         />
                       </Suspense>
                     ) : undefined}
@@ -3925,7 +4043,7 @@ export function App() {
                     isLoading={isLoadingTurn}
                     remoteActive={remoteActive}
                     title={`${effectiveSelWs} · ${selPersona || "default"}`}
-                    workspace={effectiveSelWs}
+                    workspace={showOverviewSurface && overviewOpenWorkspace ? overviewOpenWorkspace : effectiveSelWs}
                     persona={selPersona || "default"}
                     team={teamChat}
                     streamStatus={
@@ -3988,40 +4106,7 @@ export function App() {
                     onCancelDelegation={cancelDelegationTarget}
                     onApproveDelegation={approveDelegationTarget}
                     onReplyDelegation={replyDelegationTarget}
-                    emptyState={(() => {
-                      const rawWorkdir = (selectedWsRow?.workdir || "").trim().replace(/[\\/]+$/, "");
-                      const isInternalScratchWorkdir = /(?:^|[\\/])workspaces[\\/][^\\/]+[\\/]work$/i.test(rawWorkdir);
-                      const explicitWorkdir = rawWorkdir && !isInternalScratchWorkdir ? rawWorkdir : "";
-                      return (
-                        <Suspense fallback={null}>
-                        <OnboardingEmpty
-                          loading={tree.workspacesLoading}
-                          workspace={shownWorkspaceLabel}
-                          persona={mainClient.name || personaLabel || selPersona}
-                          personaRole={selectedPersonaRow?.role || ""}
-                          avatar={mainClientMark(56, "sidebar")}
-                          hasWorkspace={Boolean(selWs)}
-                          hasPersona={Boolean(selPersona)}
-                          hasRepo={Boolean(
-                            explicitWorkdir ||
-                            (selectedWsRow?.repos && selectedWsRow.repos.length > 0) ||
-                            (selectedWsRow?.folders && selectedWsRow.folders.length > 0)
-                          )}
-                          pendingApprovals={approvals.pendingCount}
-                          openHandoffs={selectedPersonaRow?.unread ?? 0}
-                          onPrompt={(text) => {
-                            setOpenChatInput(text);
-                            window.dispatchEvent(new Event("klanker:focus-composer"));
-                          }}
-                          onNewWorkspace={() => tree.workspaces.length === 0 && setAddWorkspace("create")}
-                          onOpenInbox={() => {
-                            if (!selWs) return;
-                            openWorkspacePanel(selWs, "inbox");
-                          }}
-                        />
-                        </Suspense>
-                      );
-                    })()}
+                    emptyState={chatEmptyNode}
                     approvalQueue={{ index: 1, total: approvals.pendingCount }}
                     approvalRows={approvals.pendingRows}
                     pending={approvals.pending}

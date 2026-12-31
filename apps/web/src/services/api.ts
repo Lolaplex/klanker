@@ -2815,7 +2815,7 @@ export const api = {
     workspace: string,
     persona: string,
     session: string
-  ): Promise<{ events: SessionEvent[]; artifacts?: unknown } | null> {
+  ): Promise<{ events: SessionEvent[]; artifacts?: unknown; persona?: string } | null> {
     try {
       const r = await req<{ session?: SessionEvent; events?: SessionEvent[]; artifacts?: unknown }>(
         inst,
@@ -2823,7 +2823,8 @@ export const api = {
         { headers: headers(inst) }
       );
       const sessionRow = (r.session && typeof r.session === "object" ? r.session : {}) as Record<string, unknown>;
-      return { events: r.events || [], artifacts: r.artifacts ?? sessionRow.artifacts };
+      const resolvedPersona = typeof sessionRow.persona === "string" ? sessionRow.persona : undefined;
+      return { events: r.events || [], artifacts: r.artifacts ?? sessionRow.artifacts, persona: resolvedPersona };
     } catch {
       return null;
     }

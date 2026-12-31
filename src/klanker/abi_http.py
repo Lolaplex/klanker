@@ -99,6 +99,11 @@ def _send_bytes(h: Any, status: int, body: bytes, content_type: str, headers: di
     h.send_response(status)
     h.send_header("Content-Type", content_type)
     h.send_header("Content-Length", str(len(body)))
+    present = {key.lower() for key in (headers or {})}
+    if status >= 400:
+        for key in ("Cache-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control"):
+            if key.lower() not in present:
+                h.send_header(key, "no-store")
     for key, value in (headers or {}).items():
         h.send_header(key, value)
     h.end_headers()

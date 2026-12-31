@@ -47,10 +47,29 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
   const visible = ordered.filter((entry) => `${tr(entry.label)} ${entry.label} ${entry.pluginId}`.toLowerCase().includes(q));
   const pinnedOrderedCount = ordered.filter((entry) => pinnedKeys?.has(entry.key)).length;
   const shown = new Set(ordered.map((entry) => entry.pluginId));
-  // Off, only offered, or without a window of its own.
-  const rest = switches.rows.filter((row) => !shown.has(row.id) && `${tr(row.name || row.id)} ${row.id}`.toLowerCase().includes(q));
-  const count = visible.length + rest.length;
-  const total = ordered.length + switches.rows.filter((row) => !shown.has(row.id)).length;
+  const matchesQuery = (row: SwitchablePlugin) => `${tr(row.name || row.id)} ${row.id}`.toLowerCase().includes(q);
+  // On, but without a window of its own.
+  const addedRest = switches.rows.filter((row) => !shown.has(row.id) && row.enabled && matchesQuery(row));
+  // Off or only offered: the pool to add from.
+  const pool = switches.rows.filter((row) => !shown.has(row.id) && !row.enabled && matchesQuery(row));
+  const addedCount = visible.length + addedRest.length;
+  const renderRow = (row: SwitchablePlugin) => (
+    <li key={row.id} data-testid={`plugin-row-${row.id}`} className="rounded-lg border border-subtle bg-surface/60 px-2 py-2">
+      <div className="flex min-h-9 items-center gap-2">
+        <span className="flex min-w-0 flex-1 items-center gap-3 px-1">
+          <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main ${row.enabled ? "text-ink-secondary" : "text-ink-dim"}`}>
+            <RibbonGlyph icon={row.icon ? { kind: "symbol", value: row.icon } : undefined} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[12px] font-medium text-ink-primary">{tr(row.name || row.id)}</span>
+            <span className="block truncate font-mono text-[10px] text-ink-dim">{origin(row)}</span>
+          </span>
+        </span>
+        <PluginSwitch row={row} switches={switches} />
+      </div>
+      <PluginQuestion row={row} switches={switches} />
+    </li>
+  );
   const origin = (row?: SwitchablePlugin) => tr(row?.waiting ? "Needs your OK on this computer" : !row || row.packaged ? "Comes with Klanker" : "Self-made");
   const mine = switches.exchange.mine.filter((row) => `${tr(row.name || row.id)} ${row.id}`.toLowerCase().includes(q));
 
@@ -105,24 +124,24 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
           </button>
         ) : null}
         <SurfaceSection
-          label={tr("All plugins")}
-          count={count}
-          action={onReorder && visible.length ? (
+          label={tr("Added")}
+          count={addedCount}
+          action={onReorder && visible.length > 0 ? (
             <button type="button" aria-pressed={arranging} data-testid="plugin-gallery-arrange" onClick={() => setArranging((on) => !on)} className={`${surfaceBtnClass} md:hidden`}>
               <ArrowUpDown className="h-3.5 w-3.5" />
               {tr(arranging ? "Done" : "Arrange")}
             </button>
           ) : null}
         >
-          {count === 0 ? (
+          {addedCount === 0 ? (
             <SurfaceEmpty
               icon={<Puzzle className="h-5 w-5" />}
-              title={tr(total === 0 ? "No plugins installed" : "No matching plugins")}
-              description={tr(total === 0 ? "No plugins installed for this workspace yet." : "Try a different search term.")}
+              title={tr(q ? "No matching plugins" : "No plugins added yet")}
+              description={tr(q ? "Try a different search term." : "Add one from the pool below.")}
               testId="plugin-gallery-empty"
             />
           ) : (
-            <>
+            <div data-testid="plugin-gallery-added">
               <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-list">
                 {visible.map((entry, index) => {
                   // A plugin with several entries has one switch, at the first.
@@ -193,16 +212,16 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                             type="button"
                             data-testid={`plugin-pin-${entry.key}`}
                             aria-label={tr(pinned ? "Remove {label} from the bar" : "Show {label} in the bar", { label })}
+                            title={tr(pinned ? "Remove from bar" : "Show in bar")}
                             aria-pressed={pinned}
                             onClick={() => onTogglePin(entry, pinned)}
-                            className={`${arranging ? "max-md:hidden " : ""}flex h-7 max-md:h-10 items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 text-[10px] font-medium transition-colors ${
+                            className={`${arranging ? "max-md:hidden " : ""}inline-flex h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-md border transition-colors ${
                               pinned
                                 ? "border-strong bg-surface-active text-accent"
                                 : "border-subtle text-ink-dim hover:bg-hover hover:text-ink-primary"
                             }`}
                           >
-                            <Pin className="h-3.5 w-3.5 max-md:hidden" />
-                            <span>{tr(pinned ? "In bar" : "Show in bar")}</span>
+                            <Pin className="h-3.5 w-3.5" fill={pinned ? "currentColor" : "none"} />
                           </button>
                         ) : null}
                         {row ? (
@@ -215,33 +234,26 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
                     </li>
                   );
                 })}
-                {rest.map((row) => (
-                  <li key={row.id} data-testid={`plugin-row-${row.id}`} className="rounded-lg border border-subtle bg-surface/60 px-2 py-2">
-                    <div className="flex min-h-9 items-center gap-2">
-                      <span className="flex min-w-0 flex-1 items-center gap-3 px-1">
-                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-main ${row.enabled ? "text-ink-secondary" : "text-ink-dim"}`}>
-                          <RibbonGlyph icon={row.icon ? { kind: "symbol", value: row.icon } : undefined} />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[12px] font-medium text-ink-primary">{tr(row.name || row.id)}</span>
-                          <span className="block truncate font-mono text-[10px] text-ink-dim">{origin(row)}</span>
-                        </span>
-                      </span>
-                      <PluginSwitch row={row} switches={switches} />
-                    </div>
-                    <PluginQuestion row={row} switches={switches} />
-                  </li>
-                ))}
+                {addedRest.map(renderRow)}
               </ul>
               {pinnedOrderedCount > MOBILE_BAR_PLUGINS ? (
                 <p className="text-[11px] text-ink-dim md:hidden" data-testid="plugin-bar-limit">
                   {tr("The bar on the phone shows the first two. Arrange changes the order.")}
                 </p>
               ) : null}
-            </>
+            </div>
           )}
-          {switches.error ? <p role="alert" className="text-[11px] text-danger">{switches.error}</p> : null}
         </SurfaceSection>
+        {pool.length > 0 || (q.length > 0 && addedCount === 0) ? (
+          <SurfaceSection label={tr("Plugin pool")} count={pool.length}>
+            <div data-testid="plugin-gallery-pool">
+              <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-pool-list">
+                {pool.map(renderRow)}
+              </ul>
+            </div>
+          </SurfaceSection>
+        ) : null}
+        {switches.error ? <p role="alert" className="text-[11px] text-danger">{switches.error}</p> : null}
         {mine.length ? (
           <SurfaceSection label={tr("Yours, for all here")} count={mine.length}>
             <p className="mb-2 text-[11px] text-ink-secondary">{tr("Only you see these. Add one and everybody in this workspace can use it. What you saved in it stays with you.")}</p>

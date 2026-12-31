@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { ChatCard } from "./components/ChatCards.tsx";
+import { TeamResult } from "./components/TeamResult.tsx";
 import { newestTurnRouteNotes } from "./components/OverviewNotes.tsx";
 import { lookOf } from "./activity/appearance.ts";
 import { t } from "./i18n.ts";
@@ -71,5 +72,39 @@ describe("a finished chat in the main chat", () => {
     const turn = [say("me", "go"), say("k", "", { routeCard: route })];
     assert.equal(newestTurnRouteNotes(turn, [], "home")[0].ended, undefined);
     assert.equal(newestTurnRouteNotes([...turn, say("k", "", { resultCard: card })], [], "home")[0].ended, "done");
+  });
+});
+
+describe("the message count of a team result", () => {
+  const renderCount = async (count: number) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => root.render(
+      <TeamResult team={{ id: "crew", members: ["nora", "joerg"], lead: "nora", speakers: team.speakers }} workspace="home" count={count} onContinue={() => {}}>
+        <div>done</div>
+      </TeamResult>,
+    ));
+    return { host, root };
+  };
+
+  it("says 1 message for one and counts in plural above", async () => {
+    const one = await renderCount(1);
+    try {
+      const box = one.host.querySelector('[data-testid="team-result"]')!;
+      assert.ok(box.textContent?.includes("1 message"));
+      assert.ok(!box.textContent?.includes("1 messages"));
+    } finally {
+      await act(async () => one.root.unmount());
+      one.host.remove();
+    }
+    const four = await renderCount(4);
+    try {
+      const box = four.host.querySelector('[data-testid="team-result"]')!;
+      assert.ok(box.textContent?.includes("4 messages"));
+    } finally {
+      await act(async () => four.root.unmount());
+      four.host.remove();
+    }
   });
 });

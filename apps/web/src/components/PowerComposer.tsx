@@ -122,7 +122,6 @@ export function PowerComposer(props: {
   setFiles: React.Dispatch<React.SetStateAction<OutAttachment[]>>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   /** Centered start surface: tall input, no docked bar padding. */
-  hero?: boolean;
   fileRef: React.RefObject<HTMLInputElement | null>;
   isLoading: boolean;
   /** Also true for a turn this window only watches (reload, other device). */
@@ -159,7 +158,7 @@ export function PowerComposer(props: {
     executionOptions, onExecutionOptionsChange, helperPick, onPickHelpers,
     favorites = [], pick, providersStale = false, providersDisabled = false,
     onPick, onStar, onRefreshProviders, onOpenProviderSettings,
-    sttConfigured = null, sttReason = null, hero = false, hostSelector = null,
+    sttConfigured = null, sttReason = null, hostSelector = null,
   } = props;
   const { t, locale } = useI18n();
   const [dragOver, setDragOver] = useState(false);
@@ -694,7 +693,7 @@ export function PowerComposer(props: {
   );
 
   return (
-    <div className={hero ? "touch-none bg-main" : "composer touch-none px-3 pt-3 bg-main md:min-h-[73px] md:p-3 md:flex md:items-center"}>
+    <div className="composer touch-none px-3 pt-3 bg-main md:min-h-[73px] md:p-3 md:flex md:items-center">
       <form
         onSubmit={submit}
         onDragEnter={(e) => {
@@ -761,7 +760,7 @@ export function PowerComposer(props: {
             onKeyDown={keyDown}
             onPaste={onPaste}
             placeholder={placeholder || t("composerPlaceholder", { speaker: displaySpeaker })}
-            className={`w-full min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent font-mono leading-snug text-ink-primary outline-none placeholder-ink-dim ${hero ? "min-h-20 px-4 py-3.5 text-sm" : "self-center px-3.5 py-3 text-sm"}`}
+            className="w-full min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent font-mono leading-snug text-ink-primary outline-none placeholder-ink-dim self-center px-3.5 py-3 text-sm"
           />
         </div>
         {/* One row at every width, collapsing by the strip's own width via

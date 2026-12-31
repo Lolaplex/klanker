@@ -50,6 +50,8 @@ export interface OverviewProps {
   onNewAgent?: () => void;
   onOpenTeam?: (ws: string, session: string, lead: string) => void;
   startPick?: StartPick;
+  /** Shown when no workspace has open cards; reuses the standard empty chat canvas. */
+  emptyFallback?: React.ReactNode;
 }
 
 function relTime(iso: string): string {
@@ -368,7 +370,7 @@ function CardBody({ ws, card, deck, goalEdit, props }: {
           ))}
         </div>
         <div className="ov-foot">
-          <span className="ov-chip">{t("{count} messages", { count: row.count })}</span>
+          <span className="ov-chip">{row.count === 1 ? t("1 message") : t("{count} messages", { count: row.count })}</span>
           <button type="button" className="ov-btn ov-btn-primary" data-testid={`team-card-read-${card.key}`} onClick={(event) => { stop(event); if (row.session) props.onOpenChat(ws, row.session, row.persona); }}>{t("Read along")}</button>
           <button type="button" className="ov-btn" data-testid={`team-card-stop-${card.key}`} onClick={(event) => { stop(event); setTeamError(""); void stopTeamCard(props, ws, row).catch((error) => setTeamError(error instanceof Error ? error.message : String(error))); }}>{t("Stop")}</button>
         </div>
@@ -517,7 +519,7 @@ function OpenWorkspace({ ws, row, cards, props }: {
           {cards.map((card) => <CardView key={card.key} ws={id} card={card} deck slide="" props={props} />)}
         </div>
       ) : (
-        <div className="ov-card ov-front ov-empty" data-testid={`overview-empty-${id}`}>{t("Nothing open")}</div>
+        <p className="ov-empty-note" data-testid={`overview-empty-${id}`}>{t("Nothing open")}</p>
       )}
       <Suspense fallback={null}>
         <AgentsSection
@@ -580,7 +582,11 @@ export function Overview(props: OverviewProps) {
             ))}
           </div>
         ))}
-        {!stacks.length && props.loaded !== false ? <div className="ov-nothing" data-testid="overview-nothing-open">{t("Nothing open")}</div> : null}
+        {!stacks.length && props.loaded !== false ? (
+          <div className={props.emptyFallback ? "ov-nothing-canvas" : "ov-nothing"} data-testid="overview-nothing-open">
+            {props.emptyFallback ?? t("Nothing open")}
+          </div>
+        ) : null}
         {hiddenRows.length ? (
           <div className="ov-hidden" data-testid="overview-hidden">
             <span>{t("Hidden")}</span>

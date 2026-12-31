@@ -103,7 +103,7 @@ describe("plugin gallery/mobile layout", () => {
     );
     try {
       assert.ok(document.querySelector('section[aria-label="Surfaces"]'), "Surfaces section missing");
-      assert.ok(document.querySelector('section[aria-label="All plugins"]'), "plugin list missing");
+      assert.ok(document.querySelector('section[aria-label="Added"]'), "plugin list missing");
       assert.equal(document.querySelectorAll('[data-testid="plugin-gallery-open-computer-use"]').length, 1, "Computer Use shortcut count wrong");
       assert.equal(document.querySelector('[data-testid="plugin-gallery-open-specialists"]'), null, "duplicate Specialists shortcut rendered");
       await act(async () => {
@@ -174,8 +174,6 @@ describe("plugin gallery/mobile layout", () => {
       assert.equal(pinAlpha.className.includes("max-md:hidden"), false, "pin button hidden before arranging");
       assert.equal(pinBeta.getAttribute("aria-pressed"), "true", "pinned state not pressed");
       assert.equal(pinAlpha.getAttribute("aria-pressed"), "false", "unpinned state incorrectly pressed");
-      assert.ok(pinAlpha.textContent?.includes("Show in bar"), "unpinned pin label missing");
-      assert.ok(pinBeta.textContent?.includes("In bar"), "pinned pin label missing");
       assert.equal(pinAlpha.getAttribute("aria-label"), "Show Alpha app in the bar");
       assert.equal(pinBeta.getAttribute("aria-label"), "Remove Beta app from the bar");
       assert.equal(document.querySelector('[data-testid="plugin-bar-limit"]'), null, "phone bar limit note shown under the limit");
@@ -252,7 +250,7 @@ describe("plugin gallery/mobile layout", () => {
       await setInputValue(input, "beta");
       assert.equal(document.querySelector('[data-testid="plugin-gallery-one:alpha"]'), null, "non-matching entry still visible");
       assert.ok(document.querySelector('[data-testid="plugin-gallery-two:beta"]'), "matching entry missing");
-      assert.ok(document.querySelector('section[aria-label="All plugins"]')?.textContent?.includes("(1)"), "filtered count missing");
+      assert.ok(document.querySelector('section[aria-label="Added"]')?.textContent?.includes("(1)"), "filtered count missing");
     } finally {
       r.unmount();
     }

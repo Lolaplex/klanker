@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { t } from "../i18n";
 import { EMPTY_WHEN, formatDate, readWhen, whenFields, whenText, type When } from "../lib/planned";
@@ -81,7 +81,32 @@ function EntryForm({ start, isNew, busy, onSave, onCancel, onRun }: {
   onRun?: () => void;
 }) {
   const [draft, setDraft] = useState(start);
+  const formRef = useRef<HTMLFormElement>(null);
   const set = (part: Partial<Draft>) => setDraft({ ...draft, ...part });
+
+  const scrollFocused = () => {
+    const form = formRef.current;
+    if (!form) return;
+    const el = document.activeElement;
+    if (!el || !form.contains(el)) return;
+    (el as HTMLElement).scrollIntoView?.({ block: "center", behavior: "nearest" as ScrollBehavior });
+  };
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const onVvResize = () => {
+      const form = formRef.current;
+      const el = document.activeElement;
+      if (!form || !el || !form.contains(el)) return;
+      requestAnimationFrame(scrollFocused);
+    };
+    vv?.addEventListener("resize", onVvResize);
+    vv?.addEventListener("scroll", onVvResize);
+    return () => {
+      vv?.removeEventListener("resize", onVvResize);
+      vv?.removeEventListener("scroll", onVvResize);
+    };
+  }, []);
   const placeholder = {
     remind: t("What should I remind you of?"),
     do: t("What should Klanker do?"),
@@ -89,8 +114,10 @@ function EntryForm({ start, isNew, busy, onSave, onCancel, onRun }: {
   }[draft.kind];
   return (
     <form
+      ref={formRef}
       data-testid="planned-form"
       className="flex flex-col gap-2 border-b border-subtle px-3 py-3"
+      onFocusCapture={() => { requestAnimationFrame(scrollFocused); setTimeout(scrollFocused, 180); }}
       onSubmit={(e) => {
         e.preventDefault();
         onSave(draft);
@@ -116,12 +143,12 @@ function EntryForm({ start, isNew, busy, onSave, onCancel, onRun }: {
         rows={draft.text.length > 160 ? 8 : 3}
         aria-label={placeholder}
         placeholder={placeholder}
-        className={`${inputClass} resize-y`}
+        className={`${inputClass} resize-y scroll-mb-24`}
         value={draft.text}
         onChange={(e) => set({ text: e.target.value })}
       />
       {draft.kind === "watch" ? null : <WhenFields when={draft.when} onChange={(when) => set({ when })} />}
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 scroll-mb-24">
         {onRun ? <button type="button" disabled={busy} className={`${textBtn} mr-auto`} onClick={onRun}>{busy ? t("Running…") : t("Run now")}</button> : null}
         <button type="button" className={textBtn} onClick={onCancel}>{t("Cancel")}</button>
         <button type="submit" disabled={busy} className={`${textBtn} border-strong text-ink-primary`}>{t("Save")}</button>
@@ -132,7 +159,7 @@ function EntryForm({ start, isNew, busy, onSave, onCancel, onRun }: {
 
 /** Everything that runs by itself, from every computer. With `workspace` only
  *  the entries of that one. */
-export function PlannedList({ instance, workspace = "" }: { instance: KlankerInstance; workspace?: string }) {
+export function PlannedList({ instance, workspace = "", fullHeight = false }: { instance: KlankerInstance; workspace?: string; fullHeight?: boolean }) {
   const swr = useSWR(swrKey(instance.id, "_root", "planned"), () => api.listPlanned(instance), { ttlMs: 10_000 });
   const [editing, setEditing] = useState("");
   // Asked in the row: a dialog would close the popover this list lives in.
@@ -171,9 +198,9 @@ export function PlannedList({ instance, workspace = "" }: { instance: KlankerIns
   });
 
   return (
-    <div className="flex min-h-0 flex-col font-mono text-[11px]" data-testid="planned-list">
+    <div className={`flex min-h-0 flex-col font-mono text-[11px]${fullHeight ? " flex-1" : ""}`} data-testid="planned-list">
       {error || swr.error ? <div role="alert" className="border-b border-subtle px-3 py-2 text-danger">{error || String(swr.error)}</div> : null}
-      <div className="max-h-[60vh] overflow-y-auto overscroll-y-contain">
+      <div className={`${fullHeight ? "min-h-0 flex-1 pb-24 scroll-pb-24" : "max-h-[60vh]"} overflow-y-auto overscroll-y-contain`}>
         {editing === "new" ? (
           <EntryForm isNew busy={busy} start={{ kind: "remind", text: "", watch: "", when: EMPTY_WHEN() }} onSave={(d) => void create(d)} onCancel={() => setEditing("")} />
         ) : (

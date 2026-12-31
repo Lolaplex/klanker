@@ -391,3 +391,31 @@ test("specialists leave the mobile navigation", async () => {
     await view.unmount();
   }
 });
+
+test("a team overview card says 1 message for one and counts in plural above", async () => {
+  const teamCard = (key: string, count: number) => ({
+    key,
+    kind: "team",
+    title: "Reviewers",
+    at: new Date().toISOString(),
+    session: `ses-${key}`,
+    messages: [],
+    count,
+    limit: 12,
+  }) as OverviewCard;
+  const one = await render(<Overview {...overviewProps({}, [teamCard("team-one", 1)])} />);
+  try {
+    const node = await until(() => document.querySelector('[data-testid="overview-card-team-one"]'), "the single-message team card");
+    assert.ok(node.textContent?.includes("1 message"), "singular missing");
+    assert.ok(!node.textContent?.includes("1 messages"), "plural leaked into singular");
+  } finally {
+    await one.unmount();
+  }
+  const three = await render(<Overview {...overviewProps({}, [teamCard("team-three", 3)])} />);
+  try {
+    const node = await until(() => document.querySelector('[data-testid="overview-card-team-three"]'), "the plural team card");
+    assert.ok(node.textContent?.includes("3 messages"), "plural missing");
+  } finally {
+    await three.unmount();
+  }
+});

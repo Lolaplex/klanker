@@ -33,6 +33,7 @@ import re
 import subprocess
 import sys
 import threading
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -393,6 +394,29 @@ def _routine_notification_workspace(job: dict[str, Any], ws: "Workspace | None")
     if _routine_scope(job) == "user":
         return ""
     return str(getattr(ws, "id", "") or "") if ws is not None else ""
+
+
+def _routine_deeplink(ws_id: str, persona: str, session: str) -> str:
+    """Web deep-link into the workspace chat that produced a notification."""
+    if not (ws_id or session):
+        return "/"
+    return "/?" + urllib.parse.urlencode({
+        "workspace": ws_id,
+        "persona": persona,
+        "session": session,
+    })
+
+
+def _effective_routine_session(job: dict[str, Any]) -> str:
+    return str(job.get("session") or "").strip() or (
+        f"routine:{job.get('name')}" if job.get("name") else ""
+    )
+
+
+def _effective_routine_persona(job: dict[str, Any]) -> str:
+    return str(
+        job.get("specialist_id") or job.get("specialist") or job.get("persona") or ""
+    ).strip() or "default"
 
 
 def add_routine(
@@ -1318,12 +1342,17 @@ def _emit_routine_failure(
     from .notifsync import emit_klanker_notification
 
     name = str(job.get("name") or "")
+    ws_id = _routine_notification_workspace(job, ws)
+    eff_persona = _effective_routine_persona(job)
+    eff_session = _effective_routine_session(job)
     emit_klanker_notification(
         type="failure",
         title=f"Routine failed: {job.get('name')}",
         body=(reply or f"exit {code}")[:1000],
-        workspace=_routine_notification_workspace(job, ws),
-        session=str(job.get("session") or ""),
+        workspace=ws_id,
+        persona=eff_persona,
+        session=eff_session,
+        url=_routine_deeplink(ws_id, eff_persona, eff_session),
         source=f"routine:{job.get('name')}",
         ref_id=name,
         dedupe_key=f"routine-fail:{name}:{minute}",
@@ -1349,12 +1378,17 @@ def _schedule_failure_notification(
         or result.get("reply")
         or f"exit {result.get('exit_code')}"
     )[:1000]
+    ws_id = str(getattr(ws, "id", "") or schedule.get("workspace") or "")
+    eff_persona = _effective_routine_persona(schedule)
+    eff_session = _effective_routine_session(schedule)
     emit_klanker_notification(
         type="failure",
         title=f"Scheduled job failed: {name}",
         body=body,
-        workspace=str(getattr(ws, "id", "") or schedule.get("workspace") or ""),
-        session=str(schedule.get("session") or ""),
+        workspace=ws_id,
+        persona=eff_persona,
+        session=eff_session,
+        url=_routine_deeplink(ws_id, eff_persona, eff_session),
         source=f"schedule:{name}",
         ref_id=name,
         dedupe_key=f"schedule-fail:{name}:{minute}",
@@ -1728,12 +1762,17 @@ def perform_routine(
 
             name = str(job.get("name") or "")
             notification_target = _routine_notification_target(channel, user, target)
+            ws_id = _routine_notification_workspace(job, ws)
+            eff_persona = _effective_routine_persona(job)
+            eff_session = _effective_routine_session(job)
             record = emit_klanker_notification(
                 type="routine",
                 title=f"Routine: {job.get('name')}",
                 body=reply,
-                workspace=_routine_notification_workspace(job, ws),
-                session=str(job.get("session") or ""),
+                workspace=ws_id,
+                persona=eff_persona,
+                session=eff_session,
+                url=_routine_deeplink(ws_id, eff_persona, eff_session),
                 source=f"routine:{job.get('name')}",
                 ref_id=name,
                 target=notification_target,

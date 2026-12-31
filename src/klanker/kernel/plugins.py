@@ -46,6 +46,7 @@ BUILT_IN = {
     "builtin.map": {"name": "Workshop", "icon": "map"},
 }
 REMOVED_FILENAME = "removed.json"
+ADDED_FILENAME = "added.json"
 
 _PLUGIN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _TRUST_TIERS = {"L0", "L1", "L2"}
@@ -447,7 +448,10 @@ class PluginManager:
     def _built_in_on(self) -> list[bool]:
         home = plugin_home.person(self.host)
         there = effective_entries(home.root) if home else {}
-        return [f"{plugin_id}/{REMOVED_FILENAME}" not in there for plugin_id in BUILT_IN]
+        return [
+            f"{plugin_id}/{ADDED_FILENAME}" in there and f"{plugin_id}/{REMOVED_FILENAME}" not in there
+            for plugin_id in BUILT_IN
+        ]
 
     def set_built_in(self, plugin_id: str, on: bool) -> None:
         """Add or remove one of klanker's own apps, for the person everywhere."""
@@ -455,8 +459,10 @@ class PluginManager:
         if home is None:
             raise VerbError("missing_capability", "this computer does not know whose collection this is", {"plugin_id": plugin_id})
         if on:
+            plugin_home.write(home, plugin_id, ADDED_FILENAME, b"{}\n")
             plugin_home.drop(home, plugin_id, {REMOVED_FILENAME})
         else:
+            plugin_home.drop(home, plugin_id, {ADDED_FILENAME})
             plugin_home.write(home, plugin_id, REMOVED_FILENAME, b"{}\n")
 
     def _sync(self, workspace) -> None:

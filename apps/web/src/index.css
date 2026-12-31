@@ -259,12 +259,16 @@
 
   @media (max-width: 767px) {
     .composer {
-      padding-bottom: max(0.75rem, var(--sab));
+      padding-bottom: 0.75rem;
       transition: padding-bottom var(--kb-dur, 0.28s) cubic-bezier(0.32, 0.72, 0, 1);
     }
 
     [data-kb="open"] .composer {
       padding-bottom: 0.75rem;
+    }
+
+    [data-kb="open"] .mobile-tab-bar {
+      display: none;
     }
   }
 
