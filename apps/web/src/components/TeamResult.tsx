@@ -34,7 +34,7 @@ export function TeamResult({ team, workspace, count, onContinue, children }: {
       {children}
       <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-ink-dim">
         <button type="button" className={button} data-testid="team-continue" onClick={onContinue}>{tr("Keep talking")}</button>
-        <span>{tr("{count} messages", { count })}</span>
+        <span>{count === 1 ? tr("1 message") : tr("{count} messages", { count })}</span>
       </div>
     </div>
   );

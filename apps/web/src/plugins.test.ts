@@ -141,6 +141,56 @@ test("builtin probe is debug-gated out of the normal registry", () => {
   assert.ok(builtinPluginsForMode(false).some((plugin) => plugin.manifest.id === "builtin.workshop"), "normal builtin registry lost workshop");
 });
 
+test("builtin map and meet are opt-in: disabled by default, workshop hero stays enabled", () => {
+  const map = BUILTIN_PLUGINS.find((p) => p.manifest.id === "builtin.map")!;
+  const meet = BUILTIN_PLUGINS.find((p) => p.manifest.id === "builtin.meet")!;
+  const workshop = BUILTIN_PLUGINS.find((p) => p.manifest.id === "builtin.workshop")!;
+  const probe = BUILTIN_PLUGINS.find((p) => p.manifest.id === "builtin.probe")!;
+  assert.equal(map.row.enabled, false, "Workshop (builtin.map) must be opt-in");
+  assert.equal(meet.row.enabled, false, "Meet must be opt-in");
+  assert.equal(workshop.row.enabled, true, "Workbench hero card must stay available");
+  assert.equal(probe.row.enabled, true, "probe stays enabled behind the debugMode gate");
+});
+
+async function loadWithBuiltInRows(builtIn: Array<{ id: string; enabled: boolean }>): Promise<Array<{ id: string; enabled: boolean }>> {
+  const { api } = await import("./services/api.ts");
+  const orig = api.abiCall;
+  (api as any).abiCall = async (_inst: unknown, method: string) => {
+    if (method === "plugin.list") return { plugins: [], built_in: builtIn };
+    throw new Error(`unexpected abiCall ${method}`);
+  };
+  try {
+    const host = new PluginHost({ endpoint: { base_url: "http://test.local" } } as any, "ws_1");
+    const loaded = await host.load(builtinPluginsForMode(false));
+    return loaded.map((p) => ({ id: p.row.id, enabled: p.row.enabled }));
+  } finally {
+    (api as any).abiCall = orig;
+  }
+}
+
+test("PluginHost.load: fresh state adds zero user plugins beyond enabled defaults", async () => {
+  const rows = await loadWithBuiltInRows([]);
+  assert.equal(rows.some((r) => r.id === "builtin.map"), false, "Workshop auto-added on fresh state");
+  assert.equal(rows.some((r) => r.id === "builtin.meet"), false, "Meet auto-added on fresh state");
+  assert.ok(rows.some((r) => r.id === "builtin.workshop" && r.enabled), "Workbench hero missing");
+});
+
+test("PluginHost.load: server-enabled builtin.meet joins, server-disabled builtin.map stays out", async () => {
+  const rows = await loadWithBuiltInRows([
+    { id: "builtin.meet", enabled: true },
+    { id: "builtin.map", enabled: false },
+  ]);
+  const meet = rows.find((r) => r.id === "builtin.meet");
+  assert.ok(meet, "server-enabled builtin.meet not loaded");
+  assert.equal(meet!.enabled, true);
+  assert.equal(rows.some((r) => r.id === "builtin.map"), false, "server-disabled builtin.map loaded");
+});
+
+test("PluginHost.load: server-disabled builtin.meet is excluded", async () => {
+  const rows = await loadWithBuiltInRows([{ id: "builtin.meet", enabled: false }]);
+  assert.equal(rows.some((r) => r.id === "builtin.meet"), false, "disabled builtin.meet leaked into loaded");
+});
+
 test("ribbon opt-out: sidebarDefault false suppresses auto entries", () => {
   const host = new PluginHost({} as any, "ws_1");
   const quiet = {

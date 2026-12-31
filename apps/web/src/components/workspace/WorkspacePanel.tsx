@@ -2,7 +2,8 @@ import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties } from 
 import { ArrowLeft, Check, ChevronDown, Plus, UserPlus, X } from "lucide-react";
 import type { KlankerInstance, WorkspaceHosts, WorkspaceRow } from "../../types/klanker";
 import { t as tr, useI18n } from "../../i18n";
-import { AdaptivePopover } from "../ui/AdaptivePopover";
+import { AdaptivePopover, useIsNarrowMobile } from "../ui/AdaptivePopover";
+import { useBackDismiss } from "../../hooks/useBackDismiss";
 import { UnifiedDiffView } from "../UnifiedDiffView";
 import type { WorkbenchDetail, WorkspacePanelSection } from "./types";
 import { WorkspaceOverview } from "./WorkspaceOverview";
@@ -11,7 +12,10 @@ import { BgTab, ChangesTab, FilesTab } from "./tabs";
 
 const WorkspaceSettings = lazy(() => import("./WorkspaceSettings").then((m) => ({ default: m.WorkspaceSettings })));
 
-const TITLES: Record<Exclude<WorkspacePanelSection, "overview">, string> = {
+type WorkspaceTab = WorkspacePanelSection | "workspaces";
+
+const TITLES: Record<Exclude<WorkspaceTab, "overview">, string> = {
+  workspaces: "Workspaces",
   changes: "Changes",
   files: "Files",
   bg: "Terminal",
@@ -86,9 +90,11 @@ export function WorkspacePanel({
 }) {
   useI18n();
   const workspace = row.id;
-  const [innerSection, setInnerSection] = useState<WorkspacePanelSection>("overview");
+  const [innerSection, setInnerSection] = useState<WorkspaceTab>("overview");
+  const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [innerDetail, setInnerDetail] = useState<WorkbenchDetail | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const narrowMobile = useIsNarrowMobile();
   const [innerWidth, setInnerWidth] = useState(() => clampRailWidth(width));
   const [dragging, setDragging] = useState(false);
   // Mounts at zero width, then the rAF flip glides open — a directly-mounted
@@ -96,12 +102,19 @@ export function WorkspacePanel({
   const [shown, setShown] = useState(false);
   const drag = useRef<{ x: number; width: number } | null>(null);
   const resizeRef = useRef<(width: number) => void>(() => {});
-  const tab = controlledSection ?? innerSection;
+  const baseTab = controlledSection ?? innerSection;
+  const tab: WorkspaceTab = pickingWorkspace ? "workspaces" : baseTab;
   const detail = controlledDetail === undefined ? innerDetail : controlledDetail;
   const railWidth = clampRailWidth(onResize ? width : innerWidth);
   const setWidth = onResize ?? ((n: number) => setInnerWidth(clampRailWidth(n)));
   resizeRef.current = setWidth;
-  const setTab = (next: WorkspacePanelSection) => {
+  useBackDismiss(shown, onClose);
+  const setTab = (next: WorkspaceTab) => {
+    if (next === "workspaces") {
+      setPickingWorkspace(true);
+      return;
+    }
+    setPickingWorkspace(false);
     if (controlledSection === undefined) setInnerSection(next);
     onSectionChange?.(next);
   };
@@ -115,18 +128,19 @@ export function WorkspacePanel({
   };
   const tabProps = { instance, workspace, session, openDetail, notify };
   // Back from a file or diff leads to the list it was opened from.
-  const detailFrom = useRef<WorkspacePanelSection>("overview");
+  const detailFrom = useRef<WorkspaceTab>("overview");
   useEffect(() => {
-    if (tab !== "detail") detailFrom.current = tab === "changes" || tab === "files" || tab === "bg" ? tab : "overview";
+    if (tab !== "detail" && tab !== "workspaces") detailFrom.current = tab === "changes" || tab === "files" || tab === "bg" ? tab : "overview";
   }, [tab]);
   const lastSettings = useRef<WorkspacePanelSection>("general");
   useEffect(() => {
-    if (SETTINGS.has(tab)) lastSettings.current = tab;
+    if (SETTINGS.has(tab as WorkspacePanelSection)) lastSettings.current = tab as WorkspacePanelSection;
   }, [tab]);
   const back = () => setTab(tab === "detail" ? detailFrom.current : "overview");
+  useBackDismiss(shown && tab !== "overview", back);
   const name = row.label || row.id || "default";
   const elsewhere = !!activeWorkspaceId && activeWorkspaceId !== workspace;
-  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspacePanelSection>>(() => new Set([tab]));
+  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTab>>(() => new Set([tab]));
 
   useEffect(() => {
     setVisitedTabs(new Set([tab]));
@@ -144,6 +158,7 @@ export function WorkspacePanel({
   useEffect(() => {
     if (!open) {
       setShown(false);
+      setPickingWorkspace(false);
       return;
     }
     const id = requestAnimationFrame(() => setShown(true));
@@ -182,7 +197,7 @@ export function WorkspacePanel({
           ? "none"
           : "width 0.34s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.34s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.34s cubic-bezier(0.22, 1, 0.36, 1)",
       } as CSSProperties}
-      className={`fixed inset-0 z-50 flex w-full flex-col border-l border-subtle bg-surface font-mono text-xs md:relative md:z-auto md:shrink-0 ${widthClasses}`}
+      className={`absolute inset-0 z-40 flex w-full flex-col border-l border-subtle bg-surface font-mono text-xs md:relative md:z-auto md:shrink-0 ${widthClasses}`}
     >
       <div
         role="separator"
@@ -203,6 +218,18 @@ export function WorkspacePanel({
         )}
         <div className="min-w-0 flex-1 px-1">
           {tab === "overview" ? (
+            narrowMobile ? (
+              <button
+                type="button"
+                data-testid="workspace-panel-picker"
+                title={tr("Show another workspace")}
+                onClick={() => setPickingWorkspace(true)}
+                className="flex h-11 max-w-full items-center gap-1.5 rounded-md px-2 text-left hover:bg-hover"
+              >
+                <span className="truncate text-[14px] font-semibold text-ink-primary">{name}</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
+              </button>
+            ) : (
             <AdaptivePopover
               open={pickerOpen}
               onOpenChange={setPickerOpen}
@@ -231,6 +258,7 @@ export function WorkspacePanel({
                 </div>
               )}
             </AdaptivePopover>
+            )
           ) : (
             <>
               <div className="truncate text-[13px] font-semibold text-ink-primary">{tr(TITLES[tab])}</div>
@@ -249,13 +277,27 @@ export function WorkspacePanel({
         </div>
       ) : null}
       <div key={`${instance.id}:${workspace}`} className="min-h-0 flex-1 overflow-hidden">
+        {tab === "workspaces" ? (
+          <div className="h-full overflow-y-auto overscroll-y-contain py-1" role="list" data-testid="workspace-panel-picker-page">
+            {workspaces.map((w) => (
+              <button key={w.id} type="button" role="listitem" data-testid={`workspace-panel-pick-${w.id}`} onClick={() => { onSelectWorkspace?.(w.id); setTab("overview"); }} className={`${pickRow} min-h-11`}>
+                <Check className={`h-3.5 w-3.5 shrink-0 ${w.id === workspace ? "text-ink-primary" : "opacity-0"}`} />
+                <span className="min-w-0 flex-1 truncate">{w.label || w.id}</span>
+                {w.id === activeWorkspaceId ? <span className="shrink-0 text-[10px] text-ink-muted">{tr("this chat")}</span> : null}
+              </button>
+            ))}
+            <div className="my-1 border-t border-subtle" />
+            {onNewWorkspace ? <button type="button" onClick={() => { setTab("overview"); onNewWorkspace(); }} className={`${pickRow} min-h-11`}><Plus className="h-3.5 w-3.5 shrink-0" />{tr("New workspace")}</button> : null}
+            {onJoinWorkspace ? <button type="button" onClick={() => { setTab("overview"); onJoinWorkspace(); }} className={`${pickRow} min-h-11`}><UserPlus className="h-3.5 w-3.5 shrink-0" />{tr("Join workspace")}</button> : null}
+          </div>
+        ) : null}
         {tab === "overview" ? (
           <WorkspaceOverview instance={instance} workspace={row} hosts={hosts} session={session} unread={unread} onOpen={setTab} />
         ) : null}
-        {settings && [...visitedTabs].some((s) => SETTINGS.has(s)) ? (
-          <div hidden={!SETTINGS.has(tab)} className="h-full min-h-0 overflow-hidden" data-testid="workspace-pane-settings">
+        {settings && [...visitedTabs].some((s) => SETTINGS.has(s as WorkspacePanelSection)) ? (
+          <div hidden={!SETTINGS.has(tab as WorkspacePanelSection)} className="h-full min-h-0 overflow-hidden" data-testid="workspace-pane-settings">
             <Suspense fallback={null}>
-              <WorkspaceSettings {...settings} instance={instance} workspace={row} section={(SETTINGS.has(tab) ? tab : lastSettings.current) as WorkspaceSection} />
+              <WorkspaceSettings {...settings} instance={instance} workspace={row} section={(SETTINGS.has(tab as WorkspacePanelSection) ? tab : lastSettings.current) as WorkspaceSection} />
             </Suspense>
           </div>
         ) : null}

@@ -125,16 +125,15 @@ def test_klankers_own_apps_can_be_removed_everywhere(pair):  # noqa: F811
     def on(computer, ws="own"):
         return {row["id"]: row["enabled"] for row in computer("plugin.list", ws)["built_in"]}
 
-    assert on(one) == {"builtin.meet": True, "builtin.map": True}
-    one("plugin.uninstall", plugin_id="builtin.meet")
-    assert on(one) == on(one, "team") == {"builtin.meet": False, "builtin.map": True}
-    assert "builtin.meet" not in one.rows()
+    assert on(one) == {"builtin.meet": False, "builtin.map": False}
+    one("plugin.install", package="builtin.meet")
+    assert on(one) == on(one, "team") == {"builtin.meet": True, "builtin.map": False}
     one.send(two)
-    assert on(two)["builtin.meet"] is False
-    two("plugin.install", package="builtin.meet")
     assert on(two)["builtin.meet"] is True
+    two("plugin.uninstall", plugin_id="builtin.meet")
+    assert on(two)["builtin.meet"] is False
     two.send(one)
-    assert on(one)["builtin.meet"] is True
+    assert on(one)["builtin.meet"] is False
 
 
 def test_only_the_person_deletes_data(pair):  # noqa: F811

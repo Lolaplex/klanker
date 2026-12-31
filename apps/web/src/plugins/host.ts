@@ -98,15 +98,26 @@ export class PluginHost {
    *  builtins. Fails soft per plugin — one bad manifest can't kill the host. */
   async load(builtins: LoadedPlugin[] = []): Promise<LoadedPlugin[]> {
     let loaded: LoadedPlugin[] = builtins.filter((p) => p.row.enabled);
+    const builtinById = new Map(builtins.map((p) => [p.row.id, p]));
     let rows: PluginRow[] = [];
     try {
       const res = await api.abiCall<{ plugins?: PluginRow[]; built_in?: PluginRow[] }>(
         this.inst, "plugin.list", {}, { workspace_id: this.workspaceId }
       );
       rows = res?.plugins ?? [];
-      // Our own that the person removed. An older server knows none.
-      const removed = new Set((res?.built_in ?? []).filter((row) => !row.enabled).map((row) => row.id));
-      loaded = loaded.filter((p) => !removed.has(p.row.id));
+      // Server state wins over factory defaults: an explicitly enabled
+      // builtin joins the strip, a disabled one leaves — even one that
+      // ships enabled by default. An older server knows none.
+      for (const row of res?.built_in ?? []) {
+        if (row.enabled) {
+          if (!loaded.some((p) => p.row.id === row.id)) {
+            const base = builtinById.get(row.id);
+            if (base) loaded.push({ ...base, row: { ...base.row, enabled: true } });
+          }
+        } else {
+          loaded = loaded.filter((p) => p.row.id !== row.id);
+        }
+      }
     } catch {
       return loaded; // serve unreachable or pre-abi relay → builtins only
     }

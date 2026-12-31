@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -416,15 +417,25 @@ def run_child(bid: str, *, user: str, provider: str) -> int:
 
             task = str(meta.get("task") or "")
             session = str(meta.get("session") or "")
+            persona = str(meta.get("persona") or "").strip() or "default"
+            if ws_ref or session:
+                url = "/?" + urllib.parse.urlencode({
+                    "workspace": ws_ref,
+                    "persona": persona,
+                    "session": session,
+                })
+            else:
+                url = "/"
             emit_klanker_notification(
                 type="bg_job" if rc == 0 else "failure",
                 title=f"Background task {'finished' if rc == 0 else 'failed'}: {task[:80]}",
                 body=log_tail(bid, lines=20) or f"exit {rc}",
                 workspace=ws_ref,
+                persona=persona,
                 session=session,
                 source=f"bg:{bid}",
                 ref_id=bid,
-                url=f"/?workspace={ws_ref}&session={session}" if ws_ref else "/",
+                url=url,
             )
         except Exception:  # noqa: BLE001 - notification must never change rc
             pass

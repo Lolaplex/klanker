@@ -25,7 +25,7 @@ export const BUILTIN_PLUGINS: LoadedPlugin[] = [
   },
   {
     origin: "first-party",
-    row: { id: "builtin.map", version: "0.1.0", trust_tier: "L0", enabled: true, origin: "first-party" },
+    row: { id: "builtin.map", version: "0.1.0", trust_tier: "L0", enabled: false, origin: "first-party" },
     manifest: {
       schema: "plugin/v1",
       id: "builtin.map",
@@ -41,7 +41,7 @@ export const BUILTIN_PLUGINS: LoadedPlugin[] = [
   },
   {
     origin: "first-party",
-    row: { id: "builtin.meet", version: "0.1.0", trust_tier: "L0", enabled: true, origin: "first-party" },
+    row: { id: "builtin.meet", version: "0.1.0", trust_tier: "L0", enabled: false, origin: "first-party" },
     manifest: {
       schema: "plugin/v1",
       id: "builtin.meet",

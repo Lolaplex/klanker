@@ -28,6 +28,22 @@ export function isNarrowMobileViewport(): boolean {
   }
 }
 
+export function useIsNarrowMobile(): boolean {
+  const [narrow, setNarrow] = useState(() => isNarrowMobileViewport());
+  useEffect(() => {
+    const sync = () => setNarrow(isNarrowMobileViewport());
+    sync();
+    const mq = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 767px)") : null;
+    mq?.addEventListener?.("change", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      mq?.removeEventListener?.("change", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+  return narrow;
+}
+
 /** Direct evidence wins on desktop: touch/pen means sheet, an explicit mouse
  *  click means popover. Narrow viewports always mean sheet — hybrid devices
  *  and mobile emulation often report a precise pointer while still needing

@@ -142,6 +142,10 @@ export function useKeyboardViewport(): { kbBox: { height: number; top: number } 
         performance.now() - focusInAt >= 360
           ? Math.round(vv.offsetTop)
           : 0;
+      const kbInset = keyboardOpen
+        ? Math.max(0, Math.round(fullHeight - (vv.height + vv.offsetTop)))
+        : 0;
+      document.documentElement.style.setProperty("--kb-inset", `${kbInset}px`);
       if (focused || keyboardOpen) {
         setStandaloneLock(true);
       }
@@ -272,6 +276,7 @@ export function useKeyboardViewport(): { kbBox: { height: number; top: number } 
       vv.removeEventListener("scroll", scheduleSync);
       window.removeEventListener("resize", scheduleSync);
       window.removeEventListener("scroll", clampScroll);
+      document.documentElement.style.setProperty("--kb-inset", "0px");
     };
   }, []);
 

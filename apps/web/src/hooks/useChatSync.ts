@@ -141,15 +141,21 @@ export function useChatSync(args: {
       if (cached && chat.messages.length === 0) {
         apply(cached);
       }
-      const events = await fetchSWR(
-        sessionEventsKey(inst.id, ws, persona, session),
-        async () => {
-          const detail = await api.sessionDetail(inst, ws, persona, session);
-          if (detail?.artifacts) detailArtifactsRef.current.set(eventsKey, detail.artifacts);
-          return detail ? detail.events : null;
-        },
-        { ttlMs: 15_000, persist: "session", force }
-      );
+      let events: NonNullable<Awaited<ReturnType<typeof api.sessionEvents>>> | null = null;
+      try {
+        events = await fetchSWR(
+          sessionEventsKey(inst.id, ws, persona, session),
+          async () => {
+            const detail = await api.sessionDetail(inst, ws, persona, session);
+            if (!detail) throw new Error("session_detail_unavailable");
+            if (detail.artifacts) detailArtifactsRef.current.set(eventsKey, detail.artifacts);
+            return detail.events;
+          },
+          { ttlMs: 15_000, persist: "session", force }
+        );
+      } catch {
+        events = null;
+      }
       if (events) processEvents(events);
     };
     // Multi-device resume: server-side active state is authoritative. If a

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../services/api";
 import type { KlankerInstance } from "../types/klanker";
 import type { PluginRow } from "../plugins/types";
-import { Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { surfaceBtnClass, surfaceBtnPrimaryClass, surfaceIconBtnClass } from "./SurfaceShell";
 import { t as tr } from "../i18n";
 
@@ -157,8 +157,16 @@ export function PluginSwitch({ row, switches }: { row: SwitchablePlugin; switche
         </button>
       ) : null}
       {row.enabled ? null : (
-        <button type="button" data-testid={`plugin-add-${row.id}`} aria-label={tr("Add {name}", { name })} disabled={busy} onClick={() => switches.add(row)} className={surfaceBtnPrimaryClass}>
-          {tr("Add")}
+        <button
+          type="button"
+          data-testid={`plugin-add-${row.id}`}
+          aria-label={tr("Add {name}", { name })}
+          title={tr("Add {name}", { name })}
+          disabled={busy}
+          onClick={() => switches.add(row)}
+          className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-md border border-strong bg-accent text-accent-ink transition-colors hover:opacity-90 disabled:opacity-40"
+        >
+          <Plus className="h-4 w-4" />
         </button>
       )}
       {row.enabled || !row.packaged ? (

@@ -71,6 +71,32 @@ def _synced_sessions(ws) -> dict[str, dict]:
         return {}
 
 
+def _authoritative_session_personas(ws) -> dict[str, str]:
+    """Persona per session from the relay session registry, when available.
+
+    The message projection (``_synced_sessions``) only knows the persona a
+    message carried; the registry knows the session owner. Empty when relay
+    or traces are unavailable — callers fall back to the projection.
+    """
+    try:
+        from agents_relay.workspaces import list_sessions
+    except Exception:  # noqa: BLE001 - relay session registry unavailable
+        return {}
+    try:
+        rows = list_sessions(ws, include_empty=True, include_internal=True)
+    except Exception:  # noqa: BLE001 - no traces plane means no registry rows
+        return {}
+    out: dict[str, str] = {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        persona = str(row.get("persona") or "")
+        sid = str(row.get("id") or "")
+        if sid and persona:
+            out[sid] = persona
+    return out
+
+
 def _is_home(session: str) -> bool:
     try:
         from .orchestrator_home import is_home_session
@@ -604,9 +630,17 @@ def workspace_cards(host, ws, planned_rows: list[dict] | None = None, helpers: d
     asking = {(str(ws.id), str((c.get("item") or {}).get("session") or c.get("session") or "")) for c in waiting}
     work = _work_cards(ws, sessions, active, helpers) + _helper_cards(ws, sessions, active | asking, helpers)
     results = _result_cards(ws, sessions, active | set(helpers), waiting)
-    for card in waiting + results:
-        if card.get("session"):
-            card["persona"] = str((sessions.get(card["session"]) or {}).get("persona") or "")
+    session_cards = [c for c in waiting + work + results if c.get("session")]
+    needs_auth = any(
+        not str((sessions.get(str(c.get("session") or "")) or {}).get("persona") or "")
+        for c in session_cards
+    )
+    auth_personas = _authoritative_session_personas(ws) if needs_auth else {}
+    for card in session_cards:
+        sid = str(card.get("session") or "")
+        resolved = str((sessions.get(sid) or {}).get("persona") or "") or auth_personas.get(sid, "")
+        if resolved or not card.get("persona"):
+            card["persona"] = resolved
     tail: list[dict] = []
     date = _date_card(ws, planned_rows)
     if date is not None:

@@ -548,3 +548,21 @@ def test_a_run_whose_first_message_is_not_stored_yet_is_known(host, ws, conn, au
     card = next(c for w in overview_mod.overview_payload(host)["workspaces"]
                 for c in w["cards"] if c.get("session") == "ses_new")
     assert (card["title"], card["persona"]) == ("Write two lines", "nora")
+
+
+def test_answer_card_persona_comes_from_the_authoritative_session_registry(host, ws, conn, authed, monkeypatch):
+    import agents_relay.workspaces as relay_workspaces
+
+    project(ws, conn, [
+        line(iso_at(-120), "user", "hello there", session="ses_auth"),
+        line(iso_at(-110), "assistant", "plain answer", session="ses_auth"),
+    ])
+    monkeypatch.setattr(
+        relay_workspaces,
+        "list_sessions",
+        lambda ws_arg, **kw: [{"id": "ses_auth", "persona": "nova"}],
+    )
+    cards = {c.get("session"): c for w in overview_mod.overview_payload(host)["workspaces"] for c in w["cards"]}
+    answer = cards["ses_auth"]
+    assert answer["kind"] == "answer"
+    assert answer["persona"] == "nova"

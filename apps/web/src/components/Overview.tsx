@@ -25,6 +25,7 @@ import type { MainClientProfile } from "../mainClient";
 import type { SpecialistScope } from "../services/api";
 import { api } from "../services/api";
 import { AssigneeBadge } from "./AssigneeBadge";
+import { Check } from "lucide-react";
 
 const TopicField = lazy(() => import("./TopicField").then((m) => ({ default: m.TopicField })));
 const AgentsSection = lazy(() => import("./AgentsSection").then((m) => ({ default: m.AgentsSection })));
@@ -368,7 +369,7 @@ function CardBody({ ws, card, deck, goalEdit, props }: {
           ))}
         </div>
         <div className="ov-foot">
-          <span className="ov-chip">{t("{count} messages", { count: row.count })}</span>
+          <span className="ov-chip">{row.count === 1 ? t("1 message") : t("{count} messages", { count: row.count })}</span>
           <button type="button" className="ov-btn ov-btn-primary" data-testid={`team-card-read-${card.key}`} onClick={(event) => { stop(event); if (row.session) props.onOpenChat(ws, row.session, row.persona); }}>{t("Read along")}</button>
           <button type="button" className="ov-btn" data-testid={`team-card-stop-${card.key}`} onClick={(event) => { stop(event); setTeamError(""); void stopTeamCard(props, ws, row).catch((error) => setTeamError(error instanceof Error ? error.message : String(error))); }}>{t("Stop")}</button>
         </div>
@@ -517,7 +518,13 @@ function OpenWorkspace({ ws, row, cards, props }: {
           {cards.map((card) => <CardView key={card.key} ws={id} card={card} deck slide="" props={props} />)}
         </div>
       ) : (
-        <div className="ov-card ov-front ov-empty" data-testid={`overview-empty-${id}`}>{t("Nothing open")}</div>
+        <div className="ov-empty-panel" data-testid={`overview-empty-${id}`}>
+          <span className="ov-nothing-icon" aria-hidden="true"><Check className="h-4 w-4" /></span>
+          <div className="ov-nothing-copy">
+            <div className="ov-nothing-title">{t("Nothing open")}</div>
+            <p className="ov-nothing-sub">{t("Start a new chat or type below.")}</p>
+          </div>
+        </div>
       )}
       <Suspense fallback={null}>
         <AgentsSection
@@ -580,7 +587,32 @@ export function Overview(props: OverviewProps) {
             ))}
           </div>
         ))}
-        {!stacks.length && props.loaded !== false ? <div className="ov-nothing" data-testid="overview-nothing-open">{t("Nothing open")}</div> : null}
+        {!stacks.length && props.loaded !== false ? (
+          <section className="ov-nothing" data-testid="overview-nothing-open">
+            <div className="ov-nothing-head">
+              <span className="ov-nothing-icon" aria-hidden="true"><Check className="h-4 w-4" /></span>
+              <div className="ov-nothing-copy">
+                <h2 className="ov-nothing-title">{t("Nothing open")}</h2>
+                <p className="ov-nothing-sub">{t("Open tasks, approvals, and replies from your workspaces show up here.")}</p>
+              </div>
+            </div>
+            {props.workspaces.length ? (
+              <div className="ov-nothing-workspaces" data-testid="overview-empty-workspaces">
+                {props.workspaces.map((ws) => (
+                  <button
+                    key={ws.id}
+                    type="button"
+                    className="ov-nothing-ws"
+                    data-testid={`overview-empty-ws-${ws.id}`}
+                    onClick={() => props.onOpenWorkspace(ws.id)}
+                  >
+                    {ws.label || ws.id}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
         {hiddenRows.length ? (
           <div className="ov-hidden" data-testid="overview-hidden">
             <span>{t("Hidden")}</span>

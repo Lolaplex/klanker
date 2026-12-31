@@ -100,6 +100,14 @@ def _envelope(verb: str, params: dict, **overrides):
     return env
 
 
+def test_unknown_route_404_sends_no_store_cache_headers(abi_server):
+    status, headers, _body = _request(abi_server, "GET", "/v1/abi/no-such-route")
+    assert status == 404
+    assert headers.get("Cache-Control") == "no-store"
+    assert headers.get("CDN-Cache-Control") == "no-store"
+    assert headers.get("Cloudflare-CDN-Cache-Control") == "no-store"
+
+
 def test_abi_health_describe_and_legacy_health_regression(abi_server):
     status, health = _json(abi_server, "GET", "/v1/abi/health", auth=False)
     assert status == 200

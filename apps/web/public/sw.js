@@ -2,7 +2,7 @@
 // never waits for the network; a new build is fetched whole in the background
 // and only then replaces the old one. /v1/* and /health are auth/live data and
 // must never touch the cache: offline means "the shell opens, data calls fail".
-const CACHE = "klanker-shell-v16";
+const CACHE = "klanker-shell-v17";
 const PAGE = "/index.html";
 const STATICS = [
   "/manifest.webmanifest?v=4",
@@ -52,7 +52,7 @@ const appHtml = (html) => html.replace(/<script\b[^>]*>(?:(?!<\/script>)[^])*?<\
   (script) => script.includes("/cdn-cgi/") ? "" : script);
 
 async function store(cache, path) {
-  const res = await fetch(path);
+  const res = await fetch(path, { cache: "no-store" });
   if (!cacheable(res)) throw new Error(`${path}: ${res.status}`);
   await cache.put(path, res);
 }

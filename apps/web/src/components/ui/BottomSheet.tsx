@@ -42,14 +42,14 @@ export function BottomSheet({
     <Drawer.Root open={open} onOpenChange={(next) => onOpenChange(next)} swipeDirection="down">
       <Drawer.Portal>
         <Drawer.Backdrop className="fixed inset-0 z-[92] bg-black/70 transition-opacity data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
-        <Drawer.Viewport className="fixed inset-0 z-[93] flex items-end justify-center pointer-events-none">
+        <Drawer.Viewport className="fixed inset-0 z-[93] flex items-end justify-center pointer-events-none" style={{ paddingBottom: "var(--kb-inset, 0px)" }}>
           <Drawer.Popup
             initialFocus={false}
-            className={`${widthClass} pointer-events-auto inset-x-0 bottom-0 max-h-[82dvh] overflow-hidden rounded-t-2xl border-x-0 border-b-0 border-t border-strong bg-surface pb-[max(1rem,var(--sab))] text-ink-primary shadow-2xl outline-none transition-transform data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full`}
+            className={`${widthClass} pointer-events-auto inset-x-0 bottom-0 max-h-[min(82dvh,calc(var(--vvh,100dvh)-1rem))] overflow-hidden rounded-t-2xl border-x-0 border-b-0 border-t border-strong bg-surface pb-[max(1rem,var(--sab))] text-ink-primary shadow-2xl outline-none transition-transform data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full`}
           >
             <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-hover" aria-hidden="true" />
             <Drawer.Title className="sr-only">{title}</Drawer.Title>
-            <Drawer.Content className="max-h-[calc(82dvh-2rem)] overflow-y-auto overscroll-y-contain pb-2">
+            <Drawer.Content className="max-h-[min(calc(82dvh-2rem),calc(var(--vvh,100dvh)-3.5rem))] overflow-y-auto overscroll-y-contain pb-2">
               {children}
             </Drawer.Content>
           </Drawer.Popup>

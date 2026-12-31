@@ -359,7 +359,8 @@ def test_bg_run_child_emits_bg_job_and_failure(tmp_path, monkeypatch):
     assert ok["session"] == "ses_bg_ok"
     assert ok["source"] == "bg:bg_ok"
     assert ok["ref_id"] == "bg_ok"
-    assert ok["url"] == "/?workspace=alpha&session=ses_bg_ok"
+    assert ok["persona"] == "default"
+    assert ok["url"] == "/?workspace=alpha&persona=default&session=ses_bg_ok"
     assert "line2" in ok["body"]
     assert bad["title"] == "Background task failed: check the thing"
     assert bad["source"] == "bg:bg_bad"

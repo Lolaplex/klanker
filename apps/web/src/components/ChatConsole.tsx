@@ -647,7 +647,6 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       setFiles={setFiles}
       fileProblem={fileProblem}
       textareaRef={textareaRef}
-      hero={Boolean(orchestratorSurface)}
       fileRef={fileRef}
       isLoading={isLoading}
       canStop={isLoading || remoteActive}

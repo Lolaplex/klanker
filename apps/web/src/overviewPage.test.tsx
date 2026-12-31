@@ -287,3 +287,18 @@ test("a hidden stack stays away after a reload, says when it waits, and comes ba
     localStorage.removeItem(HIDDEN_STACKS_STORAGE_KEY);
   }
 });
+
+test("the empty overview anchors quick workspace pills that open the workspace", async () => {
+  localStorage.removeItem(HIDDEN_STACKS_STORAGE_KEY);
+  const opened: (string | null)[] = [];
+  const view = await render(<Overview {...props({ onOpenWorkspace: (id) => opened.push(id) })} />);
+  try {
+    const panel = view.host.querySelector('[data-testid="overview-nothing-open"]');
+    assert.ok(panel, "the empty panel is missing");
+    assert.ok(panel.textContent?.includes("Nothing open"));
+    await click(view.host.querySelector('[data-testid="overview-empty-ws-ws-one"]')!);
+    assert.deepEqual(opened, ["ws-one"]);
+  } finally {
+    await view.unmount();
+  }
+});
