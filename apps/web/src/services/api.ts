@@ -3569,17 +3569,21 @@ export const api = {
       const res = await authedFetch(inst, `${base(inst)}/v1/capabilities`, {
         headers: headers(inst),
       });
-      if (!res.ok) return { store: false, voice: false, caldav: false, sttConfigured: null, sttReason: null };
-      const r = (await res.json()) as Partial<RelayCapabilities> & { stt_configured?: boolean; stt_reason?: string };
+      if (!res.ok) return { store: false, voice: false, caldav: false, sttConfigured: null, sttReason: null, sttProvider: null, sttStreaming: null };
+      const r = (await res.json()) as Partial<RelayCapabilities> & { stt_configured?: boolean; stt_reason?: string; stt_provider?: string | null; stt_streaming?: boolean };
+      const sttProvider = typeof r.stt_provider === "string" && r.stt_provider ? r.stt_provider : null;
+      const sttStreaming = typeof r.stt_streaming === "boolean" ? r.stt_streaming : false;
       return {
         store: Boolean(r.store),
         voice: Boolean(r.voice),
         caldav: Boolean(r.caldav),
         sttConfigured: typeof r.stt_configured === "boolean" ? r.stt_configured : null,
         sttReason: typeof r.stt_reason === "string" ? r.stt_reason : null,
+        sttProvider,
+        sttStreaming,
       };
     } catch {
-      return { store: false, voice: false, caldav: false, sttConfigured: null, sttReason: null };
+      return { store: false, voice: false, caldav: false, sttConfigured: null, sttReason: null, sttProvider: null, sttStreaming: null };
     }
   },
 

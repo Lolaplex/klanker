@@ -633,6 +633,8 @@ export interface RelayCapabilities {
   /** null = relay too old to report speech-to-text configuration. */
   sttConfigured: boolean | null;
   sttReason: string | null;
+  sttProvider?: string | null;
+  sttStreaming?: boolean | null;
 }
 
 // --- hub links / paired devices ------------------------------------------

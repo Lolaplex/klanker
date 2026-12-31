@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Share a workspace with another person by user id. Memory, goal and "later" go both ways and work offline; chats and personal notes stay private. Changes to the same note are merged, and both versions are kept.
 
 ### Changed
+- The topbar chat export and workspace buttons only show while a chat conversation is open, on phones and computers.
+- The composer voice input is redesigned as a dedicated recording bar with a live audio level meter, a timer, and cancel and done buttons: stopping is guaranteed on iOS Safari, a clear setup prompt appears when no speech-to-text provider is configured, and live incremental streaming transcripts show when the connected STT provider supports them.
 - Notes, Mail, Images and Calendar are parts of the app instead of windows inside it: same look, same controls, full height on the phone. Your data, permissions and the place in the bar stay as they were.
 - Plugins you build yourself stay isolated, but look like the rest: the kit brings the type, buttons, cards and lists of the app, and an open one follows when you change theme or language.
 

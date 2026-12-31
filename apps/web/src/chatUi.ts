@@ -37,6 +37,26 @@ export function visibleImageSrc(src: string | null | undefined): string {
   return "";
 }
 
+export function isChatTopbarVisible(input: {
+  hasActiveInstance: boolean;
+  attentionPageOpen: boolean;
+  pluginSurfaceOpen: boolean;
+  primaryView: string;
+  showOverviewSurface: boolean;
+  overviewSurfaceOpen: boolean;
+  homeChatOpen: boolean;
+  messageCount: number;
+}): boolean {
+  return Boolean(
+    input.hasActiveInstance &&
+    !input.attentionPageOpen &&
+    !input.pluginSurfaceOpen &&
+    input.primaryView === "overview" &&
+    !input.showOverviewSurface &&
+    !(input.overviewSurfaceOpen && input.homeChatOpen && input.messageCount === 0)
+  );
+}
+
 /** Drop the single trailing newline a fenced block keeps, and nothing else. */
 export function codeFenceText(raw: string): string {
   return raw.replace(/\n$/, "");
