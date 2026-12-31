@@ -29,6 +29,8 @@ States: `open | claimed | landed | waived` · Evidence: `V | M | C | D`
 | cold-start-auth | serve | — | web | open | V |
 | compiled-core | store | — | any | open | M |
 | critic-loop | harness | — | any | open | M |
+| custom-layout | serve | custom-look | web | open | D |
+| custom-look | serve | ui-contrast-and-legibility | web | open | M |
 | deepseek-chat-demo-harvest | serve | — | web | open | D |
 | design-per-actor-user-planes | docs | — | any | landed | D |
 | desktop-updater-and-bundled-runtime | serve | — | any | landed | M |

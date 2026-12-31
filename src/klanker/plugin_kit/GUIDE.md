@@ -20,6 +20,9 @@ Rules of the window
   still be there after closing the window.
 - Put text from outside or from the person on the page with textContent, never
   innerHTML.
+- It should look like a page of Klanker, not like a page inside it: no frame, no
+  title bar, no logo of its own. app.css already has the type, buttons
+  (.main, .danger), fields, .card, .list, .row and .empty. Use them first.
 - It must work at 360 px width and with a finger. Handle empty lists and errors.
 - Write the texts in the person's language.
 
@@ -36,6 +39,6 @@ plugin.json
 
 When it is done
 1. Call mcp.plugin.save. If it names problems, fix them and save again.
-2. Tell the person in one or two sentences what it does, and that they switch it
-   on in the Workbench. You cannot switch it on yourself.
+2. Tell the person in one or two sentences what it does, and that they add it
+   in the Workbench. You cannot add it yourself.
 Saving clears the draft folder. mcp.plugin.open brings it back for a change.

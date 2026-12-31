@@ -6,6 +6,10 @@ import { createRoot } from "react-dom/client";
 import { PluginGalleryPanel } from "./components/PluginGalleryPanel.tsx";
 import { Workshop } from "./components/workshop/Workshop.tsx";
 import { createBridge } from "./plugins/bridge.ts";
+import { BUILTIN_PLUGINS } from "./plugins/builtin.ts";
+import { PluginHost } from "./plugins/host.ts";
+import { PluginTabSurface } from "./plugins/mounts.tsx";
+import { registerNativeTab } from "./plugins/nativeMounts.ts";
 import { keepUnchanged } from "./plugins/usePlugins.ts";
 import type { LoadedPlugin } from "./plugins/types.ts";
 import type { KlankerInstance } from "./types/klanker.ts";
@@ -59,23 +63,24 @@ async function mount(element: ReactElement = gallery()) {
 test("a plugin that runs a program starts only after the person agreed to exactly that", async () => {
   const calls = server({ runs: "/opt/demo serve", secrets: ["DEMO_KEY"], digest: "abc" });
   const page = await mount();
-  await page.click("plugin-switch-demo");
+  await page.click("plugin-add-demo");
   assert.ok(!calls.some((c) => c.verb === "plugin.enable"));
   const text = page.el("plugin-permissions")?.textContent ?? "";
   assert.ok(text.includes("/opt/demo serve") && text.includes("DEMO_KEY"));
   await page.click("plugin-allow");
   assert.deepEqual(calls.find((c) => c.verb === "plugin.enable")?.params, { plugin_id: "demo", accept: "abc" });
-  assert.equal(page.el("plugin-switch-demo")?.getAttribute("aria-checked"), "true");
+  assert.equal(page.el("plugin-add-demo"), null);
   assert.equal(page.el("plugin-permissions"), null);
-  await page.click("plugin-switch-demo");
-  assert.equal(page.el("plugin-switch-demo")?.getAttribute("aria-checked"), "false");
+  await page.click("plugin-remove-demo");
+  await page.click("plugin-remove-keep");
+  assert.ok(page.el("plugin-add-demo"));
   page.done();
 });
 
 test("a plugin without a program is switched on at once", async () => {
   const calls = server();
   const page = await mount();
-  await page.click("plugin-switch-demo");
+  await page.click("plugin-add-demo");
   assert.deepEqual(calls.find((c) => c.verb === "plugin.enable")?.params, { plugin_id: "demo" });
   page.done();
 });
@@ -114,7 +119,7 @@ test("an open plugin window stays when the list is read again", () => {
 test("a plugin from a package is added and then asks what it may do", async () => {
   const calls = server({ runs: "demo mcp", secrets: [], digest: "abc" }, true);
   const page = await mount();
-  await page.click("plugin-switch-demo");
+  await page.click("plugin-add-demo");
   assert.deepEqual(calls.find((c) => c.verb === "plugin.install")?.params, { package: "demo" });
   assert.ok(page.el("plugin-permissions"));
   assert.ok(!calls.some((c) => c.verb === "plugin.enable"));
@@ -125,16 +130,75 @@ test("every plugin is listed once, with its icon, whether it is on or not", asyn
   for (const offered of [true, false]) {
     server(undefined, offered);
     const page = await mount();
-    assert.equal(page.host.querySelectorAll('[role="switch"]').length, 1);
+    assert.equal(page.host.querySelectorAll('[data-testid="plugin-add-demo"]').length, 1);
     assert.ok(page.host.querySelector(".lucide-mail"));
     page.done();
   }
   server(undefined, false, { enabled: true });
   const two = [demoEntry, { ...demoEntry, key: "demo:second", contributionId: "second" }];
   const page = await mount(gallery(two));
-  assert.equal(page.host.querySelectorAll('[role="switch"]').length, 1);
+  assert.equal(page.host.querySelectorAll('[data-testid="plugin-remove-demo"]').length, 1);
   assert.equal(page.el("plugin-row-demo"), null);
   page.done();
+});
+
+test("removing asks first, and deletes data only when told to", async () => {
+  for (const [packaged, data, verb, params] of [
+    [true, false, "plugin.uninstall", { plugin_id: "demo" }],
+    [true, true, "plugin.uninstall", { plugin_id: "demo", data: true }],
+    [false, false, "plugin.disable", { plugin_id: "demo" }],
+    [false, true, "plugin.uninstall", { plugin_id: "demo", data: true }],
+  ] as const) {
+    const calls = server(undefined, false, { enabled: true, packaged });
+    const page = await mount(gallery([demoEntry]));
+    await page.click("plugin-remove-demo");
+    assert.ok(!calls.some((c) => c.verb === "plugin.uninstall" || c.verb === "plugin.disable"));
+    assert.match(page.el("plugin-remove-question")?.textContent ?? "", /cannot be undone/);
+    await page.click(data ? "plugin-remove-data" : "plugin-remove-keep");
+    assert.deepEqual(calls.filter((c) => c.verb === "plugin.uninstall" || c.verb === "plugin.disable").map((c) => [c.verb, c.params]), [[verb, params]]);
+    page.done();
+  }
+});
+
+test("Klanker's own apps are removed and added like the others", async () => {
+  const calls: Call[] = [];
+  let on = true;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const call = JSON.parse(String(init?.body)) as Call;
+    calls.push(call);
+    if (call.verb === "plugin.uninstall") on = false;
+    if (call.verb === "plugin.install") on = true;
+    return new Response(JSON.stringify({ ok: true, result: call.verb === "plugin.list" ? { plugins: [], available: [], built_in: [{ id: "builtin.meet", name: "Meet", icon: "mic", enabled: on }] } : {} }), { status: 200 });
+  }) as typeof fetch;
+  const meet = BUILTIN_PLUGINS.find((p) => p.row.id === "builtin.meet")!;
+  const host = new PluginHost(inst, "w");
+  assert.equal((await host.load([meet])).length, 1);
+  const page = await mount();
+  await page.click("plugin-remove-builtin.meet");
+  assert.equal(page.el("plugin-remove-data"), null);
+  await page.click("plugin-remove-keep");
+  assert.deepEqual(await host.load([meet]), []);
+  await page.click("plugin-add-builtin.meet");
+  assert.deepEqual(calls.filter((c) => c.verb !== "plugin.list").map((c) => [c.verb, c.params]), [
+    ["plugin.uninstall", { plugin_id: "builtin.meet" }], ["plugin.install", { package: "builtin.meet" }],
+  ]);
+  page.done();
+});
+
+test("only a plugin that came with a package becomes a part of the app", async () => {
+  registerNativeTab("demo", "main", () => <p data-testid="native-demo" />);
+  server();
+  for (const packaged of [true, false]) {
+    const plugin: LoadedPlugin = {
+      row: { id: "demo", version: "1", trust_tier: "L2", enabled: true, packaged },
+      manifest: { schema: "plugin/v1", id: "demo", version: "1", trust_tier: "L2", entry: "./dist/index.html" },
+      origin: "workspace",
+    };
+    const page = await mount(<PluginTabSurface host={new PluginHost(inst, "w")} plugin={plugin} tabKey="demo:main" />);
+    assert.equal(Boolean(page.el("native-demo")), packaged);
+    assert.equal(page.host.querySelector("iframe")?.getAttribute("sandbox") ?? null, packaged ? null : "allow-scripts");
+    page.done();
+  }
 });
 
 test("in a shared workspace a person adds their plugin for all, or takes one", async () => {

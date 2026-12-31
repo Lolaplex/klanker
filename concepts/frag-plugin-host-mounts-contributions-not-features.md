@@ -42,6 +42,26 @@ Rulings that follow:
   path changed. A shadow-wc rewrite of a working React surface is a
   forked implementation, not a port.
 
+- **Ours are part of the app, theirs are isolated.** Every plugin we make
+  (Notes, Mail, Images, Calendar, Meet, Workshop and all to come) has its
+  window as a React component in the web app
+  (`apps/web/src/plugins/native`), with the look and parts of the app. It
+  stays optional: the server still decides whether it is there, what it may
+  do and where its data lies, and the component speaks only through the
+  bridge of that plugin. `PluginTabSurface` mounts native only when the
+  server says `packaged`; an id alone proves nothing. What a person built
+  stays in the sandboxed iframe, dressed with the app's look through
+  `ui.context` and the plugin kit. The `dist/` of our four plugins stays for
+  apps older than this ruling.
+- **Three separate things: have it, see it, its data.** Add and remove is one
+  step (`plugin.install`/`enable`, `plugin.uninstall`). Being in the bar is
+  another, on this device. Data goes only with `plugin.uninstall {data: true}`,
+  on all devices of the person. Klanker's own apps without a package
+  (`BUILT_IN`) are there until the person removes them.
+- **Klanker is not rebuilt by its users' code.** Look and layout become data
+  one day (`challenges/custom-look`, `challenges/custom-layout`), never code
+  that runs inside the app. Whoever wants that has the source.
+
 Open questions parked for the first real plugin: `retainWhenHidden`
 parking depth and the synced `ui-state` lane for chrome state (today:
 localStorage, matching WorkshopMap's precedent). Native-mount tab

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../services/api";
 import type { KlankerInstance } from "../types/klanker";
 import type { PluginRow } from "../plugins/types";
-import { surfaceBtnClass, surfaceBtnPrimaryClass } from "./SurfaceShell";
+import { Trash2 } from "lucide-react";
+import { surfaceBtnClass, surfaceBtnPrimaryClass, surfaceIconBtnClass } from "./SurfaceShell";
 import { t as tr } from "../i18n";
 
 /** What switching a plugin on allows, as `plugin.get` describes it. */
@@ -35,6 +36,8 @@ const NOTHING: Exchange = { mine: [], theirs: [] };
 export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "") {
   const [rows, setRows] = useState<SwitchablePlugin[]>([]);
   const [asking, setAsking] = useState<{ id: string; wanted: PluginPermissions } | null>(null);
+  const [removing, setRemoving] = useState("");
+  const [shared, setShared] = useState(false);
   const [exchange, setExchange] = useState<Exchange>(NOTHING);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -46,9 +49,11 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
   );
 
   const load = useCallback(async () => {
-    const res = await call<{ plugins?: PluginRow[]; available?: PluginRow[] } & Partial<Exchange>>("plugin.list", {});
+    const res = await call<{ plugins?: PluginRow[]; available?: PluginRow[]; built_in?: PluginRow[] } & Partial<Exchange>>("plugin.list", {});
     setExchange({ mine: res?.mine ?? [], theirs: res?.theirs ?? [] });
+    setShared(Boolean(res?.theirs));
     return [
+      ...(res?.built_in ?? []).map((row) => ({ ...row, packaged: true, builtIn: true, offered: !row.enabled })),
       ...(res?.plugins ?? []),
       ...(res?.available ?? []).map((row) => ({ ...row, enabled: false, packaged: true, offered: true })),
     ];
@@ -57,6 +62,7 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
   useEffect(() => {
     let live = true;
     setAsking(null);
+    setRemoving("");
     setError("");
     setRows([]);
     setExchange(NOTHING);
@@ -102,17 +108,24 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
     error,
     cancel: () => setAsking(null),
     allow: () => { if (asking) void run(asking.id, () => switchOn(asking.id, asking.wanted.digest)); },
-    toggle: (row: SwitchablePlugin) => void run(row.id, async () => {
-      if (row.enabled) {
-        await call("plugin.disable", { plugin_id: row.id });
-        setRows(await load());
-        return;
-      }
+    add: (row: SwitchablePlugin) => void run(row.id, async () => {
+      setRemoving("");
       if (row.offered) {
         await call("plugin.install", { package: row.id });
         setRows(await load());
       }
-      await switchOn(row.id);
+      if (!row.builtIn) await switchOn(row.id);
+    }),
+    removing,
+    shared,
+    askRemove: (id: string) => { setAsking(null); setError(""); setRemoving(id); },
+    remove: (row: SwitchablePlugin, data: boolean) => void run(row.id, async () => {
+      // Nobody offers a self-made plugin a second time, so without its data it
+      // only goes off and stays in the list.
+      if (row.packaged || data) await call("plugin.uninstall", { plugin_id: row.id, ...(data ? { data } : {}) });
+      else await call("plugin.disable", { plugin_id: row.id });
+      setRemoving("");
+      setRows(await load());
     }),
     /** Take over a newer version, from its package or from the workshop. */
     renew: (row: SwitchablePlugin) => void run(row.id, async () => {
@@ -123,7 +136,7 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
       await switchOn(row.id);
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run and switchOn only close over call, load
-  }), [rows, exchange, asking, busy, error, call, load]);
+  }), [rows, exchange, asking, removing, shared, busy, error, call, load]);
 }
 
 export type PluginSwitches = ReturnType<typeof usePluginSwitches>;
@@ -143,26 +156,72 @@ export function PluginSwitch({ row, switches }: { row: SwitchablePlugin; switche
           {row.update ? tr("Update to {version}", { version: row.update }) : tr("Apply changes")}
         </button>
       ) : null}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={row.enabled}
-        aria-label={tr("Use {name}", { name })}
-        data-testid={`plugin-switch-${row.id}`}
-        disabled={busy}
-        onClick={() => switches.toggle(row)}
-        className="group flex h-8 w-11 shrink-0 items-center justify-center max-md:h-10 disabled:opacity-50"
-      >
-        <span className={`flex h-5 w-9 items-center rounded-full border p-0.5 transition-colors ${row.enabled ? "justify-end border-accent bg-accent" : "border-strong bg-main group-hover:bg-hover"}`}>
-          <span className={`h-3.5 w-3.5 rounded-full ${row.enabled ? "bg-accent-ink" : "bg-ink-dim"}`} />
-        </span>
-      </button>
+      {row.enabled ? null : (
+        <button type="button" data-testid={`plugin-add-${row.id}`} aria-label={tr("Add {name}", { name })} disabled={busy} onClick={() => switches.add(row)} className={surfaceBtnPrimaryClass}>
+          {tr("Add")}
+        </button>
+      )}
+      {row.enabled || !row.packaged ? (
+        <button
+          type="button"
+          data-testid={`plugin-remove-${row.id}`}
+          aria-label={tr("Remove {name}", { name })}
+          title={tr("Remove {name}", { name })}
+          aria-expanded={switches.removing === row.id}
+          disabled={busy}
+          onClick={() => switches.askRemove(switches.removing === row.id ? "" : row.id)}
+          className={surfaceIconBtnClass}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
     </>
   );
 }
 
-/** Below the row it belongs to: what the plugin wants to do, or what failed. */
+/** What goes for good, in the words of the plugin. */
+const LOSES: Record<string, string> = {
+  notes: "Your notes are deleted on all your devices.",
+  mail: "The connection to your mailbox is removed from this computer. Your mails stay with your provider.",
+  calendar: "All events in Klanker's own calendar are deleted, for your agents too. A connected calendar is only disconnected and keeps its events.",
+  image: "All pictures made here are deleted.",
+};
+
+function RemoveQuestion({ row, switches }: { row: SwitchablePlugin; switches: PluginSwitches }) {
+  const busy = switches.busy === row.id;
+  const lost = !row.packaged ? "The plugin itself and everything it saved are deleted on all your devices." : LOSES[row.id] ?? "Everything it saved is deleted on all your devices.";
+  return (
+    <div className="mt-2 border-t border-subtle px-1 pt-2 text-[11px] text-ink-secondary" data-testid="plugin-remove-question">
+      <p className="text-ink-primary">{tr("Remove {name}?", { name: tr(row.name || row.id) })}</p>
+      {row.builtIn ? (
+        <p className="mt-1">{tr("Files it made stay in your workspaces. You can add it again at any time.")}</p>
+      ) : (
+        <>
+          {row.enabled ? <p className="mt-1">{tr("With “Keep data” everything is there again when you add it later.")}</p> : null}
+          <p className="mt-1">{tr("“Delete data too”: {what} This cannot be undone.", { what: tr(lost) })}</p>
+          {switches.shared ? <p className="mt-1 text-ink-primary">{tr("This counts for everybody in this workspace.")}</p> : null}
+        </>
+      )}
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {row.builtIn ? (
+          <button type="button" data-testid="plugin-remove-keep" disabled={busy} onClick={() => switches.remove(row, false)} className={surfaceBtnPrimaryClass}>{tr("Remove")}</button>
+        ) : (
+          <>
+            {row.enabled ? (
+              <button type="button" data-testid="plugin-remove-keep" disabled={busy} onClick={() => switches.remove(row, false)} className={surfaceBtnPrimaryClass}>{tr("Keep data")}</button>
+            ) : null}
+            <button type="button" data-testid="plugin-remove-data" disabled={busy} onClick={() => switches.remove(row, true)} className={`${surfaceBtnClass} !border-danger !text-danger`}>{tr("Delete data too")}</button>
+          </>
+        )}
+        <button type="button" onClick={() => switches.askRemove("")} className={surfaceBtnClass}>{tr("Cancel")}</button>
+      </div>
+    </div>
+  );
+}
+
+/** Below the row it belongs to: what the plugin wants to do, or what goes with it. */
 export function PluginQuestion({ row, switches }: { row: SwitchablePlugin; switches: PluginSwitches }) {
+  if (switches.removing === row.id) return <RemoveQuestion row={row} switches={switches} />;
   if (switches.asking?.id !== row.id) return null;
   const { wanted } = switches.asking;
   return (
@@ -179,7 +238,7 @@ export function PluginQuestion({ row, switches }: { row: SwitchablePlugin; switc
       </p>
       <div className="mt-2 flex gap-1.5">
         <button type="button" data-testid="plugin-allow" disabled={switches.busy === row.id} onClick={switches.allow} className={surfaceBtnPrimaryClass}>
-          {tr("Allow and switch on")}
+          {tr("Allow and add")}
         </button>
         <button type="button" onClick={switches.cancel} className={surfaceBtnClass}>{tr("Cancel")}</button>
       </div>

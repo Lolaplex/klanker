@@ -5,8 +5,17 @@ import { deWorkspaceTranslations } from "./i18n-de-workspace";
 import { deOnboardingTranslations } from "./i18n-de-onboarding";
 import { deShellTranslations } from "./i18n-de-shell";
 import { deTopicsTranslations } from "./i18n-de-topics";
+import { deNotesTranslations } from "./i18n-de-notes";
+import { deMailTranslations } from "./i18n-de-mail";
+import { deImagesTranslations } from "./i18n-de-images";
+import { deCalendarTranslations } from "./i18n-de-calendar";
 
 export const deTranslations: Partial<Record<TranslationKey, string>> = {
+  ...deNotesTranslations,
+  ...deMailTranslations,
+  ...deImagesTranslations,
+  ...deCalendarTranslations,
+
   // Common
   save: "Speichern",
   saving: "speichert…",
@@ -821,13 +830,12 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "Change": "Ändern",
   "Your own": "Deine eigenen",
   "Nothing built yet": "Noch nichts gebaut",
-  "What you have built appears here. You switch it on yourself.": "Hier erscheint, was du gebaut hast. Einschalten tust du es selbst.",
+  "What you have built appears here. You add it yourself.": "Hier erscheint, was du gebaut hast. Hinzufügen musst du es selbst.",
   "Build me this as a Klanker plugin: {wish}": "Bau mir das als Klanker-Plugin: {wish}",
   "Change my Klanker plugin {name} ({id}): {wish}": "Ändere mein Klanker-Plugin {name} ({id}): {wish}",
   "A habit tracker with a streak for every habit": "Ein Gewohnheits-Tracker mit Serie für jede Gewohnheit",
   "Show how full the disks of this computer are": "Zeig, wie voll die Festplatten dieses Computers sind",
   "Flashcards I can add to and quiz myself with": "Karteikarten, die ich ergänzen und mit denen ich mich abfragen kann",
-  "Use {name}": "{name} verwenden",
   "This plugin runs a program on the computer of this workspace:": "Dieses Plugin startet ein Programm auf dem Computer dieses Workspace:",
   "This plugin connects to:": "Dieses Plugin verbindet sich mit:",
   "It receives these stored keys: {names}": "Es bekommt diese gespeicherten Schlüssel: {names}",
@@ -841,7 +849,22 @@ export const deTranslations: Partial<Record<TranslationKey, string>> = {
   "Keep": "Behalten",
   "Checks: {passed} passed, {failed} failed, {running} running": "Prüfungen: {passed} bestanden, {failed} fehlgeschlagen, {running} laufen",
   "Details": "Details",
-  "Allow and switch on": "Erlauben und einschalten",
+  "Allow and add": "Erlauben und hinzufügen",
+  "Add {name}": "{name} hinzufügen",
+  "Remove {name}": "{name} entfernen",
+  "Remove {name}?": "{name} entfernen?",
+  "Keep data": "Daten behalten",
+  "Delete data too": "Daten mit löschen",
+  "With “Keep data” everything is there again when you add it later.": "Mit „Daten behalten“ ist alles wieder da, wenn du es später hinzufügst.",
+  "“Delete data too”: {what} This cannot be undone.": "„Daten mit löschen“: {what} Das lässt sich nicht rückgängig machen.",
+  "This counts for everybody in this workspace.": "Das gilt für alle in diesem Workspace.",
+  "Files it made stay in your workspaces. You can add it again at any time.": "Dateien daraus bleiben in deinen Workspaces. Du kannst es jederzeit wieder hinzufügen.",
+  "The plugin itself and everything it saved are deleted on all your devices.": "Das Plugin selbst und alles, was es gespeichert hat, wird auf allen deinen Geräten gelöscht.",
+  "Everything it saved is deleted on all your devices.": "Alles, was es gespeichert hat, wird auf allen deinen Geräten gelöscht.",
+  "Your notes are deleted on all your devices.": "Deine Notizen werden auf allen deinen Geräten gelöscht.",
+  "The connection to your mailbox is removed from this computer. Your mails stay with your provider.": "Die Verbindung zu deinem Postfach wird von diesem Computer entfernt. Deine Mails bleiben bei deinem Anbieter.",
+  "All events in Klanker's own calendar are deleted, for your agents too. A connected calendar is only disconnected and keeps its events.": "Alle Termine in Klankers eigenem Kalender werden gelöscht, auch für deine Agenten. Ein verbundener Kalender wird nur getrennt und behält seine Termine.",
+  "All pictures made here are deleted.": "Alle hier erzeugten Bilder werden gelöscht.",
   "Update to {version}": "Auf {version} aktualisieren",
   "No plugins installed for this workspace yet.": "Für diesen Workspace sind noch keine Plugins installiert.",
   "Show in bar": "In Leiste zeigen",

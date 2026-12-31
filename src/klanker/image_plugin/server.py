@@ -14,6 +14,9 @@ from pathlib import Path
 from klanker.image_gen import ImageRegistry
 from klanker.image_plugin.providers import build_registry, detect_mime
 
+# Where a workspace keeps the pictures.
+STAGING = "image-staging"
+
 _REGISTRY: ImageRegistry | None = None
 
 
@@ -25,7 +28,7 @@ def _staging_dir() -> Path:
             ws = Workspace.from_env()
             base = getattr(ws, "dir", None) or getattr(ws, "root", None)
             if base is not None:
-                return Path(base) / "image-staging"
+                return Path(base) / STAGING
         except Exception as exc:
             print(f"image plugin: workspace resolution failed: {exc}", file=sys.stderr)
     return Path(os.environ.get("KLANKER_IMAGE_DIR", tempfile.gettempdir())) / "klanker-images"

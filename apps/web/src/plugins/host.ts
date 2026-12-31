@@ -1,7 +1,8 @@
-import { AbiError, api, pluginFilesBase, type AbiStreamFrame } from "../services/api";
+import { AbiError, api, pluginFilesBase } from "../services/api";
 import type { KlankerInstance } from "../types/klanker";
 import { activeLang, t } from "../i18n";
 import { createBridge, type PluginBridge } from "./bridge";
+import { watchSyncedRows } from "./native/syncedRows";
 import {
   renderKind,
   validateManifest,
@@ -85,7 +86,7 @@ export function pluginAssetUrl(plugin: LoadedPlugin, rel: string, inst: KlankerI
 
 export class PluginHost {
   private inst: KlankerInstance;
-  private workspaceId: string;
+  readonly workspaceId: string;
 
   constructor(inst: KlankerInstance, workspaceId: string) {
     this.inst = inst;
@@ -96,13 +97,16 @@ export class PluginHost {
    *  manifests for the enabled ones via `plugin.get`, plus first-party
    *  builtins. Fails soft per plugin — one bad manifest can't kill the host. */
   async load(builtins: LoadedPlugin[] = []): Promise<LoadedPlugin[]> {
-    const loaded: LoadedPlugin[] = [...builtins.filter((p) => p.row.enabled)];
+    let loaded: LoadedPlugin[] = builtins.filter((p) => p.row.enabled);
     let rows: PluginRow[] = [];
     try {
-      const res = await api.abiCall<{ plugins?: PluginRow[] }>(
+      const res = await api.abiCall<{ plugins?: PluginRow[]; built_in?: PluginRow[] }>(
         this.inst, "plugin.list", {}, { workspace_id: this.workspaceId }
       );
       rows = res?.plugins ?? [];
+      // Our own that the person removed. An older server knows none.
+      const removed = new Set((res?.built_in ?? []).filter((row) => !row.enabled).map((row) => row.id));
+      loaded = loaded.filter((p) => !removed.has(p.row.id));
     } catch {
       return loaded; // serve unreachable or pre-abi relay → builtins only
     }
@@ -207,6 +211,11 @@ export class PluginHost {
     return out;
   }
 
+  /** Speaks to the server as this plugin. */
+  bridgeFor(pluginId: string): PluginBridge {
+    return createBridge({ inst: this.inst, workspaceId: this.workspaceId, pluginId });
+  }
+
   /** Mount a plugin's render surface into `el` — tier dispatch per abi/v1
    *  §3.4. Returns the owning PluginScope; caller disposes on unmount. */
   mountSurface(
@@ -216,7 +225,7 @@ export class PluginHost {
   ): PluginScope {
     const scope = new PluginScope();
     const kind = renderKind(plugin.manifest);
-    const bridge = createBridge({ inst: this.inst, workspaceId: this.workspaceId, pluginId: plugin.manifest.id });
+    const bridge = this.bridgeFor(plugin.manifest.id);
 
     if (kind === "css-only") {
       // Tier 0: stylesheet only — theme/background surfaces, no JS.
@@ -259,60 +268,26 @@ export class PluginHost {
       // need. The stream is lazy — it opens on the first synced.list — and
       // rows are filtered to this plugin's scope before anything crosses the
       // iframe boundary: another plugin's keys never leak through.
-      type SyncedRow = { rev: number; value: unknown };
-      let syncedRows: Record<string, SyncedRow> | null = null;
-      let streamUnsub: (() => void) | null = null;
+      let watch: ReturnType<typeof watchSyncedRows> | null = null;
       let baselinePromise: Promise<void> | null = null;
       let baselineResolve: (() => void) | null = null;
       const hasSyncedNeed = () => (plugin.manifest.needs ?? []).includes("state:synced-store");
       const postToIframe = (payload: unknown) => iframe.contentWindow?.postMessage(payload, "*");
 
-      const onStreamFrame = (frame: AbiStreamFrame) => {
-        if (frame.topic !== "ui-state") return;
-        if (frame.event === "baseline") {
-          const data = frame.data as Record<string, Record<string, Record<string, SyncedRow>>> | undefined;
-          syncedRows = { ...(data?.[this.workspaceId]?.[plugin.manifest.id] ?? {}) };
-          baselineResolve?.();
-          postToIframe({ event: "synced.baseline", rows: syncedRows });
-          return;
-        }
-        if (frame.event !== "delta") return;
-        const payload = frame.payload as {
-          workspace_id?: string; storage_class?: string; scope?: string;
-          key?: unknown; rev?: unknown; value?: unknown; entries?: unknown;
-        } | undefined;
-        if (!payload || payload.workspace_id !== this.workspaceId || payload.storage_class !== "synced-store") return;
-        if (!syncedRows) syncedRows = {};
-        if (Array.isArray(payload.entries)) {
-          const out: Array<{ key: string; rev: number; value: unknown; deleted: boolean }> = [];
-          for (const e of payload.entries as Array<Record<string, unknown>>) {
-            if (!e || e.scope !== plugin.manifest.id || typeof e.key !== "string") continue;
-            const rev = Number(e.rev ?? 0);
-            const value = e.value ?? null;
-            if (e.deleted === true) delete syncedRows[e.key];
-            else syncedRows[e.key] = { rev, value };
-            out.push({ key: e.key, rev, value, deleted: e.deleted === true });
-          }
-          if (out.length) postToIframe({ event: "synced.delta", entries: out });
-        } else if (payload.scope === plugin.manifest.id && typeof payload.key === "string") {
-          const rev = Number(payload.rev ?? 0);
-          const value = payload.value ?? null;
-          syncedRows[payload.key] = { rev, value };
-          postToIframe({ event: "synced.delta", entries: [{ key: payload.key, rev, value, deleted: false }] });
-        }
-      };
-
       const ensureSyncedStream = (): Promise<void> => {
         if (!hasSyncedNeed()) {
           return Promise.reject(new Error(`plugin ${plugin.manifest.id} does not declare need state:synced-store`));
         }
-        if (!streamUnsub) {
-          const unsub = bridge.stream.subscribe(["ui-state"], onStreamFrame);
-          streamUnsub = unsub;
-          scope.add(() => {
-            if (streamUnsub === unsub) streamUnsub = null;
-            unsub();
+        if (!watch) {
+          const opened = watchSyncedRows({
+            subscribe: bridge.stream.subscribe,
+            workspaceId: this.workspaceId,
+            pluginId: plugin.manifest.id,
+            onBaseline: (rows) => { baselineResolve?.(); postToIframe({ event: "synced.baseline", rows }); },
+            onDelta: (entries) => postToIframe({ event: "synced.delta", entries }),
           });
+          watch = opened;
+          scope.add(() => { watch = null; opened.stop(); });
         }
         if (!baselinePromise) {
           baselinePromise = new Promise<void>((resolve, reject) => {
@@ -351,7 +326,7 @@ export class PluginHost {
             }
             await ensureSyncedStream();
             const prefix = typeof msg.params?.prefix === "string" ? msg.params.prefix : "";
-            const rows = syncedRows ?? {};
+            const rows = watch?.rows() ?? {};
             const filtered = Object.fromEntries(Object.entries(rows).filter(([k]) => k.startsWith(prefix)));
             return { rows: filtered };
           })().then(
@@ -367,6 +342,10 @@ export class PluginHost {
       };
       window.addEventListener("message", onMessage);
       scope.add(() => window.removeEventListener("message", onMessage));
+      // The window follows when the person changes theme or language.
+      const look = new MutationObserver(() => postToIframe({ method: "ui.context", params: uiContext() }));
+      look.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "lang", "style"] });
+      scope.add(() => look.disconnect());
       return scope;
     }
 
@@ -398,8 +377,11 @@ export class PluginHost {
   }
 }
 
-/** Language and colours of the app, so a window can look like a part of it. */
-function uiContext(): { lang: string; theme: string; colors: Record<string, string> } {
+/** `font-mono` of the Tailwind theme, in which all pages of the app are set. */
+const APP_FONT = '"Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+/** Language, colours and type of the app, so a window looks like a part of it. */
+function uiContext(): { lang: string; theme: string; colors: Record<string, string>; font: string } {
   const root = document.documentElement;
   const style = getComputedStyle(root);
   const names = ["bg-main", "bg-surface", "bg-hover", "border-subtle", "border-strong", "ink-primary", "ink-secondary", "ink-dim", "accent", "accent-ink", "danger"];
@@ -407,6 +389,7 @@ function uiContext(): { lang: string; theme: string; colors: Record<string, stri
     lang: activeLang(),
     theme: root.dataset.theme === "light" ? "light" : "dark",
     colors: Object.fromEntries(names.map((name) => [name, `rgb(${style.getPropertyValue(`--${name}-rgb`).trim()})`])),
+    font: APP_FONT,
   };
 }
 

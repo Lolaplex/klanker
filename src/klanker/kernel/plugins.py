@@ -27,7 +27,9 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import plugin_home, plugin_packages, plugin_server
+from agents_workspace.fileoverlay import effective_entries
+
+from . import plugin_data, plugin_home, plugin_packages, plugin_server
 from .callers import is_plugin
 from .capabilities import CapabilityRegistry
 from .compiled_ir import L1_RUNTIME_URL_PREFIXES, verify_compiled_ir
@@ -36,6 +38,14 @@ from .events import deepcopy_json
 from .plugin_home import INSTALL_FILENAME, MANIFEST_FILENAME
 
 log = logging.getLogger(__name__)
+
+# Apps whose window and code are part of klanker itself. They are there until
+# the person removes them; this file in their collection says so.
+BUILT_IN = {
+    "builtin.meet": {"name": "Meet", "icon": "mic"},
+    "builtin.map": {"name": "Workshop", "icon": "map"},
+}
+REMOVED_FILENAME = "removed.json"
 
 _PLUGIN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _TRUST_TIERS = {"L0", "L1", "L2"}
@@ -431,7 +441,23 @@ class PluginManager:
             if plugin_id not in table:
                 manifest = source["manifest"]
                 offered.append({"id": plugin_id, "name": str(manifest.get("name") or plugin_id), "version": str(manifest["version"]), "icon": _icon(manifest)})
-        return {"plugins": rows, "available": offered}
+        built_in = [{"id": plugin_id, **about, "enabled": on} for (plugin_id, about), on in zip(BUILT_IN.items(), self._built_in_on())]
+        return {"plugins": rows, "available": offered, "built_in": built_in}
+
+    def _built_in_on(self) -> list[bool]:
+        home = plugin_home.person(self.host)
+        there = effective_entries(home.root) if home else {}
+        return [f"{plugin_id}/{REMOVED_FILENAME}" not in there for plugin_id in BUILT_IN]
+
+    def set_built_in(self, plugin_id: str, on: bool) -> None:
+        """Add or remove one of klanker's own apps, for the person everywhere."""
+        home = plugin_home.person(self.host, create=True)
+        if home is None:
+            raise VerbError("missing_capability", "this computer does not know whose collection this is", {"plugin_id": plugin_id})
+        if on:
+            plugin_home.drop(home, plugin_id, {REMOVED_FILENAME})
+        else:
+            plugin_home.write(home, plugin_id, REMOVED_FILENAME, b"{}\n")
 
     def _sync(self, workspace) -> None:
         """Take in what an agent built or another computer sent."""
@@ -574,21 +600,30 @@ class PluginManager:
         plugin_server.revoke(workspace, plugin_id)
         return result
 
-    def uninstall(self, workspace, plugin_id: str) -> dict[str, Any]:
+    def uninstall(self, workspace, plugin_id: str, state=None) -> dict[str, Any]:
+        """Take a plugin away. What it saved stays, unless ``state`` (the store
+        of ``state.*``) is given: then its data and all its files go too."""
         table = self._table(workspace)
         record = table.get(plugin_id)
         if record is None:
             raise VerbError("not_found", "plugin not found", {"plugin_id": plugin_id})
-        plugin_server.revoke(workspace, plugin_id)
-        # Reversible teardown: registration + manifest disappear.  What the
-        # plugin saved and its dist assets stay on disk — deleting plugin data
-        # on uninstall is a separate destructive op.
         found = plugin_home.find(workspace, plugin_id)
+        reach = plugin_server._reach(workspace, plugin_id)
+        plugin_server.revoke(workspace, plugin_id)
+        erased: list[dict[str, Any]] = []
+        if state is not None and found is not None:
+            home = found[0]
+            plugin_data.erase(workspace, plugin_id, home, reach)
+            erased = state.erase(plugin_id, [home.base / "store.db", *(Path(ws.dir) / "store.db" for ws in reach)], reach)
         if found is not None:
-            plugin_home.drop(found[0], plugin_id, {MANIFEST_FILENAME, INSTALL_FILENAME})
+            home, files = found
+            plugin_home.drop(home, plugin_id, {MANIFEST_FILENAME, INSTALL_FILENAME} if state is None else set(files))
         self._forget(workspace, plugin_id)
         self._spread(workspace, plugin_id)
-        return {"plugin_id": plugin_id, "uninstalled": True}
+        result: dict[str, Any] = {"plugin_id": plugin_id, "uninstalled": True}
+        if state is not None:
+            result["erased"] = {"rows": erased, "workspaces": [str(ws.id) for ws in reach]}
+        return result
 
     def _spread(self, workspace, plugin_id: str) -> None:
         """A plugin of the person changed: their other workspaces show it too."""
