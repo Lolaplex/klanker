@@ -21,6 +21,7 @@ import {
   writeSWR,
 } from "../hooks/useSWR";
 import { useSyncStatus } from "../hooks/useSyncStatus";
+import { invalidateSWRDomain } from "../services/swrCache";
 import { dialogs } from "../services/dialogs";
 import { t as tr, useI18n } from "../i18n";
 
@@ -305,6 +306,9 @@ export function DevicesSyncTab({
     setNote("");
     try {
       await api.revokeOwnerDevice(instance, device.device_id, managementOptions);
+      invalidateSWRDomain("hosts");
+      invalidateSWRDomain("workspaces");
+      invalidateSWRDomain("sync-status");
       await refresh();
       onChanged?.();
     } catch (e) {
@@ -375,6 +379,9 @@ export function DevicesSyncTab({
     setNote("");
     try {
       await api.deleteOwnerDevice(instance, device.host_id || device.device_id, managementOptions);
+      invalidateSWRDomain("hosts");
+      invalidateSWRDomain("workspaces");
+      invalidateSWRDomain("sync-status");
       await refresh();
       onChanged?.();
     } catch (e) {

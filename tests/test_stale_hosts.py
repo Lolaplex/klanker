@@ -14,13 +14,13 @@ def _stale(rows: list[dict], liveness) -> dict[str, str]:
     return {row["device_id"]: row.get("stale", "") for row in out["hosts"]}
 
 
-def test_revoked_and_orphaned_members_are_flagged_not_dropped():
+def test_revoked_and_orphaned_members_are_pruned():
     assert _stale([
         _row("dev-pc", "Office PC"),
         _row("0a1b2c3d4e5f", "Old PC", online=True),
         _row("5f4e3d2c1b0a", "5f4e3d2c1b0a"),
     ], {"dev-pc": True, "0a1b2c3d4e5f": False}) == {
-        "dev-pc": "", "0a1b2c3d4e5f": "revoked", "5f4e3d2c1b0a": "orphaned"}
+        "dev-pc": ""}
 
 
 def test_self_hub_guests_and_busy_unknowns_stay_live():

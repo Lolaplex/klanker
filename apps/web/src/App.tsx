@@ -107,12 +107,10 @@ const PersonaEditorModal = lazy(() => import("./components/PersonaEditorModal").
 const InstanceSheet = lazy(() => import("./components/InstanceSheet").then((m) => ({ default: m.InstanceSheet })));
 const AddWorkspaceModal = lazy(() => import("./components/AddWorkspaceModal").then((m) => ({ default: m.AddWorkspaceModal })));
 const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
-const Overview = lazy(() =>
-  import("./components/Overview").then((mod) => ({ default: mod.Overview })),
-);
-const OverviewNotes = lazy(() =>
-  import("./components/OverviewNotes").then((mod) => ({ default: mod.OverviewNotes })),
-);
+const loadOverviewChunk = () => import("./components/Overview").then((mod) => ({ default: mod.Overview }));
+const loadOverviewNotesChunk = () => import("./components/OverviewNotes").then((mod) => ({ default: mod.OverviewNotes }));
+const Overview = lazy(loadOverviewChunk);
+const OverviewNotes = lazy(loadOverviewNotesChunk);
 const ChatsPage = lazy(() =>
   import("./components/ChatsPage").then((mod) => ({ default: mod.ChatsPage })),
 );
@@ -713,7 +711,7 @@ export function App() {
   const home = useSWR(
     swrKey(activeInstance?.id || "", "", "orchestrator-home"),
     () => apiRequest<{ workspace: string; session_id: string }>(activeInstance!, "/v1/missions/home"),
-    { ttlMs: 60_000, refreshIntervalMs: 60_000, persist: "session", enabled: !!activeInstance },
+    { ttlMs: 60_000, refreshIntervalMs: 60_000, persist: "local", enabled: !!activeInstance },
   ).data;
 
   const upsertLiveOverviewRoute = useCallback((note: Omit<LiveRouteNote, "key"> & { key?: string }) => {
@@ -755,6 +753,8 @@ export function App() {
     return () => window.removeEventListener("klanker:workspace-order-changed", refreshOrder);
   }, []);
 
+  const overviewSwrKey = activeInstance ? swrKey(activeInstance.id, "", "overview") : "";
+
   const refreshOverview = useCallback(async () => {
     if (!activeInstance) return;
     try {
@@ -771,17 +771,31 @@ export function App() {
       }
       setOverviewData(rows);
       setOverviewLoaded(true);
+      if (overviewSwrKey) writeSWR(overviewSwrKey, rows, { persist: "local" });
     } catch {
       /* polling keeps the last good overview */
       setOverviewLoaded(true);
     }
-  }, [activeInstance]);
+  }, [activeInstance, overviewSwrKey]);
 
   useEffect(() => {
-    setOverviewData([]);
-    setOverviewLoaded(false);
+    if (readLaunchView() === "overview") {
+      void loadOverviewChunk();
+      void loadOverviewNotesChunk();
+    }
+  }, []);
+
+  useEffect(() => {
+    const cached = overviewSwrKey ? peekSWR<OverviewWorkspace[]>(overviewSwrKey) : undefined;
+    if (Array.isArray(cached)) {
+      setOverviewData(cached);
+      setOverviewLoaded(true);
+    } else {
+      setOverviewData([]);
+      setOverviewLoaded(false);
+    }
     void refreshOverview();
-  }, [refreshOverview]);
+  }, [overviewSwrKey, refreshOverview]);
 
   const resolveSessionPersona = (ws: string, session: string, hint?: string): string => {
     const cleanHint = (hint || "").trim();
@@ -3386,8 +3400,9 @@ export function App() {
   );
   const overviewHasCards = overviewData.some((row) => row.cards.length > 0);
   const overviewQuietEmpty = overviewLoaded && orderedOverviewWorkspaces.length <= 1 && !overviewHasCards;
+  const overviewBootReady = !openChat && overviewSurfaceOpen && primaryView === "overview";
   const showOverviewSurface = Boolean(
-    primaryView === "overview" && overviewSurfaceOpen && homeChatOpen && !overviewQuietEmpty
+    primaryView === "overview" && overviewSurfaceOpen && (homeChatOpen || overviewBootReady) && !overviewQuietEmpty
   );
   showOverviewSurfaceRef.current = showOverviewSurface;
   const pluginSurfaceOpen = Boolean(plugins.host && activePlugin && pluginTabMeta);
@@ -4240,6 +4255,7 @@ export function App() {
                       }
                     }}
                     onOpenProviderSettings={() => openSettings("providers")}
+                    onOpenVoiceSettings={() => openSettings("voice")}
                     remoteApprovalLabel={remoteApprovalLabel}
                     sttConfigured={sttConfigured}
                     sttReason={sttReason}
@@ -4362,7 +4378,7 @@ export function App() {
             onToggleVoice={voiceSupported ? toggleVoice : undefined}
             sttConfigured={sttConfigured}
             sttReason={sttReason}
-            onOpenSettings={() => openSettings()}
+            onOpenSettings={() => openSettings("voice")}
             onClose={() => setLiveVoiceOpen(false)}
           />
         </Suspense>
@@ -4483,6 +4499,16 @@ export function App() {
           onSessionRestored={(ws) => tree.refreshSessions(ws, defaultPersonaOf(ws))}
           voiceEnabled={voiceEnabled}
           onToggleVoice={voiceSupported ? toggleVoice : undefined}
+          onVoiceChanged={() => {
+            if (!activeInstance) return;
+            void api.getCapabilities(activeInstance).then((c) => {
+              setVoiceSupported(c.voice);
+              setSttConfigured(c.sttConfigured);
+              setSttReason(c.sttReason);
+              setSttProvider(c.sttProvider ?? null);
+              setSttStreaming(c.sttStreaming ?? null);
+            });
+          }}
           initialTab={settingsInitialTab}
           devicesInstance={devicesInst}
           onEnableLan={caps.spawn && devicesInst?.kind === "local" ? enableLan : undefined}

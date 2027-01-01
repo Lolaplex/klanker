@@ -90,9 +90,9 @@ def _classify_sync_reason(state: str, error: str, role: str,
     if state == "stalled":
         return ("ack_stalled", True)
     if state == "waiting":
-        return ("peers_offline", True)
+        return ("peers_offline", False) if role == "hub" else ("peers_offline", True)
     if state == "offline":
-        return ("peers_offline", True) if role == "hub" else ("hub_unreachable", True)
+        return ("peers_offline", False) if role == "hub" else ("hub_unreachable", True)
     if state in ("bootstrapping", "syncing"):
         return ("syncing", False)
     if state == "local":

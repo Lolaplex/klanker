@@ -53,6 +53,21 @@ def _user_runtime():
         return None
 
 
+def _invalidate_relay_read_cache() -> None:
+    """Drop relay read-cache entries when the management plane mutates state."""
+    try:
+        from agents_relay import http_adapter as adapter
+    except Exception:  # noqa: BLE001 - cache is additive
+        return
+    cache = getattr(adapter, "relay_read_cache", None)
+    invalidate = getattr(cache, "invalidate", None)
+    if callable(invalidate):
+        try:
+            invalidate()
+        except Exception:  # noqa: BLE001 - cache invalidation is best-effort
+            pass
+
+
 def _hubs_path():
     from agents_workspace import Host
 
@@ -3329,6 +3344,34 @@ def _operator_edge_allowed(h: Any, query: dict[str, str], surface: str) -> bool:
     return True
 
 
+def _voice_config_route(h: Any, method: str, query: dict[str, str]) -> None:
+    """Host voice configuration edge; snapshots never expose provider keys."""
+    if not _operator_edge_allowed(h, query, "voice config"):
+        return
+    from agents_workspace import Host
+
+    from . import speech
+
+    host = Host.from_env()
+    if method == "GET":
+        h._write_json(speech.voice_config_snapshot(host), 200)
+        return
+    try:
+        body = h._read_json()
+    except ValueError as exc:
+        h.send_error(400, str(exc))
+        return
+    if body is None:
+        return
+    try:
+        snapshot = speech.update_voice_config(host, body)
+    except ValueError as exc:
+        h.send_error(400, str(exc))
+        return
+    _invalidate_relay_read_cache()
+    h._write_json(snapshot, 200)
+
+
 def _write_controlled_error(h: Any, status: int, error: str, detail: str = "") -> None:
     payload = {"ok": False, "error": f"{error}: {detail}" if detail else error}
     if detail:
@@ -4039,6 +4082,67 @@ def _canonical_device_row(host, uid: str, target: str) -> dict | None:
     return None
 
 
+def _device_identity_ids(target: str, *rows: dict) -> set[str]:
+    """Union target/device/host/credential ids for one owner-fleet machine."""
+    ids = {str(target or "").strip()} if str(target or "").strip() else set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for key in ("device_id", "host_id"):
+            value = str(row.get(key) or "").strip()
+            if value:
+                ids.add(value)
+        for cid in (row.get("credential_ids") or []):
+            cid = str(cid or "").strip()
+            if cid:
+                ids.add(cid)
+    return ids
+
+
+def _purge_device_from_workspaces(host, ids: set[str]) -> None:
+    """Remove dead device ids from every workspace sync_hosts projection."""
+    wanted = {str(item or "").strip() for item in (ids or set()) if str(item or "").strip()}
+    if not wanted:
+        return
+    try:
+        from agents_workspace import Workspace
+
+        workspaces = Workspace.list_all()
+    except Exception:  # noqa: BLE001 - purging is best-effort after the authoritative revoke
+        return
+    changed = False
+    for ws in workspaces or []:
+        try:
+            current = [str(item).strip() for item in (getattr(ws, "sync_hosts", None) or ())
+                       if str(item).strip()]
+            if not any(item in wanted for item in current):
+                continue
+            keep = [item for item in current if item not in wanted]
+            update = getattr(ws, "update", None)
+            save = getattr(ws, "save", None)
+            if callable(update):
+                update(sync_hosts=keep)
+                changed = True
+            elif callable(save):
+                try:
+                    setattr(ws, "sync_hosts", tuple(keep))
+                except Exception:  # noqa: BLE001 - mutable save implementations may already hold state
+                    pass
+                save()
+                changed = True
+            else:
+                ws_id = str(getattr(ws, "id", "") or "")
+                host_update = getattr(host, "update_workspace", None)
+                if ws_id and callable(host_update):
+                    host_update(ws_id, sync_hosts=keep)
+                    changed = True
+        except Exception as exc:  # noqa: BLE001 - one broken workspace must not block the rest
+            log.warning("purge device ids from workspace %s failed: %s",
+                        str(getattr(ws, "id", "") or "?"), exc)
+    if changed:
+        _invalidate_relay_read_cache()
+
+
 def _workspace_live_sync_state(ws_id: str, policy: str = "") -> str:
     policy_text = str(policy or "local")
     state = "local" if policy_text in ("", "local") else "offline"
@@ -4050,12 +4154,16 @@ def _workspace_live_sync_state(ws_id: str, policy: str = "") -> str:
             for candidate in (rt, user_rt)
             if candidate is not None
         )
+        row = {}
         if rt is not None:
             row = (rt.workspace_states() or {}).get(str(ws_id)) or {}
-            if row:
-                state = str(row.get("state") or state)
-            elif is_hub_host and policy_text not in ("", "local"):
-                state = "waiting"
+        if row:
+            state = str(row.get("state") or state)
+            if is_hub_host and state == "waiting" \
+                    and not str(row.get("error") or "").strip():
+                state = "synced"
+        elif is_hub_host and policy_text not in ("", "local"):
+            state = "synced"
     except Exception:  # noqa: BLE001 - telemetry is additive
         pass
     return state
@@ -4137,12 +4245,10 @@ def _owner_device_liveness(host) -> dict[str, bool] | None:
 
 
 def _mark_stale_hosts(payload: dict, liveness: dict[str, bool] | None) -> dict:
-    """Flag ghost members with ``stale: revoked|orphaned``.
+    """Drop revoked/orphaned ghost members and prune dead sync host ids.
 
-    Rows are flagged, never dropped: the share sheet derives ``sync_hosts``
-    from this payload and must keep seeing every configured member. Guests are
-    absent from the owner directory by design, so an unknown id only counts as
-    orphaned when it is also offline, lease-free and has no human label.
+    Self rows, hub rows, active owner-fleet rows and plausible guests stay
+    visible. Unknown liveness (``None``) means no pruning evidence at all.
     """
     if not isinstance(payload, dict) or not liveness \
             or not isinstance(payload.get("hosts"), list):
@@ -4153,22 +4259,30 @@ def _mark_stale_hosts(payload: dict, liveness: dict[str, bool] | None) -> dict:
             hosts.append(raw)
             continue
         row = dict(raw)
+        row.pop("stale", None)
         ids = [str(row.get(key) or "").strip() for key in ("device_id", "host_id")]
         ids = [value for value in ids if value]
         known = [liveness[value] for value in ids if value in liveness]
         label = str(row.get("label") or "").strip()
-        stale = ""
-        if row.get("self") or str(row.get("role") or "").lower() == "hub" or any(known):
-            row.pop("stale", None)
-        elif known:
-            stale = "revoked"
-        elif not row.get("online") and not row.get("leases") and (
-                not label or label in ids or _RAW_HOST_LABEL_RE.match(label)):
-            stale = "orphaned"
-        if stale:
-            row["stale"] = stale
-        hosts.append(row)
-    return {**payload, "hosts": hosts}
+        role = str(row.get("role") or "").lower()
+        if row.get("self") or role == "hub" or any(known):
+            hosts.append(row)
+            continue
+        if known:
+            continue
+        human_label = bool(label) and label not in ids and not _RAW_HOST_LABEL_RE.match(label)
+        valid_guest = role == "guest_sync_only" or bool(row.get("online")) \
+            or bool(row.get("leases")) or human_label
+        if valid_guest:
+            hosts.append(row)
+    out = {**payload, "hosts": hosts}
+    sync_hosts = payload.get("sync_hosts")
+    if isinstance(sync_hosts, list):
+        out["sync_hosts"] = [
+            item for item in sync_hosts
+            if liveness.get(str(item).strip()) is not False
+        ]
+    return out
 
 
 def _shared_meta(ws) -> dict:
@@ -4248,6 +4362,7 @@ def _sync_status_payload() -> dict:
     policies: dict[str, str] = {}
     archived_ids: set[str] = set()
     uid = ""
+    host = None
     try:
         from agents_workspace import Host, Workspace
 
@@ -4291,6 +4406,24 @@ def _sync_status_payload() -> dict:
             machine_rows = _canonical_machine_rows(_Host.from_env(), uid, strict=False)
         except Exception:  # noqa: BLE001 - device labels are additive
             machine_rows = []
+    inactive_device_ids: set[str] = set()
+    for machine in machine_rows:
+        inactive = bool(machine.get("revoked_at") or machine.get("dismissed")) \
+            or str(machine.get("status") or "active") == "revoked"
+        if not inactive:
+            continue
+        aliases = [machine.get("device_id"), machine.get("host_id")]
+        aliases.extend(machine.get("credential_ids") or [])
+        for key in aliases:
+            key = str(key or "").strip()
+            if key:
+                inactive_device_ids.add(key)
+    device_liveness: dict[str, bool] = {}
+    if host is not None and uid:
+        try:
+            device_liveness = _owner_device_liveness(host) or {}
+        except Exception:  # noqa: BLE001 - liveness filtering is additive
+            device_liveness = {}
     for machine in machine_rows:
         label = str(machine.get("display_name") or machine.get("label") or "").strip()
         if not label:
@@ -4320,6 +4453,11 @@ def _sync_status_payload() -> dict:
     for ws_id in sorted(catalog_ids):
         if ws_id in workspace_states:
             row = dict(workspace_states[ws_id])
+            if is_hub_host and str(row.get("state") or "") in ("waiting", "offline") \
+                    and not str(row.get("error") or "").strip():
+                row["state"] = "waiting"
+                row["reason_code"] = "peers_offline"
+                row["retryable"] = False
         else:
             policy = policies.get(ws_id, "")
             if policy in ("", "local"):
@@ -4340,6 +4478,7 @@ def _sync_status_payload() -> dict:
                 any_offline_peer = False
                 for machine in machine_rows:
                     if machine.get("is_self") or machine.get("revoked_at") \
+                            or machine.get("dismissed") \
                             or str(machine.get("status") or "active") == "revoked":
                         continue
                     device_id = str(machine.get("device_id") or machine.get("host_id") or "").strip()
@@ -4363,11 +4502,10 @@ def _sync_status_payload() -> dict:
                 if affected and not any_offline_peer:
                     state = "synced"
                     reason_code = "ok"
-                    retryable = False
                 else:
                     state = "waiting"
                     reason_code = "peers_offline"
-                    retryable = True
+                retryable = False
             else:
                 state = "offline"
                 reason_code = "hub_unreachable"
@@ -4390,6 +4528,9 @@ def _sync_status_payload() -> dict:
                 continue
             device = dict(item)
             device_id = str(device.get("device_id") or "")
+            if device_id and (device_liveness.get(device_id) is False
+                              or device_id in inactive_device_ids):
+                continue
             device["label"] = device_labels.get(device_id) or str(device.get("label") or "")
             devices.append(device)
         row["affected_devices"] = devices
@@ -4464,7 +4605,9 @@ def _sync_status_payload() -> dict:
     except Exception:  # noqa: BLE001
         has_hubs = False
     has_other_devices = bool(uid) and sum(
-        1 for machine in machine_rows if not machine.get("revoked_at")
+        1 for machine in machine_rows
+        if not machine.get("revoked_at") and not machine.get("dismissed")
+        and str(machine.get("status") or "active") != "revoked"
     ) > 1
     # A workspace set to "synced" is a wish, not a peer: alone it stays quiet.
     # Neither is a hub this device offers itself, as long as nobody uses it.
@@ -4597,14 +4740,17 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
         return True
     if method == "DELETE" and len(parts) == 4:
         target_id = urllib.parse.unquote(parts[3])
+        purge_ids = _device_identity_ids(target_id, _canonical_device_row(host, uid, target_id))
         try:
-            dismiss_revoked_device(host, uid, target_id)
+            dismissed = dismiss_revoked_device(host, uid, target_id)
+            purge_ids.update(_device_identity_ids("", dismissed))
         except KeyError as exc:
             h._write_json({"ok": False, "error": str(exc.args[0] if exc.args else "unknown device")}, 404)
             return True
         except ValueError as exc:
             h._write_json({"ok": False, "error": str(exc)}, 409)
             return True
+        _purge_device_from_workspaces(host, purge_ids)
         _wake_sync_runtimes()
         _emit_devices_changed({"source": "api", "action": "delete", "device_id": target_id})
         h._write_json({"ok": True, "deleted": True, "device_id": target_id}, 200)
@@ -4633,11 +4779,15 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
         from .ownership import revoke_owner_machine
 
         device_id = urllib.parse.unquote(parts[3])
+        purge_ids = _device_identity_ids(device_id, _canonical_device_row(host, uid, device_id))
         try:
             revoked = revoke_owner_machine(host, uid, device_id, node=str(host.host_id()))
         except KeyError:
             h.send_error(404, "unknown owner-fleet device")
             return True
+        purge_ids.update(_device_identity_ids(
+            "", revoked, _canonical_device_row(host, uid, device_id)))
+        _purge_device_from_workspaces(host, purge_ids)
         _wake_sync_runtimes()
         _emit_devices_changed({"source": "api", "action": "revoke", "device_id": device_id})
         h._write_json(revoked, 200)
@@ -4686,11 +4836,15 @@ def _devices_route_impl(h: Any, method: str, path: str, query: dict[str, str]) -
             h._write_json({"ok": True, "disconnected": "hub_link", "hub_id": matched_hub}, 200)
             return True
 
+        purge_ids = _device_identity_ids(target_id, machine_row)
         try:
             revoked = revoke_owner_machine(host, uid, target_id, node=own_hid)
         except KeyError:
             h._write_json({"ok": False, "error": f"unknown device: {target_id}"}, 404)
             return True
+        purge_ids.update(_device_identity_ids(
+            "", revoked, _canonical_device_row(host, uid, target_id)))
+        _purge_device_from_workspaces(host, purge_ids)
         _wake_sync_runtimes()
         _emit_devices_changed({"source": "api", "action": "disconnect", "device_id": target_id})
         h._write_json({**revoked, "disconnected": "device"}, 200)
@@ -4953,6 +5107,12 @@ def _dispatch(h: Any, method: str) -> bool:
         h._write_json(out, int(out.get("status") or 200))
         return True
     clean_path = path.rstrip("/")
+    if clean_path == "/v1/voice/config":
+        if method not in ("GET", "PATCH"):
+            h.send_error(405, "method not allowed")
+            return True
+        _voice_config_route(h, method, query)
+        return True
     retry_parts = clean_path.split("/")
     if method == "POST" and (clean_path == "/v1/sync/retry" or (
             len(retry_parts) == 6 and retry_parts[1] == "v1"

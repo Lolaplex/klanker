@@ -3,6 +3,7 @@ import { Check } from "lucide-react";
 
 const NotificationSettings = lazy(() => import("./NotificationSettings").then((m) => ({ default: m.NotificationSettings })));
 const DevicesSyncTab = lazy(() => import("./DevicesSyncTab").then((m) => ({ default: m.DevicesSyncTab })));
+const VoiceSettingsTab = lazy(() => import("./VoiceSettingsTab").then((m) => ({ default: m.VoiceSettingsTab })));
 import { DesktopSettings, KlankerInstance, WorkspaceRow } from "../types/klanker";
 import { api, caps, MANAGEMENT_REQUEST_TIMEOUT_MS } from "../services/api";
 import { swrKey, useSWR, writeSWR } from "../services/swrCache";
@@ -62,6 +63,7 @@ interface SettingsPanelProps {
   /** Open the first-launch steps again. The host record is the source. */
   onRestartStart?: () => void;
   onProvidersChanged?: () => void;
+  onVoiceChanged?: () => void;
   /** Reflect a successful Main-Klanker rename in the surrounding shell. */
   onMainClientNamed?: (name: string) => void;
   /** First-launch handoff note pinned above the settings sections. */
@@ -70,12 +72,12 @@ interface SettingsPanelProps {
   onEnableLan?: () => Promise<void>;
 }
 
-export type SettingsTab = "providers" | "profile" | "host" | "devices" | "archive" | "notifications";
+export type SettingsTab = "providers" | "voice" | "profile" | "host" | "devices" | "archive" | "notifications";
 
 type Tab = SettingsTab;
 
 const SETTINGS_LAST_TAB_KEY = "klanker.settings.lastTab";
-const SETTINGS_TABS: readonly SettingsTab[] = ["host", "profile", "devices", "providers", "notifications", "archive"];
+const SETTINGS_TABS: readonly SettingsTab[] = ["host", "profile", "devices", "providers", "voice", "notifications", "archive"];
 
 function readLastSettingsTab(): SettingsTab | null {
   try {
@@ -117,6 +119,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onSave,
   onRestartStart,
   onProvidersChanged,
+  onVoiceChanged,
   onboardingHint = null,
   onEnableLan,
 }) => {
@@ -297,6 +300,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     { value: "profile", label: t("tabProfile") },
     { value: "devices", label: t("tabDevices") },
     { value: "providers", label: t("tabProviders") },
+    { value: "voice", label: t("tabVoice") },
     { value: "notifications", label: t("tabNotifications") },
     { value: "archive", label: t("tabArchive") },
   ];
@@ -328,6 +332,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           ) : (
             <p className="p-4 text-[10px] text-ink-dim">{t("noInstanceSelected")}</p>
           )
+        )}
+
+        {tab === "voice" && (
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4" data-testid="settings-voice-scroll">
+            <Suspense fallback={null}>
+              <VoiceSettingsTab instance={instance} voiceEnabled={voiceEnabled} onToggleVoice={onToggleVoice} onChanged={onVoiceChanged} />
+            </Suspense>
+          </div>
         )}
 
         {tab === "profile" && (

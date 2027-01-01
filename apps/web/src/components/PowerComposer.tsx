@@ -123,6 +123,7 @@ export function PowerComposer(props: {
   onStar?: (p: ModelPick, star: boolean) => void;
   onRefreshProviders?: () => void;
   onOpenProviderSettings?: () => void;
+  onOpenVoiceSettings?: () => void;
   pickProvider?: string;
   /** Honest relay STT capability; null/undefined means unknown on old relays. */
   sttConfigured?: boolean | null;
@@ -139,7 +140,7 @@ export function PowerComposer(props: {
     placeholder, session, workspace, persona, providers = [], pickProvider, onSteer, onStop, onOpenLiveVoice, steerNote,
     executionOptions, onExecutionOptionsChange, helperPick, onPickHelpers,
     favorites = [], pick, providersStale = false, providersDisabled = false,
-    onPick, onStar, onRefreshProviders, onOpenProviderSettings,
+    onPick, onStar, onRefreshProviders, onOpenProviderSettings, onOpenVoiceSettings,
     sttConfigured = null, sttReason = null, sttProvider = null, sttStreaming = null, hostSelector = null,
   } = props;
   const { t } = useI18n();
@@ -721,11 +722,11 @@ export function PowerComposer(props: {
               {voiceNotice.text}
             </span>
             <span className="inline-flex shrink-0 items-center gap-1">
-              {voiceNotice.showSetup && onOpenProviderSettings ? (
+              {voiceNotice.showSetup && (onOpenVoiceSettings || onOpenProviderSettings) ? (
                 <button
                   type="button"
                   data-testid="composer-voice-setup"
-                  onClick={() => { setVoiceNotice(null); onOpenProviderSettings(); }}
+                  onClick={() => { setVoiceNotice(null); (onOpenVoiceSettings ?? onOpenProviderSettings)?.(); }}
                   className="shrink-0 rounded-md border border-strong bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-primary transition-colors hover:bg-hover"
                 >
                   {t("composerVoiceSetup")}

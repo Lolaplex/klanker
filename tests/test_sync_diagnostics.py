@@ -19,9 +19,9 @@ def test_classify_sync_reason_matrix():
     assert wssync._classify_sync_reason("stalled", "", "spoke", True) == (
         "ack_stalled", True)
     assert wssync._classify_sync_reason("waiting", "", "hub", False) == (
-        "peers_offline", True)
+        "peers_offline", False)
     assert wssync._classify_sync_reason("offline", "", "hub", False) == (
-        "peers_offline", True)
+        "peers_offline", False)
     assert wssync._classify_sync_reason("offline", "", "spoke", False) == (
         "hub_unreachable", True)
     assert wssync._classify_sync_reason("synced", "", "spoke", True) == (
@@ -99,7 +99,7 @@ def test_hub_with_zero_connected_peers_waits_with_device_diagnostics(host_env, m
 
     assert row["state"] == "waiting"
     assert row["reason_code"] == "peers_offline"
-    assert row["retryable"] is True
+    assert row["retryable"] is False
     assert row["last_ok_at"] == 0.0
     assert len(row["affected_devices"]) == 1
     device = row["affected_devices"][0]

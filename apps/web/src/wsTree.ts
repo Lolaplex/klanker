@@ -74,22 +74,23 @@ export function wsSyncBadge(
     && wsRow?.retryable === true
     && lastOkAt > 0
     && (Date.now() / 1000 - lastOkAt) < 300;
+  const calmPeersOffline = reasonCode === "peers_offline" && !hosts?.sync_rejected && state !== "error";
   if (
-    reasonCode === "peers_offline"
-    || reasonCode === "transient_network"
-    || reasonCode === "peer_dropped"
-    || state === "stale"
-    || debouncedOffline
+    !calmPeersOffline
+    && (reasonCode === "transient_network"
+      || reasonCode === "peer_dropped"
+      || state === "stale"
+      || debouncedOffline)
   ) {
     return {
       kind: "stale",
       count: 0,
-      tooltip: reasonCode === "peers_offline" ? tr("Waiting for other devices") : tr("Sync paused — retrying"),
+      tooltip: tr("Sync paused — retrying"),
     };
   }
 
   const hasOnlineRemotePeer = (hosts?.hosts || []).some((h) => !h.self && h.online);
-  const suppressDegraded = state === "stalled" && syncStatus?.phase !== "error" && !hasOnlineRemotePeer;
+  const suppressDegraded = calmPeersOffline || (state === "stalled" && syncStatus?.phase !== "error" && !hasOnlineRemotePeer);
   if (state === "stalled" && !suppressDegraded) {
     return { kind: "stalled", count: 0, tooltip: syncStatus?.workspaces?.[ws.id]?.error || tr("Sync stalled — waiting for acknowledgement") };
   }

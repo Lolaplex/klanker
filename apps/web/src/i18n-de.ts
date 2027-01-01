@@ -9,12 +9,14 @@ import { deNotesTranslations } from "./i18n-de-notes";
 import { deMailTranslations } from "./i18n-de-mail";
 import { deImagesTranslations } from "./i18n-de-images";
 import { deCalendarTranslations } from "./i18n-de-calendar";
+import { DE_P5 } from "./i18n-de-p5";
 
 export const deTranslations: Partial<Record<TranslationKey, string>> = {
   ...deNotesTranslations,
   ...deMailTranslations,
   ...deImagesTranslations,
   ...deCalendarTranslations,
+  ...DE_P5,
 
   // Common
   save: "Speichern",

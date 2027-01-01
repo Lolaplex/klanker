@@ -75,9 +75,19 @@ export function wsSyncDiagnostic(
     };
   }
 
+  if (reasonCode === "peers_offline" && !hosts?.sync_rejected && state !== "error") {
+    return {
+      ...base,
+      severity: "ok",
+      reasonCode: "peers_offline",
+      summary: lastOkAt > 0 ? tr("Synced") : tr("Waiting for other devices"),
+      detail: tr("Other paired devices are offline and will catch up when online."),
+      retryable: false,
+    };
+  }
+
   if (
-    reasonCode === "peers_offline"
-    || reasonCode === "transient_network"
+    reasonCode === "transient_network"
     || reasonCode === "peer_dropped"
     || state === "stale"
     || (state === "offline" && retryable && lastOkAt > 0 && nowSec - lastOkAt < 300)
@@ -86,10 +96,8 @@ export function wsSyncDiagnostic(
       ...base,
       severity: "stale",
       reasonCode: reasonCode || "stale",
-      summary: reasonCode === "peers_offline" ? tr("Waiting for other devices") : tr("Sync paused — retrying"),
-      detail: rawError || (reasonCode === "peers_offline"
-        ? tr("Other paired devices are currently offline.")
-        : tr("Temporary connection drop; waiting to reconnect.")),
+      summary: tr("Sync paused — retrying"),
+      detail: rawError || tr("Temporary connection drop; waiting to reconnect."),
     };
   }
 

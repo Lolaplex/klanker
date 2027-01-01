@@ -12,6 +12,8 @@ from pathlib import Path
 
 STT_PROVIDERS = ("groq", "openai", "local-whisper", "faster-whisper")
 TTS_PROVIDERS = ("groq", "openai", "azure", "local")
+STT_KEY_ENVS = {"groq": "GROQ_API_KEY", "openai": "OPENAI_API_KEY"}
+TTS_KEY_ENVS = {"groq": "GROQ_API_KEY", "openai": "OPENAI_API_KEY", "azure": "AZURE_SPEECH_KEY"}
 
 
 def _env(*names: str) -> str:
@@ -101,3 +103,112 @@ def save_choice(stt: str, tts: str) -> None:
         from agents_voice.config import save_config
 
         save_config(provider="custom" if tts == "local" else tts)
+
+
+def _key_configured(host, env_name: str) -> bool:
+    """Whether a provider key exists, without exposing its value."""
+    if os.environ.get(env_name, "").strip():
+        return True
+    try:
+        import agents_workspace
+
+        return env_name in agents_workspace.list_secret_names(host=host, scope="host")
+    except Exception:
+        return False
+
+
+def _ears_config():
+    try:
+        from agents_ears.config import load_config
+
+        return load_config()
+    except Exception:
+        return None
+
+
+def voice_config_snapshot(host) -> dict:
+    """Host-level voice configuration and readiness, with key presence only."""
+    cfg = _ears_config()
+    stt = listening(str(getattr(cfg, "transcribe_provider", "") or ""))
+    tts = speaking("")
+    return {
+        "ok": True,
+        "stt": {
+            "provider": str(getattr(cfg, "transcribe_provider", "") or ""),
+            "language": str(getattr(cfg, "language", "de-en") or "de-en"),
+            "eureka_url": str(getattr(cfg, "eureka_url", "") or ""),
+            "ready": bool(stt.get("ready")),
+            "active_provider": str(stt.get("provider") or ""),
+            "reason": str(stt.get("reason") or ""),
+            "providers": ["", "groq", "openai", "eureka", "local-whisper", "faster-whisper"],
+            "keys": {k: _key_configured(host, env) for k, env in STT_KEY_ENVS.items()},
+        },
+        "tts": {
+            "provider": str(tts.get("provider") or ""),
+            "model": str(tts.get("model") or ""),
+            "voice": str(tts.get("voice") or ""),
+            "ready": bool(tts.get("ready")),
+            "reason": str(tts.get("reason") or ""),
+            "providers": ["", "groq", "openai", "azure", "local"],
+            "keys": {k: _key_configured(host, env) for k, env in TTS_KEY_ENVS.items()},
+        },
+    }
+
+
+def update_voice_config(host, payload: dict) -> dict:
+    """Update host-level STT/TTS choices and provider keys, then return a snapshot."""
+    if not isinstance(payload, dict):
+        raise ValueError("voice config payload must be an object")
+
+    import agents_workspace
+
+    stt_data = payload.get("stt")
+    if stt_data is not None:
+        if not isinstance(stt_data, dict):
+            raise ValueError("stt config must be an object")
+        allowed = {"", "groq", "openai", "eureka", "local-whisper", "faster-whisper"}
+        if "provider" in stt_data and stt_data["provider"] not in allowed:
+            raise ValueError(f"unknown stt provider: {stt_data['provider']}")
+
+        updates = {}
+        if "provider" in stt_data:
+            updates["transcribe_provider"] = str(stt_data["provider"]).strip()
+        if "language" in stt_data:
+            updates["language"] = str(stt_data["language"]).strip()
+        if "eureka_url" in stt_data:
+            updates["eureka_url"] = str(stt_data["eureka_url"]).strip()
+        if updates:
+            from agents_ears.config import update_config
+
+            update_config(**updates)
+
+        if "api_key_provider" in stt_data:
+            key_provider = stt_data["api_key_provider"]
+            if key_provider not in STT_KEY_ENVS:
+                raise ValueError(f"unknown stt key provider: {key_provider}")
+            env_name = STT_KEY_ENVS[key_provider]
+            if stt_data.get("clear_api_key"):
+                agents_workspace.delete_secret(env_name, host=host, scope="host")
+            elif isinstance(stt_data.get("api_key"), str) and stt_data["api_key"].strip():
+                agents_workspace.write_secret(env_name, stt_data["api_key"].strip(), host=host, scope="host")
+
+    tts_data = payload.get("tts")
+    if tts_data is not None:
+        if not isinstance(tts_data, dict):
+            raise ValueError("tts config must be an object")
+        allowed = {"", "groq", "openai", "azure", "local"}
+        if "provider" in tts_data and tts_data["provider"] not in allowed:
+            raise ValueError(f"unknown tts provider: {tts_data['provider']}")
+        if "provider" in tts_data and tts_data["provider"]:
+            save_choice("", tts_data["provider"])
+        if "api_key_provider" in tts_data:
+            key_provider = tts_data["api_key_provider"]
+            if key_provider not in TTS_KEY_ENVS:
+                raise ValueError(f"unknown tts key provider: {key_provider}")
+            env_name = TTS_KEY_ENVS[key_provider]
+            if tts_data.get("clear_api_key"):
+                agents_workspace.delete_secret(env_name, host=host, scope="host")
+            elif isinstance(tts_data.get("api_key"), str) and tts_data["api_key"].strip():
+                agents_workspace.write_secret(env_name, tts_data["api_key"].strip(), host=host, scope="host")
+
+    return voice_config_snapshot(host)
