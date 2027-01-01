@@ -7,7 +7,7 @@ import { useBackDismiss } from "../../hooks/useBackDismiss";
 import { UnifiedDiffView } from "../UnifiedDiffView";
 import type { WorkbenchDetail, WorkspacePanelSection } from "./types";
 import { WorkspaceOverview } from "./WorkspaceOverview";
-import type { WorkspaceSection } from "./WorkspaceSettings";
+import type { WorkspaceSection, WorkspaceSettingsHandle } from "./WorkspaceSettings";
 import { BgTab, ChangesTab, FilesTab } from "./tabs";
 
 const WorkspaceSettings = lazy(() => import("./WorkspaceSettings").then((m) => ({ default: m.WorkspaceSettings })));
@@ -90,6 +90,10 @@ export function WorkspacePanel({
 }) {
   useI18n();
   const workspace = row.id;
+  const settingsHandleRef = useRef<WorkspaceSettingsHandle | null>(null);
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [unsavedAction, setUnsavedAction] = useState<(() => void) | null>(null);
+  const [unsavedSaving, setUnsavedSaving] = useState(false);
   const [innerSection, setInnerSection] = useState<WorkspaceTab>("overview");
   const [pickingWorkspace, setPickingWorkspace] = useState(false);
   const [innerDetail, setInnerDetail] = useState<WorkbenchDetail | null>(null);
@@ -108,7 +112,30 @@ export function WorkspacePanel({
   const railWidth = clampRailWidth(onResize ? width : innerWidth);
   const setWidth = onResize ?? ((n: number) => setInnerWidth(clampRailWidth(n)));
   resizeRef.current = setWidth;
-  useBackDismiss(shown, onClose);
+
+  useEffect(() => {
+    setSettingsDirty(false);
+    setUnsavedAction(null);
+  }, [instance.id, workspace]);
+
+  const guardLeave = (action: () => void) => {
+    if (settingsHandleRef.current?.isDirty() || settingsDirty) setUnsavedAction(() => action);
+    else action();
+  };
+
+  const saveUnsavedAndContinue = () => {
+    const fn = unsavedAction;
+    if (!fn || unsavedSaving) return;
+    setUnsavedSaving(true);
+    void (async () => {
+      const ok = await Promise.resolve(settingsHandleRef.current?.save()).catch(() => false);
+      setUnsavedSaving(false);
+      setUnsavedAction(null);
+      if (ok === true) fn();
+    })();
+  };
+
+  useBackDismiss(shown, () => guardLeave(onClose));
   const setTab = (next: WorkspaceTab) => {
     if (next === "workspaces") {
       setPickingWorkspace(true);
@@ -137,7 +164,11 @@ export function WorkspacePanel({
     if (SETTINGS.has(tab as WorkspacePanelSection)) lastSettings.current = tab as WorkspacePanelSection;
   }, [tab]);
   const back = () => setTab(tab === "detail" ? detailFrom.current : "overview");
-  useBackDismiss(shown && tab !== "overview", back);
+  const backWithGuard = () => {
+    if (tab === "general" || tab === "sharing") guardLeave(back);
+    else back();
+  };
+  useBackDismiss(shown && tab !== "overview", backWithGuard);
   const name = row.label || row.id || "default";
   const elsewhere = !!activeWorkspaceId && activeWorkspaceId !== workspace;
   const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTab>>(() => new Set([tab]));
@@ -161,8 +192,19 @@ export function WorkspacePanel({
       setPickingWorkspace(false);
       return;
     }
-    const id = requestAnimationFrame(() => setShown(true));
-    return () => cancelAnimationFrame(id);
+    let done = false;
+    const show = () => {
+      if (done) return;
+      done = true;
+      setShown(true);
+    };
+    const id = requestAnimationFrame(show);
+    const timer = window.setTimeout(show, 32);
+    return () => {
+      done = true;
+      cancelAnimationFrame(id);
+      window.clearTimeout(timer);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -189,8 +231,12 @@ export function WorkspacePanel({
           role="listitem"
           data-testid={`workspace-panel-pick-${w.id}`}
           onClick={() => {
-            onDone();
-            onSelectWorkspace?.(w.id);
+            const action = () => {
+              onDone();
+              onSelectWorkspace?.(w.id);
+            };
+            if (w.id !== workspace) guardLeave(action);
+            else action();
           }}
           className={touch ? `${pickRow} min-h-11` : pickRow}
         >
@@ -247,7 +293,7 @@ export function WorkspacePanel({
       />
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-strong px-2">
         {tab === "overview" ? null : (
-          <button type="button" onClick={back} data-testid="workspace-panel-back" aria-label={tr("Back")} title={tr("Back")} className={iconBtn}>
+          <button type="button" onClick={backWithGuard} data-testid="workspace-panel-back" aria-label={tr("Back")} title={tr("Back")} className={iconBtn}>
             <ArrowLeft className="h-4 w-4" />
           </button>
         )}
@@ -288,7 +334,7 @@ export function WorkspacePanel({
             </>
           )}
         </div>
-        <button type="button" onClick={onClose} aria-label={tr("Close workspace panel")} title={tr("Close workspace panel")} className={iconBtn}>
+        <button type="button" onClick={() => guardLeave(onClose)} aria-label={tr("Close workspace panel")} title={tr("Close workspace panel")} className={iconBtn}>
           <X className="h-4 w-4" />
         </button>
       </header>
@@ -308,7 +354,14 @@ export function WorkspacePanel({
         {settings && [...visitedTabs].some((s) => SETTINGS.has(s as WorkspacePanelSection)) ? (
           <div hidden={!SETTINGS.has(tab as WorkspacePanelSection)} className="h-full min-h-0 overflow-hidden" data-testid="workspace-pane-settings">
             <Suspense fallback={null}>
-              <WorkspaceSettings {...settings} instance={instance} workspace={row} section={(SETTINGS.has(tab as WorkspacePanelSection) ? tab : lastSettings.current) as WorkspaceSection} />
+              <WorkspaceSettings
+                {...settings}
+                instance={instance}
+                workspace={row}
+                section={(SETTINGS.has(tab as WorkspacePanelSection) ? tab : lastSettings.current) as WorkspaceSection}
+                actionsRef={settingsHandleRef}
+                onDirtyChange={setSettingsDirty}
+              />
             </Suspense>
           </div>
         ) : null}
@@ -333,6 +386,54 @@ export function WorkspacePanel({
           </div>
         )}
       </div>
+      {unsavedAction ? (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-testid="workspace-unsaved-dialog"
+            className="w-full max-w-sm rounded-lg border border-strong bg-surface p-4 shadow-2xl"
+          >
+            <div className="text-[13px] font-semibold text-ink-primary">{tr("Save changes?")}</div>
+            <p className="mt-1 text-[12px] text-ink-secondary">{tr("You have unsaved changes to this workspace.")}</p>
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                data-testid="ws-unsaved-cancel"
+                disabled={unsavedSaving}
+                onClick={() => setUnsavedAction(null)}
+                className="rounded-md border border-subtle px-3 py-2 text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-50 max-md:min-h-11"
+              >
+                {tr("Cancel")}
+              </button>
+              <button
+                type="button"
+                data-testid="ws-unsaved-discard"
+                disabled={unsavedSaving}
+                onClick={() => {
+                  settingsHandleRef.current?.discard();
+                  setSettingsDirty(false);
+                  const fn = unsavedAction;
+                  setUnsavedAction(null);
+                  fn();
+                }}
+                className="rounded-md border border-strong px-3 py-2 text-[12px] text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-50 max-md:min-h-11"
+              >
+                {tr("Discard")}
+              </button>
+              <button
+                type="button"
+                data-testid="ws-unsaved-save"
+                disabled={unsavedSaving}
+                onClick={saveUnsavedAndContinue}
+                className="rounded-md border border-accent bg-accent px-3 py-2 text-[12px] text-accent-ink hover:bg-accent-hover disabled:opacity-50 max-md:min-h-11"
+              >
+                {unsavedSaving ? tr("saving…") : tr("Save")}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </aside>
   );
 }

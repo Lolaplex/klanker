@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Archive, Plus, Trash2, X } from "lucide-react";
 import type { KlankerInstance, WorkspaceRow } from "../../types/klanker";
 import { api } from "../../services/api";
 import { swrKey, useSWR, writeSWR } from "../../services/swrCache";
@@ -20,6 +20,12 @@ const labelClass = "text-[12px] text-ink-primary";
 
 export type WorkspaceSection = "general" | "sharing" | "skills" | "memory" | "jobs" | "inbox";
 
+export interface WorkspaceSettingsHandle {
+  isDirty: () => boolean;
+  save: () => Promise<boolean>;
+  discard: () => void;
+}
+
 interface Props {
   instance: KlankerInstance;
   workspace: WorkspaceRow;
@@ -34,6 +40,9 @@ interface Props {
   /** Open the name step for a new persona. The shell saves it after a name. */
   onNamePersona?: (workspaceId: string, suggestedName?: string) => void;
   onDeleteWorkspace?: (wsId: string) => void;
+  onDeleteWorkspacePermanently?: (wsId: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  actionsRef?: React.MutableRefObject<WorkspaceSettingsHandle | null>;
 }
 
 const blankRepo = (): RepoEditRow => ({ slug: "", url: "", checkout_mode: "worktree", path: "" });
@@ -80,16 +89,18 @@ const sameStrings = (a: readonly string[], b: readonly string[]): boolean =>
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size === b.size && [...a].every((value) => b.has(value));
 
-const sameRepos = (a: readonly RepoEditRow[], b: readonly RepoEditRow[]): boolean =>
+export const sameRepoDefs = (a: readonly RepoEditRow[], b: readonly RepoEditRow[]): boolean =>
   a.length === b.length &&
   a.every((row, i) => {
     const other = b[i];
-    return (
-      row.slug === other.slug &&
-      row.url === other.url &&
-      row.path === other.path &&
-      row.checkout_mode === other.checkout_mode
-    );
+    return row.slug === other.slug && row.url === other.url && row.checkout_mode === other.checkout_mode;
+  });
+
+export const sameRepoPaths = (a: readonly RepoEditRow[], b: readonly RepoEditRow[]): boolean =>
+  a.length === b.length &&
+  a.every((row, i) => {
+    const other = b[i];
+    return row.slug.trim() === other.slug.trim() && row.path.trim() === other.path.trim();
   });
 
 const sameSavedSettings = (a: SavedSettings, b: SavedSettings): boolean =>
@@ -99,7 +110,8 @@ const sameSavedSettings = (a: SavedSettings, b: SavedSettings): boolean =>
   sameSet(a.checkedHosts, b.checkedHosts) &&
   a.defaultHost === b.defaultHost &&
   a.failover === b.failover &&
-  sameRepos(a.repos, b.repos);
+  sameRepoDefs(a.repos, b.repos) &&
+  sameRepoPaths(a.repos, b.repos);
 
 const mergeRepoPaths = (rows: readonly RepoEditRow[], paths: Record<string, string>, onlyEmpty: boolean): RepoEditRow[] =>
   rows.map((row) => {
@@ -122,16 +134,13 @@ export const WorkspaceSettings: React.FC<Props> = ({
   onSaved,
   onNamePersona,
   onDeleteWorkspace,
+  onDeleteWorkspacePermanently,
+  onDirtyChange,
+  actionsRef,
 }) => {
   const { t } = useI18n();
   const [savedSettings, setSavedSettings] = useState<SavedSettings>(() => savedSettingsFromWorkspace(workspace));
   const [label, setLabel] = useState(savedSettings.label);
-  // W23: workdir / browser profile / approval mode are no longer editable in
-  // this modal (automatic or owned elsewhere) — the stored values still ride
-  // the PATCH unchanged so a save never silently drops them.
-  const workdir = workspace.workdir || "";
-  const browserProfile = workspace.browser_profile || "";
-  const approvalMode = workspace.approval_mode || "";
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [note, setNote] = useState<string | null>(null);
@@ -379,25 +388,28 @@ export const WorkspaceSettings: React.FC<Props> = ({
     return error;
   };
 
-  const save = async () => {
-    if (busyRef.current) return;
+  const save = async (): Promise<boolean> => {
+    if (busyRef.current) return false;
     busyRef.current = true;
     const submitted = cloneSavedSettings(currentSettings());
     setBusy(true);
     setNote(null);
     try {
-      // One PATCH: the general keys and the policy keys ride together so
-      // a failed second call can never leave the row half-saved.
-      let patch: Parameters<typeof api.updateWorkspace>[2] = {
-        label: label.trim() || undefined,
-        workdir: workdir.trim() || null,
-        browser_profile: browserProfile.trim() || null,
-        approval_mode: (approvalMode || null) as "off" | "ask" | "strict" | null,
-        // klanker#175: attached folders are host-local server-side — they
-        // ride the same atomic PATCH but never land in synced state.
-        folders,
-      };
-      if (showSharing) {
+      const labelChanged = label.trim() !== savedSettings.label.trim();
+      const foldersChanged = !sameStrings(folders, savedSettings.folders);
+      const policyChanged =
+        showSharing &&
+        (syncPolicy !== savedSettings.syncPolicy ||
+          !sameSet(checkedHosts, savedSettings.checkedHosts) ||
+          defaultHost !== savedSettings.defaultHost ||
+          failover !== savedSettings.failover ||
+          !sameRepoDefs(repos, savedSettings.repos));
+      const repoPathsChanged = showSharing && !sameRepoPaths(repos, savedSettings.repos);
+
+      let patch: Parameters<typeof api.updateWorkspace>[2] = {};
+      if (labelChanged) patch.label = label.trim();
+      if (foldersChanged) patch.folders = folders;
+      if (policyChanged) {
         const built = buildPolicyPatch(
           {
             sync_policy: syncPolicy,
@@ -410,12 +422,16 @@ export const WorkspaceSettings: React.FC<Props> = ({
         );
         if (!built.ok) {
           setNote(translatePolicyError(built.error));
-          return;
+          return false;
         }
         patch = { ...patch, ...built.patch };
       }
-      const row = await api.updateWorkspace(instance, workspace.id, patch);
-      if (showSharing) {
+
+      let row: WorkspaceRow | null = null;
+      if (Object.keys(patch).length > 0) {
+        row = await api.updateWorkspace(instance, workspace.id, patch);
+      }
+      if (repoPathsChanged) {
         const paths: Record<string, string> = {};
         for (const r of repos) if (r.slug.trim() && r.path.trim()) paths[r.slug.trim()] = r.path.trim();
         await api.putRepoPaths(workspace.id, paths);
@@ -423,21 +439,46 @@ export const WorkspaceSettings: React.FC<Props> = ({
       onSaved(
         row || {
           ...workspace,
-          label: label.trim() || workspace.id,
-          workdir: workdir.trim() || undefined,
-          browser_profile: browserProfile.trim() || undefined,
-          approval_mode: approvalMode || undefined,
+          ...(labelChanged ? { label: label.trim() || workspace.id } : {}),
+          ...(foldersChanged ? { folders: [...folders] } : {}),
         }
       );
       setSavedSettings(cloneSavedSettings(submitted));
       flashSaved();
+      return true;
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (settingsDirty) return;
+    const nextLabel = workspace.label || "";
+    const nextFolders = [...(workspace.folders || [])];
+    setSavedSettings((prev) =>
+      prev.label === nextLabel && sameStrings(prev.folders, nextFolders)
+        ? prev
+        : { ...prev, label: nextLabel, folders: [...nextFolders] }
+    );
+    setLabel((prev) => (prev === nextLabel ? prev : nextLabel));
+    setFolders((prev) => (sameStrings(prev, nextFolders) ? prev : nextFolders));
+  }, [settingsDirty, workspace]);
+
+  useEffect(() => {
+    onDirtyChange?.(settingsDirty);
+  }, [onDirtyChange, settingsDirty]);
+
+  useEffect(() => {
+    if (!actionsRef) return;
+    actionsRef.current = { isDirty: () => settingsDirty, save, discard };
+    return () => {
+      actionsRef.current = null;
+    };
+  });
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -504,20 +545,33 @@ export const WorkspaceSettings: React.FC<Props> = ({
                 </div>
               </details>
 
-              {onDeleteWorkspace && (
+              {(onDeleteWorkspace || onDeleteWorkspacePermanently) && (
                 <div className="flex items-center justify-between gap-2 rounded-md border border-subtle px-3 py-2">
                   <span className="text-[11px] text-ink-secondary">
                     {workspace.is_home ? t("wsDeleteLeaveHome") : t("Archive or delete this workspace")}
                   </span>
-                  <button
-                    type="button"
-                    data-testid="workspace-modal-delete"
-                    disabled={!!workspace.is_home || busy}
-                    onClick={() => onDeleteWorkspace(workspace.id)}
-                    className="shrink-0 rounded-md border border-danger/50 px-2.5 py-1 text-[11px] text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {t("wsDeleteLeave")}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="workspace-modal-archive"
+                      disabled={!!workspace.is_home || busy}
+                      onClick={() => onDeleteWorkspace?.(workspace.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-strong px-2.5 py-1 text-[11px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      {t("Archive")}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="workspace-modal-delete"
+                      disabled={!!workspace.is_home || busy}
+                      onClick={() => (onDeleteWorkspacePermanently ?? onDeleteWorkspace)?.(workspace.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-danger/50 px-2.5 py-1 text-[11px] text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t("Delete")}
+                    </button>
+                  </div>
                 </div>
               )}
             </>
@@ -812,7 +866,7 @@ export const WorkspaceSettings: React.FC<Props> = ({
       </div>
 
       {showSaveBar && (
-        <div className="border-t border-subtle bg-surface p-3">
+        <div className="border-t border-subtle bg-surface p-3 pb-[max(0.75rem,var(--sab))] md:pb-3">
           {note && <div role="alert" className="mb-2 text-red-500">{note}</div>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-ink-secondary">{t("Unsaved changes")}</span>

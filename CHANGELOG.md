@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Teams show their members with the figures of the app in the chat list, on the start page and on the cards. Agents without a look of their own get a figure that stays theirs.
 - Helpers of a chat are shown inside that chat; you can look in, write to them and stop them.
 - Plugins are added and removed like apps on a phone, also Meet and Workshop. Removing asks whether to keep the data: kept, everything is there again when you add the plugin later; deleted, it is gone on all your devices. What lies with your mail or calendar provider is never touched. Being in the bar stays a choice of its own.
+- Unsaved-changes confirmation ("Save changes?" — Save, Discard, Cancel) when closing, navigating back, or switching workspaces in Workspace settings.
+- Separate side-by-side Archive and direct Permanent Delete buttons across chats, workspaces, agents, and teams, plus Archived chats and Archived personal agents sections in Settings → Archive.
 - Share a workspace with another person by user id. Memory, goal and "later" go both ways and work offline; chats and personal notes stay private. Changes to the same note are merged, and both versions are kept.
 
 ### Changed
@@ -29,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+- Plugins page now always shows the Plugin pool (with loading, translated error, and retry states) and recovers from stale workspace selections instead of silently hiding the pool below "No plugins added yet".
+- Workspace settings now sends diff-only updates (renaming a workspace only writes its label without mutating sync policy or triggering spurious sync errors), strips legacy `guest_mode` keys on policy saves, and opens reliably even when animation frames are throttled.
+- Stale lazy-loaded chunks after a deploy (such as Settings) now trigger a guarded auto-reload via `vite:preloadError`, and the service worker cache version (`klanker-shell-v18`) evicts older cached shells on activation.
 - Fresh installs now start with zero plugins added; the Plugins page shows an Added section first (empty until you add one) and a separate Plugin Pool below, with compact `+` and pin icon buttons.
 - On phones, Attention (Action Required, Activity, Planned) and Workspaces open as full-screen views instead of variable-height bottom sheets, while Chat Export stays a compact sheet. Editing Planned entries scrolls into view above the iOS keyboard and hides the bottom tab bar while typing.
 - Overview now uses the same unified chat bar height and bottom spacing above the mobile footer as normal chats, and reuses the standard empty chat canvas when nothing is open.

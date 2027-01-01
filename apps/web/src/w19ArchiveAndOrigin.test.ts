@@ -306,7 +306,7 @@ describe("ArchivePanel", () => {
     const r = await renderInDom(React.createElement(ArchivePanel, panelProps() as never));
     try {
       await flush(90);
-      assert.ok(r.html().includes("Archive management requires a newer agents-relay."), "compatibility note missing");
+      assert.ok(r.html().includes("Archive management requires a newer server version."), "compatibility note missing");
       assert.ok(!r.html().includes("not found"), "raw 404 detail leaked");
     } finally {
       r.unmount();

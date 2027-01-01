@@ -16,6 +16,7 @@ client-supplied user/identity claim is ever consulted.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from agents_workspace import userplane as up
@@ -31,7 +32,7 @@ def route_match(path: str) -> bool:
     parts = _parts(path)
     return (
         (len(parts) == 3 and parts[1] == "v1" and parts[2] == "main-client")
-        or (len(parts) == 3 and parts[1] == "v1" and parts[2] == "specialists")
+        or (len(parts) >= 3 and parts[1] == "v1" and parts[2] == "specialists")
     )
 
 
@@ -172,6 +173,76 @@ def _personal_uid(host) -> str:
     return uid
 
 
+_ARCHIVE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+
+
+def _valid_archive_id(value: str) -> bool:
+    return bool(
+        isinstance(value, str)
+        and value not in ("", ".", "..")
+        and "/" not in value
+        and "\\" not in value
+        and ".." not in value
+        and _ARCHIVE_ID_RE.fullmatch(value)
+    )
+
+
+def _list_archived_specialists(h: Any) -> None:
+    try:
+        host = _host()
+        from .ownership import list_archived_user_specialist_records
+
+        rows = list_archived_user_specialist_records(host, _personal_uid(host))
+        h._write_json({"ok": True, "specialists": rows}, 200)
+    except ValueError as exc:
+        h.send_error(400, str(exc))
+    except Exception as exc:  # noqa: BLE001
+        h.send_error(500, str(exc))
+
+
+def _restore_archived_specialist(h: Any, archive_id: str) -> None:
+    try:
+        if not _valid_archive_id(archive_id):
+            raise ValueError("invalid archive id")
+        host = _host()
+        uid = _personal_uid(host)
+        if any(str(row.get("id") or "") == archive_id for row in up.list_user_specialists(host, uid)):
+            h.send_error(409, "active specialist with this id already exists")
+            return
+        from .ownership import restore_user_specialist_record
+
+        restored = restore_user_specialist_record(
+            host, uid, archive_id, node=str(host.host_id()))
+        if restored is None:
+            h.send_error(404, "unknown archived specialist")
+            return
+        h._write_json({"ok": True, "specialist": restored}, 200)
+    except ValueError as exc:
+        h.send_error(400, str(exc))
+    except Exception as exc:  # noqa: BLE001
+        h.send_error(500, str(exc))
+
+
+def _delete_archived_specialist(h: Any, archive_id: str) -> None:
+    try:
+        if not _valid_archive_id(archive_id):
+            raise ValueError("invalid archive id")
+        host = _host()
+        uid = _personal_uid(host)
+        from .ownership import delete_user_specialist_record, list_archived_user_specialist_records
+
+        if not any(str(row.get("archive_id") or "") == archive_id
+                   for row in list_archived_user_specialist_records(host, uid)):
+            h.send_error(404, "unknown archived specialist")
+            return
+        delete_user_specialist_record(host, uid, archive_id, node=str(host.host_id()))
+        h._write_json({"ok": True, "archive_id": archive_id}, 200)
+    except ValueError as exc:
+        h.send_error(400, str(exc))
+    except Exception as exc:  # noqa: BLE001
+        h.send_error(500, str(exc))
+
+
 def _write_specialist(h: Any, *, slug: str = "", patch: bool = False,
                       query: dict[str, str] | None = None) -> None:
     body = _body(h)
@@ -258,6 +329,7 @@ def _write_specialist(h: Any, *, slug: str = "", patch: bool = False,
 def _delete_specialist(h: Any, slug: str, query: dict[str, str]) -> None:
     host = _host()
     scope = str(query.get("scope") or "workspace").strip()
+    hard = str(query.get("hard") or "") == "1"
     if scope not in ("workspace", "personal"):
         h.send_error(400, "scope must be 'workspace' or 'personal'")
         return
@@ -267,14 +339,20 @@ def _delete_specialist(h: Any, slug: str, query: dict[str, str]) -> None:
     try:
         if scope == "personal":
             uid = _personal_uid(host)
-            exists = any(str(row.get("id") or "") == slug
-                         for row in up.list_user_specialists(host, uid))
+            existing = next((dict(row) for row in up.list_user_specialists(host, uid)
+                             if str(row.get("id") or "") == slug), None)
             removed = False
-            if exists:
-                from .ownership import delete_user_specialist_record
+            if existing is not None:
+                if hard:
+                    from .ownership import delete_user_specialist_record
 
-                delete_user_specialist_record(
-                    host, uid, slug, node=str(host.host_id()))
+                    delete_user_specialist_record(
+                        host, uid, slug, node=str(host.host_id()))
+                else:
+                    from .ownership import archive_user_specialist_record
+
+                    archive_user_specialist_record(
+                        host, uid, slug, existing, node=str(host.host_id()))
                 up.delete_user_specialist(host, uid, slug)
                 removed = True
         else:
@@ -284,11 +362,11 @@ def _delete_specialist(h: Any, slug: str, query: dict[str, str]) -> None:
                 return
             from agents_relay.workspaces import delete_persona
 
-            removed = delete_persona(host.workspace(ws_id), slug) is not None
+            removed = delete_persona(host.workspace(ws_id), slug, hard=hard) is not None
         if not removed:
             h.send_error(404, "unknown specialist")
             return
-        h._write_json({"ok": True, "deleted": slug, "scope": scope}, 200)
+        h._write_json({"ok": True, "deleted": slug, "scope": scope, "archived": not hard}, 200)
     except ValueError as exc:
         h.send_error(400, str(exc))
     except Exception as exc:  # noqa: BLE001
@@ -307,6 +385,18 @@ def dispatch(h: Any, method: str, path: str, query: dict[str, str]) -> bool:
             h.send_error(405, "method not allowed")
         return True
     if parts[2] == "specialists":
+        if len(parts) >= 4 and parts[3] == "archived":
+            if len(parts) == 4 and method == "GET":
+                _list_archived_specialists(h)
+            elif len(parts) == 6 and parts[5] == "restore" and method == "POST":
+                _restore_archived_specialist(h, parts[4])
+            elif len(parts) == 5 and method == "DELETE":
+                _delete_archived_specialist(h, parts[4])
+            elif len(parts) == 4 or (len(parts) == 6 and parts[5] == "restore") or len(parts) == 5:
+                h.send_error(405, "method not allowed")
+            else:
+                h.send_error(404, "unknown archived specialist route")
+            return True
         if len(parts) == 3 and method == "GET":
             _get_specialists(h, query)
         elif len(parts) == 3 and method == "POST":

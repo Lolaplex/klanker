@@ -28,7 +28,7 @@ import { canonicalWorkspaceHostRows } from "./hostPicker.ts";
 // --- policy draft -> patch ---------------------------------------------------
 
 const PEER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
-const HOST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const HOST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
 const REPO_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
 const POLICIES = new Set(["local", "synced"]);
 
@@ -102,7 +102,8 @@ export function buildPolicyPatch(
   if (failover !== "standby" && failover !== "none") {
     return { ok: false, error: `failover must be standby|none` };
   }
-  patch.execution = { ...(existing?.execution || {}), failover };
+  const { guest_mode: _dropped, ...restExec } = existing?.execution || {};
+  patch.execution = { ...restExec, failover };
 
   const repos: WsRepoPatch[] = [];
   const seen = new Set<string>();

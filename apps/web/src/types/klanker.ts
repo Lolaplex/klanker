@@ -425,6 +425,23 @@ export interface ArchivedPersonaRow {
   archived_at: string;
 }
 
+export interface ArchivedSessionRow {
+  id: string;
+  persona: string;
+  title: string;
+  archived_at: string;
+  last_active?: string;
+}
+
+export interface ArchivedSpecialistRow {
+  archive_id: string;
+  id: string;
+  name: string;
+  role?: string;
+  scope: "personal";
+  archived_at: string;
+}
+
 /** repos[] wire row: {slug, url, checkout_mode} — `path` is refused
  *  server-side (host-local checkouts live in host_paths.json). */
 export interface WsRepoPatch {

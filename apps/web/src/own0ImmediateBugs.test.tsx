@@ -110,7 +110,7 @@ describe("OWN-0 workspace selector context-menu regression", () => {
 
       const menu = await until(() => document.querySelector<HTMLElement>('[data-testid="context-menu"]'), "the workspace context menu");
       assert.ok(document.querySelector('[data-testid="ws-section-web-engine"]'), "workspace section disappeared on right-click");
-      for (const itemId of ["rename-workspace", "workspace-settings", "share-invite", "delete-leave-workspace"]) {
+      for (const itemId of ["rename-workspace", "workspace-settings", "share-invite", "archive-workspace", "delete-workspace"]) {
         assertMenuAction(menu, itemId);
       }
 

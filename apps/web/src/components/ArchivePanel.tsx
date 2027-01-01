@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { RefreshCw } from "lucide-react";
-import type { ArchivedPersonaRow, ArchivedWorkspaceRow, KlankerInstance } from "../types/klanker";
+import type { ArchivedPersonaRow, ArchivedSessionRow, ArchivedSpecialistRow, ArchivedWorkspaceRow, KlankerInstance } from "../types/klanker";
 import { api } from "../services/api";
 import { swrKey, useSWR } from "../services/swrCache";
 import { dialogs } from "../services/dialogs";
@@ -13,11 +13,15 @@ export interface ArchivePanelProps {
   workspaceLabel?: string;
   onWorkspaceRestored?: () => void;
   onPersonaRestored?: (workspace: string) => void;
+  onSessionRestored?: (workspace: string) => void;
+  onPersonalSpecialistRestored?: () => void;
 }
 
 type ArchiveData = {
   workspaces: ArchivedWorkspaceRow[];
   personas: ArchivedPersonaRow[];
+  sessions: ArchivedSessionRow[];
+  personalSpecialists: ArchivedSpecialistRow[];
   unsupported: boolean;
 };
 
@@ -60,6 +64,8 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
   workspaceLabel,
   onWorkspaceRestored,
   onPersonaRestored,
+  onSessionRestored,
+  onPersonalSpecialistRestored,
 }) => {
   useI18n();
   const archiveKey = swrKey(instance.id, workspace || "default", "archive");
@@ -69,15 +75,25 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
       const settled = await Promise.allSettled([
         api.listArchivedWorkspaces(instance),
         api.listArchivedPersonas(instance, workspace || "default"),
+        api.listArchivedSessions(instance, workspace || "default"),
+        api.listArchivedPersonalSpecialists(instance),
       ]);
-      const errors = settled.filter((row): row is PromiseRejectedResult => row.status === "rejected").map((row) => row.reason);
-      if (errors.some(missingArchiveEndpoint)) {
-        return { workspaces: [], personas: [], unsupported: true };
+      const coreErrors = settled.slice(0, 2).filter((row): row is PromiseRejectedResult => row.status === "rejected").map((row) => row.reason);
+      if (coreErrors.some(missingArchiveEndpoint)) {
+        return { workspaces: [], personas: [], sessions: [], personalSpecialists: [], unsupported: true };
       }
+      // The session and personal-specialist archive lanes are younger than
+      // the workspace/persona ones: a 404 there means an older relay, not a
+      // missing archive surface, so they degrade to empty lists.
+      const extraErrors = settled.slice(2).filter((row): row is PromiseRejectedResult => row.status === "rejected").map((row) => row.reason);
+      const hardExtraErrors = extraErrors.filter((error) => !missingArchiveEndpoint(error));
+      const errors = [...coreErrors, ...hardExtraErrors];
       if (errors.length) throw errors[0];
       return {
         workspaces: settled[0].status === "fulfilled" ? settled[0].value : [],
         personas: settled[1].status === "fulfilled" ? settled[1].value : [],
+        sessions: settled[2].status === "fulfilled" ? settled[2].value : [],
+        personalSpecialists: settled[3].status === "fulfilled" ? settled[3].value : [],
         unsupported: false,
       };
     },
@@ -116,6 +132,8 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
   const data = archiveSwr.data;
   const archivedWorkspaces = data?.workspaces ?? [];
   const archivedPersonas = data?.personas ?? [];
+  const archivedSessions = data?.sessions ?? [];
+  const archivedPersonalSpecialists = data?.personalSpecialists ?? [];
   const activeWorkspaceLabel = workspaceLabel || workspace || "default";
 
   const refresh = async () => {
@@ -191,13 +209,82 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
     }
   };
 
+  const restoreSession = async (row: ArchivedSessionRow) => {
+    const key = `session:${row.id}`;
+    if (busyId) return;
+    setBusyId(key);
+    setNote(null);
+    try {
+      await api.restoreArchivedSession(instance, workspace || "default", row.id);
+      await archiveSwr.refresh();
+      onSessionRestored?.(workspace || "default");
+    } catch (error) {
+      setNote(conflictText(error, tr("chat")));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const purgeSession = async (row: ArchivedSessionRow) => {
+    const key = `session:${row.id}`;
+    if (busyId) return;
+    const label = row.title || row.id;
+    if (!(await dialogs.confirm(tr("Permanently delete chat \"{label}\"? This cannot be undone.", { label }), { danger: true }))) return;
+    setBusyId(key);
+    setNote(null);
+    try {
+      await api.purgeArchivedSession(instance, workspace || "default", row.id);
+      await archiveSwr.refresh();
+      onSessionRestored?.(workspace || "default");
+    } catch (error) {
+      setNote(errText(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const restorePersonalSpecialist = async (row: ArchivedSpecialistRow) => {
+    const key = `personal-specialist:${row.archive_id}`;
+    if (busyId) return;
+    setBusyId(key);
+    setNote(null);
+    try {
+      await api.restoreArchivedPersonalSpecialist(instance, row.archive_id);
+      await archiveSwr.refresh();
+      onPersonalSpecialistRestored?.();
+    } catch (error) {
+      setNote(conflictText(error, tr("agent")));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const purgePersonalSpecialist = async (row: ArchivedSpecialistRow) => {
+    const key = `personal-specialist:${row.archive_id}`;
+    if (busyId) return;
+    const label = row.name || row.id;
+    if (!(await dialogs.confirm(tr("Permanently delete agent \"{label}\"? This cannot be undone.", { label }), { danger: true }))) return;
+    setBusyId(key);
+    setNote(null);
+    try {
+      await api.purgeArchivedPersonalSpecialist(instance, row.archive_id);
+      await archiveSwr.refresh();
+      onPersonalSpecialistRestored?.();
+    } catch (error) {
+      setNote(errText(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const actionBtn = "shrink-0 px-2 py-0.5 border border-strong rounded-md text-[10px] text-ink-secondary hover:text-ink-primary disabled:opacity-50";
-  const rowKey = (row: ArchivedWorkspaceRow | ArchivedPersonaRow) => row.archive_id || row.id;
+  const rowKey = (row: ArchivedWorkspaceRow | ArchivedPersonaRow | ArchivedSpecialistRow) => row.archive_id || row.id;
+  const sessionRowKey = (row: ArchivedSessionRow) => row.id;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col font-mono text-xs">
       <div className="shrink-0 px-4 py-2.5 border-b border-subtle flex items-center gap-2">
-        <span className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("archive")}</span>
+        <span className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("tabArchive")}</span>
         <button
           type="button"
           onClick={() => void refresh()}
@@ -211,7 +298,7 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 pb-[max(1rem,var(--sab))] md:pb-4 space-y-4">
         {(note || archiveSwr.error) && <div className="text-[11px] text-red-500 break-words">{note || archiveSwr.error}</div>}
         {data?.unsupported ? (
-          <p className="text-[11px] text-ink-dim">{tr("Archive management requires a newer agents-relay.")}</p>
+          <p className="text-[11px] text-ink-dim">{tr("Archive management requires a newer server version.")}</p>
         ) : (
           <>
             <section className="space-y-2" aria-label={tr("Archived workspaces")}>
@@ -222,19 +309,21 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
                 const key = `workspace:${ws.archive_id}`;
                 return (
                   <div key={rowKey(ws)} className="border border-subtle rounded-md p-2.5 space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-ink-primary">{ws.label || ws.id}</span>
-                      <button type="button" disabled={!!busyId} onClick={() => void restoreWorkspace(ws)} className={actionBtn}>
-                        {busyId === key ? "…" : tr("Restore")}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!!busyId}
-                        onClick={() => void purgeWorkspace(ws)}
-                        className={`${actionBtn} text-red-400`}
-                      >
-                        {tr("Delete permanently")}
-                      </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="min-w-[140px] flex-1 truncate text-ink-primary">{ws.label || ws.id}</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button type="button" disabled={!!busyId} onClick={() => void restoreWorkspace(ws)} className={actionBtn}>
+                          {busyId === key ? "…" : tr("Restore")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!!busyId}
+                          onClick={() => void purgeWorkspace(ws)}
+                          className={`${actionBtn} text-red-400`}
+                        >
+                          {tr("Delete permanently")}
+                        </button>
+                      </div>
                     </div>
                     <div className="text-ink-dim text-[10px] truncate">
                       {tr("archived")} {formatArchivedAt(ws.archived_at)}
@@ -256,26 +345,91 @@ export const ArchivePanel: React.FC<ArchivePanelProps> = ({
                 const key = `persona:${persona.archive_id}`;
                 return (
                   <div key={rowKey(persona)} className="border border-subtle rounded-md p-2.5 space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-ink-primary">{persona.name || persona.id}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="min-w-[140px] flex-1 truncate text-ink-primary">{persona.name || persona.id}</span>
                       {persona.role && <span className="shrink-0 px-1.5 py-0.5 rounded-full border border-strong text-[9px] uppercase tracking-wider text-ink-muted">{persona.role}</span>}
-                      <button type="button" disabled={!!busyId} onClick={() => void restorePersona(persona)} className={actionBtn}>
-                        {busyId === key ? "…" : tr("Restore")}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!!busyId}
-                        onClick={() => void purgePersona(persona)}
-                        className={`${actionBtn} text-red-400`}
-                      >
-                        {tr("Delete permanently")}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button type="button" disabled={!!busyId} onClick={() => void restorePersona(persona)} className={actionBtn}>
+                          {busyId === key ? "…" : tr("Restore")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!!busyId}
+                          onClick={() => void purgePersona(persona)}
+                          className={`${actionBtn} text-red-400`}
+                        >
+                          {tr("Delete permanently")}
+                        </button>
+                      </div>
                     </div>
                     <div className="text-ink-dim text-[10px] truncate">{tr("archived")} {formatArchivedAt(persona.archived_at)}</div>
                   </div>
                 );
               })}
             </section>
+
+            <section className="space-y-2" aria-label={tr("Archived chats")}>
+              <div className="flex items-center gap-2">
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("Archived chats")}</div>
+                <span className="px-1.5 py-0.5 rounded-full border border-strong text-[9px] text-ink-muted">{activeWorkspaceLabel}</span>
+              </div>
+              {!data && !archiveSwr.error && <div className="text-ink-dim text-[11px]">…</div>}
+              {data && archivedSessions.length === 0 && <div className="text-ink-dim text-[11px]">{tr("No archived chats in this workspace.")}</div>}
+              {archivedSessions.map((session) => {
+                const key = `session:${session.id}`;
+                return (
+                  <div key={sessionRowKey(session)} className="border border-subtle rounded-md p-2.5 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="min-w-[140px] flex-1 truncate text-ink-primary">{session.title || session.id}</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button type="button" disabled={!!busyId} onClick={() => void restoreSession(session)} className={actionBtn}>
+                          {busyId === key ? "…" : tr("Restore")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!!busyId}
+                          onClick={() => void purgeSession(session)}
+                          className={`${actionBtn} text-red-400`}
+                        >
+                          {tr("Delete permanently")}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="text-ink-dim text-[10px] truncate">{tr("archived")} {formatArchivedAt(session.archived_at)}</div>
+                  </div>
+                );
+              })}
+            </section>
+
+            {archivedPersonalSpecialists.length > 0 ? (
+              <section className="space-y-2" aria-label={tr("Archived personal agents")}>
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted">{tr("Archived personal agents")}</div>
+                {archivedPersonalSpecialists.map((specialist) => {
+                  const key = `personal-specialist:${specialist.archive_id}`;
+                  return (
+                    <div key={rowKey(specialist)} className="border border-subtle rounded-md p-2.5 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="min-w-[140px] flex-1 truncate text-ink-primary">{specialist.name || specialist.id}</span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button type="button" disabled={!!busyId} onClick={() => void restorePersonalSpecialist(specialist)} className={actionBtn}>
+                            {busyId === key ? "…" : tr("Restore")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!!busyId}
+                            onClick={() => void purgePersonalSpecialist(specialist)}
+                            className={`${actionBtn} text-red-400`}
+                          >
+                            {tr("Delete permanently")}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-ink-dim text-[10px] truncate">{tr("archived")} {formatArchivedAt(specialist.archived_at)}</div>
+                    </div>
+                  );
+                })}
+              </section>
+            ) : null}
           </>
         )}
       </div>
