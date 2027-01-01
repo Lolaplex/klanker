@@ -776,6 +776,7 @@ def _record_fast_turn(
     model: str,
     duration_ms: float,
     usage: dict[str, Any] | None,
+    thinking: str = "",
 ) -> None:
     from agents_traces.assemble import record_message
     from agents_traces.models import TraceEvent
@@ -827,6 +828,12 @@ def _record_fast_turn(
             )
         )
     if assistant_text:
+        assistant_meta = {"memory_context": memory_context}
+        thinking_text = str(thinking or "")
+        if thinking_text.strip():
+            if len(thinking_text) > 32_000:
+                thinking_text = thinking_text[:32_000] + "\n… [truncated]"
+            assistant_meta["thinking"] = thinking_text
         record_message(
             session_id,
             "assistant",
@@ -839,7 +846,7 @@ def _record_fast_turn(
             workspace=ws.id,
             persona=persona_id,
             producer="klanker.fast_turn",
-            metadata_extra={"memory_context": memory_context},
+            metadata_extra=assistant_meta,
         )
 
 
@@ -1028,6 +1035,7 @@ def try_fast_turn(
     # whitespace / `<tool_call>` prefix when the escalation sentinel is attached
     # so a tool-calling escalation never leaks partial markup to the user.
     emitted_parts: list[str] = []
+    thought_parts: list[str] = []
     pending_buf: list[str] = []
     stream_open = not use_sentinel
     ts_filter = _TsMarkerFilter()
@@ -1066,6 +1074,7 @@ def try_fast_turn(
         if cancel.is_set():
             raise _TurnCancelled()
         if piece:
+            thought_parts.append(piece)
             sink.event("thought", {"text": piece})
 
     sink.event("tier", {"tier": "fast", "mode": turn_mode, "inproc": True})
@@ -1152,6 +1161,10 @@ def try_fast_turn(
             },
         )
 
+    thinking_text = "".join(thought_parts)
+    if not thinking_text.strip():
+        thinking_text = str(getattr(result, "thinking", "") or getattr(result, "reasoning", "") or "")
+
     try:
         _record_fast_turn(
             trace_store=trace_store,
@@ -1165,6 +1178,7 @@ def try_fast_turn(
             model=eff_model,
             duration_ms=duration_ms,
             usage=usage if isinstance(usage, dict) else None,
+            thinking=thinking_text,
         )
         _append_session_history(
             ws,

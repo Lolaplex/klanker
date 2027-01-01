@@ -10,6 +10,7 @@ import type { SyncStatus, WorkspaceHosts, WorkspaceRow } from "./types/klanker.t
 import { friendlyHostName, hostRowMatches } from "./hostPicker.ts";
 import { normalizeSyncPolicy } from "./wsShare.ts";
 import { t as tr } from "./i18n.ts";
+export type { WsSyncDiagnostic } from "./syncDiagnostic.ts";
 
 /** One row per workspace id; later rows union over earlier ones (a synced
  *  copy carrying policy fields and a local stub merge into the richer row). */
@@ -22,7 +23,7 @@ export function dedupeWorkspaces(rows: WorkspaceRow[]): WorkspaceRow[] {
   return [...byId.values()];
 }
 
-export type WsBadgeKind = "none" | "shared" | "local" | "syncing" | "stalled" | "offline";
+export type WsBadgeKind = "none" | "shared" | "local" | "syncing" | "stale" | "stalled" | "offline";
 
 export interface WsBadge {
   kind: WsBadgeKind;
@@ -38,9 +39,9 @@ function workspaceSyncState(
   syncStatus?: SyncStatus | null,
 ): string {
   return String(
-    ws.sync_state
+    syncStatus?.workspaces?.[ws.id]?.state
       || hosts?.sync_state
-      || syncStatus?.workspaces?.[ws.id]?.state
+      || ws.sync_state
       || ""
   ).toLowerCase();
 }
@@ -58,15 +59,35 @@ export function wsSyncBadge(
     return { kind: "syncing", count: 0, tooltip: tr("Syncing workspace…") };
   }
   if (syncStatus?.phase === "local") {
-    // Sync was never configured on this single-device setup: offline/stalled/
-    // error/hub_offline states are noise, not signal. Only external sharing
-    // still earns a badge.
     const memberCount = Math.max(0, Number(ws.shared_member_count ?? hosts?.shared_member_count ?? 0) || 0);
     if (ws.shared_externally === true || hosts?.shared_externally === true || memberCount > 1) {
       return { kind: "shared", count: memberCount, tooltip: tr("Shared workspace") };
     }
     return { kind: "none", count: 0, tooltip: "" };
   }
+  const wsRow = syncStatus?.workspaces?.[ws.id];
+  const reasonCode = String(wsRow?.reason_code || "").trim();
+  const lastOkAt = Number(wsRow?.last_ok_at ?? wsRow?.last_synced_at ?? 0) || 0;
+  const debouncedOffline = state === "offline"
+    && !hosts?.sync_rejected
+    && !hosts?.hub_offline
+    && wsRow?.retryable === true
+    && lastOkAt > 0
+    && (Date.now() / 1000 - lastOkAt) < 300;
+  if (
+    reasonCode === "peers_offline"
+    || reasonCode === "transient_network"
+    || reasonCode === "peer_dropped"
+    || state === "stale"
+    || debouncedOffline
+  ) {
+    return {
+      kind: "stale",
+      count: 0,
+      tooltip: reasonCode === "peers_offline" ? tr("Waiting for other devices") : tr("Sync paused — retrying"),
+    };
+  }
+
   const hasOnlineRemotePeer = (hosts?.hosts || []).some((h) => !h.self && h.online);
   const suppressDegraded = state === "stalled" && syncStatus?.phase !== "error" && !hasOnlineRemotePeer;
   if (state === "stalled" && !suppressDegraded) {

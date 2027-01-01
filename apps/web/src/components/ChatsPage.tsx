@@ -4,8 +4,8 @@ import { ChatSidebarView } from "./ChatSidebarView";
 import { SurfaceShell } from "./SurfaceShell";
 import { t as tr, useI18n } from "../i18n";
 import type { SessionRow } from "./KlankerList";
-import type { TeamManifest, WorkspaceRow } from "../types/klanker";
-import type { WsBadge } from "../wsTree";
+import type { SyncStatus, TeamManifest, WorkspaceHosts, WorkspaceRow } from "../types/klanker";
+import type { WsBadge, WsSyncDiagnostic } from "../wsTree";
 
 export interface ChatsPageProps {
   onOpenSearch?: () => void;
@@ -15,6 +15,11 @@ export interface ChatsPageProps {
   sessionsByWorkspace?: Record<string, SessionRow[]>;
   activeSession?: string;
   badgeOf?: (ws: WorkspaceRow) => WsBadge;
+  wsHostsOf?: (wsId: string) => WorkspaceHosts | null | undefined;
+  syncStatus?: SyncStatus | null;
+  syncDiagnosticOf?: (ws: WorkspaceRow) => WsSyncDiagnostic;
+  onOpenWorkspaceSection?: (wsId: string, section: "sharing" | "jobs") => void;
+  onRetryWorkspaceSync?: (wsId: string) => Promise<void>;
   onSelectSession: (row: SessionRow) => void;
   onSelectWorkspaceSession?: (wsId: string, row: SessionRow) => void;
   onNewChat: () => void;
@@ -39,6 +44,11 @@ export function ChatsPage({
   sessionsByWorkspace,
   activeSession,
   badgeOf,
+  wsHostsOf,
+  syncStatus,
+  syncDiagnosticOf,
+  onOpenWorkspaceSection,
+  onRetryWorkspaceSync,
   onSelectSession,
   onSelectWorkspaceSession,
   onNewChat,
@@ -88,6 +98,11 @@ export function ChatsPage({
             activeWsId={activeWsId}
             sessionsByWorkspace={sessionsByWorkspace}
             badgeOf={badgeOf}
+            wsHostsOf={wsHostsOf}
+            syncStatus={syncStatus}
+            syncDiagnosticOf={syncDiagnosticOf}
+            onOpenWorkspaceSection={onOpenWorkspaceSection}
+            onRetryWorkspaceSync={onRetryWorkspaceSync}
             onSelectSession={onSelectSession}
             onSelectWorkspaceSession={onSelectWorkspaceSession}
             onNewChat={onNewChat}

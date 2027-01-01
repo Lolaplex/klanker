@@ -248,6 +248,12 @@ export interface ChatMessage {
   attachments?: string[];
   /** Reasoning stream captured for this completed assistant turn. */
   thinking?: string;
+  /** Non-destructive stream failure shown below preserved partial content. */
+  streamError?: string;
+  /** Live assistant bubble not yet finished. */
+  streaming?: boolean;
+  /** Optimistic row not yet accepted by the server. */
+  pending?: boolean;
   /** Token usage of this assistant turn (input/output split from the wire). */
   tokens_in?: number;
   tokens_out?: number;
@@ -905,6 +911,17 @@ export interface SessionHostSwitch {
 
 export type SyncPhase = "bootstrapping" | "syncing" | "synced" | "offline" | "local" | "error" | string;
 
+export interface SyncAffectedDevice {
+  device_id: string;
+  label?: string;
+  role?: string;
+  online?: boolean;
+  state?: string;
+  pending_ops?: number;
+  error?: string;
+  last_ok_at?: number;
+}
+
 export interface SyncPlaneStatus {
   state: string;
   pending_ops?: number;
@@ -912,6 +929,11 @@ export interface SyncPlaneStatus {
   error?: string;
   transfer_done?: number;
   transfer_total?: number;
+  reason_code?: string;
+  last_ok_at?: number;
+  affected_devices?: SyncAffectedDevice[];
+  retryable?: boolean;
+  sync_rejected?: boolean;
 }
 
 /** GET /v1/sync/status — fleet-wide calm-sync projection. */

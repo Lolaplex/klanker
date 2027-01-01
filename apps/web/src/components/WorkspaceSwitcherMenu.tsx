@@ -1,29 +1,70 @@
 import React from "react";
 import { AlertCircle, Lock, RefreshCw, Users, WifiOff } from "lucide-react";
-import type { SyncStatus, WorkspaceRow } from "../types/klanker";
-import type { WsBadge, WsBadgeKind } from "../wsTree";
+import type { SyncStatus, WorkspaceHosts, WorkspaceRow } from "../types/klanker";
+import type { WsBadge, WsBadgeKind, WsSyncDiagnostic } from "../wsTree";
 import { t as tr, useI18n } from "../i18n";
+
+const LazyInteractiveSyncBadge = React.lazy(() => import("./SyncDiagnosticPopover").then((m) => ({ default: m.InteractiveSyncBadge })));
 
 const badgeClass = (kind: WsBadgeKind): string => {
   const base = "shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px]";
   if (kind === "offline") return `${base} text-red-400`;
+  if (kind === "stale") return `${base} text-amber-400/80`;
   if (kind === "stalled") return `${base} text-amber-400`;
   if (kind === "shared") return `${base} text-ink-secondary`;
   return `${base} text-ink-dim`;
 };
 
-export const SyncBadge: React.FC<{ badge: WsBadge }> = ({ badge }) => {
-  useI18n();
-  if (badge.kind === "none") return null;
+export interface SyncBadgeProps {
+  badge: WsBadge;
+  workspaceId?: string;
+  workspaceLabel?: string;
+  diagnostic?: WsSyncDiagnostic;
+  onRetry?: (wsId: string) => Promise<void>;
+  onOpenSection?: (wsId: string, section: "sharing" | "jobs") => void;
+}
+
+function SyncBadgeGlyph({ badge }: { badge: WsBadge }) {
   return (
-    <span className={badgeClass(badge.kind)} title={badge.tooltip} aria-label={badge.tooltip} data-sync-badge={badge.kind}>
+    <>
       {badge.kind === "syncing" && <RefreshCw className="h-2.5 w-2.5 animate-spin" />}
+      {badge.kind === "stale" && <WifiOff className="h-2.5 w-2.5" />}
       {badge.kind === "stalled" && <AlertCircle className="h-2.5 w-2.5" />}
       {badge.kind === "shared" && <><Users className="h-2.5 w-2.5" />{badge.count > 1 && <span className="font-mono">{badge.count}</span>}</>}
       {badge.kind === "local" && <Lock className="h-2.5 w-2.5" />}
       {badge.kind === "offline" && <WifiOff className="h-2.5 w-2.5" />}
+    </>
+  );
+}
+
+export const SyncBadge: React.FC<SyncBadgeProps> = ({ badge, workspaceId, workspaceLabel, diagnostic, onRetry, onOpenSection }) => {
+  useI18n();
+  if (badge.kind === "none") return null;
+  const fallback = (
+    <span className={badgeClass(badge.kind)} title={badge.tooltip} aria-label={badge.tooltip} data-sync-badge={badge.kind}>
+      <SyncBadgeGlyph badge={badge} />
     </span>
   );
+  const interactive = Boolean(
+    workspaceId
+    && diagnostic
+    && (badge.kind === "offline" || badge.kind === "stalled" || badge.kind === "stale" || badge.kind === "syncing")
+  );
+  if (interactive && workspaceId && diagnostic) {
+    return (
+      <React.Suspense fallback={fallback}>
+        <LazyInteractiveSyncBadge
+          badge={badge}
+          workspaceId={workspaceId}
+          workspaceLabel={workspaceLabel}
+          diagnostic={diagnostic}
+          onRetry={onRetry}
+          onOpenSection={onOpenSection}
+        />
+      </React.Suspense>
+    );
+  }
+  return fallback;
 };
 
 export function syncProgressActive(syncStatus: SyncStatus | null | undefined): boolean {
@@ -129,6 +170,10 @@ export interface WorkspaceContextMenuProps {
   syncStatus?: SyncStatus | null;
   activeWs: WorkspaceRow | null;
   badgeOf: (ws: WorkspaceRow) => WsBadge;
+  wsHostsOf?: (wsId: string) => WorkspaceHosts | null | undefined;
+  syncDiagnosticOf?: (ws: WorkspaceRow) => WsSyncDiagnostic;
+  onOpenWorkspaceSection?: (wsId: string, section: "sharing" | "jobs") => void;
+  onRetryWorkspaceSync?: (wsId: string) => Promise<void>;
   onSwitchWorkspace: (ws: string) => void;
   onNewWorkspace: () => void;
   onJoinWorkspace?: () => void;

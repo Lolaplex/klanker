@@ -224,7 +224,7 @@
     overflow: hidden;
   }
 
-  header {
+  header:not([data-panel-header]) {
     padding-left: max(0.75rem, env(safe-area-inset-left));
     padding-right: max(0.75rem, env(safe-area-inset-right));
     padding-top: env(safe-area-inset-top);
@@ -236,9 +236,13 @@
     }
   }
 
-  aside {
+  aside:not([data-no-safe-top]) {
     padding-left: env(safe-area-inset-left);
     padding-top: env(safe-area-inset-top);
+    padding-bottom: var(--sab);
+  }
+
+  aside[data-no-safe-top] {
     padding-bottom: var(--sab);
   }
 

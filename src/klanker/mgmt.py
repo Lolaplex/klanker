@@ -4040,12 +4040,22 @@ def _canonical_device_row(host, uid: str, target: str) -> dict | None:
 
 
 def _workspace_live_sync_state(ws_id: str, policy: str = "") -> str:
-    state = "local" if str(policy or "local") in ("", "local") else "offline"
+    policy_text = str(policy or "local")
+    state = "local" if policy_text in ("", "local") else "offline"
     try:
         rt = _runtime()
+        user_rt = _user_runtime()
+        is_hub_host = any(
+            getattr(candidate, "_hub", None) is not None
+            for candidate in (rt, user_rt)
+            if candidate is not None
+        )
         if rt is not None:
             row = (rt.workspace_states() or {}).get(str(ws_id)) or {}
-            state = str(row.get("state") or state)
+            if row:
+                state = str(row.get("state") or state)
+            elif is_hub_host and policy_text not in ("", "local"):
+                state = "waiting"
     except Exception:  # noqa: BLE001 - telemetry is additive
         pass
     return state
@@ -4218,6 +4228,15 @@ def _sync_status_payload() -> dict:
     """Compose the honest live sync state across user + workspace planes."""
     ws_rt = _runtime()
     user_rt = _user_runtime()
+    is_hub_host = any(
+        getattr(rt, "_hub", None) is not None
+        for rt in (ws_rt, user_rt)
+        if rt is not None
+    )
+    try:
+        from .wssync import _classify_sync_reason
+    except Exception:  # noqa: BLE001 - diagnostics degrade independently
+        _classify_sync_reason = None
     workspace_states = {}
     if ws_rt is not None:
         try:
@@ -4263,6 +4282,39 @@ def _sync_status_payload() -> dict:
             pass
     except Exception:  # noqa: BLE001 - no local registry still exposes active worker states
         pass
+    machine_rows: list[dict] = []
+    device_labels: dict[str, str] = {}
+    if uid:
+        try:
+            from agents_workspace import Host as _Host
+
+            machine_rows = _canonical_machine_rows(_Host.from_env(), uid, strict=False)
+        except Exception:  # noqa: BLE001 - device labels are additive
+            machine_rows = []
+    for machine in machine_rows:
+        label = str(machine.get("display_name") or machine.get("label") or "").strip()
+        if not label:
+            continue
+        ids = [machine.get("device_id"), machine.get("host_id")]
+        ids.extend(machine.get("credential_ids") or [])
+        for key in ids:
+            key = str(key or "").strip()
+            if key:
+                device_labels.setdefault(key, label)
+    try:
+        hub_rows_for_labels = _hub_rows()
+    except Exception:  # noqa: BLE001 - device labels are additive
+        hub_rows_for_labels = {}
+    for hub_id, hub_row in (hub_rows_for_labels or {}).items():
+        if not isinstance(hub_row, dict):
+            continue
+        label = str(hub_row.get("label") or hub_row.get("name") or hub_id or "").strip()
+        if not label:
+            continue
+        for key in (hub_id, hub_row.get("device_id"), hub_row.get("host_id")):
+            key = str(key or "").strip()
+            if key:
+                device_labels.setdefault(key, label)
     catalog_ids.update(workspace_states)
     workspaces: dict[str, dict] = {}
     for ws_id in sorted(catalog_ids):
@@ -4270,12 +4322,94 @@ def _sync_status_payload() -> dict:
             row = dict(workspace_states[ws_id])
         else:
             policy = policies.get(ws_id, "")
-            state = "local" if policy in ("", "local") else "offline"
+            if policy in ("", "local"):
+                state = "local"
+                reason_code = "local_only"
+                retryable = False
+                affected = []
+            elif is_hub_host:
+                hub_obj = getattr(ws_rt, "_hub", None) or getattr(user_rt, "_hub", None)
+                connected_fn = getattr(hub_obj, "connected_devices", None)
+                connected_devs: set[str] = set()
+                if callable(connected_fn):
+                    try:
+                        connected_devs = {str(d) for d in (connected_fn() or ())}
+                    except Exception:  # noqa: BLE001
+                        connected_devs = set()
+                affected = []
+                any_offline_peer = False
+                for machine in machine_rows:
+                    if machine.get("is_self") or machine.get("revoked_at") \
+                            or str(machine.get("status") or "active") == "revoked":
+                        continue
+                    device_id = str(machine.get("device_id") or machine.get("host_id") or "").strip()
+                    if not device_id:
+                        continue
+                    peer_ids = {device_id, str(machine.get("host_id") or "").strip()}
+                    peer_ids.update(str(cid).strip() for cid in (machine.get("credential_ids") or []) if cid)
+                    is_online = bool(connected_devs and any(pid in connected_devs for pid in peer_ids if pid))
+                    if not is_online:
+                        any_offline_peer = True
+                    affected.append({
+                        "device_id": device_id,
+                        "label": str(machine.get("display_name") or machine.get("label")
+                                     or device_labels.get(device_id) or ""),
+                        "online": is_online,
+                        "state": "idle" if is_online else "offline",
+                        "pending_ops": 0,
+                        "error": "",
+                        "last_ok_at": 0.0,
+                    })
+                if affected and not any_offline_peer:
+                    state = "synced"
+                    reason_code = "ok"
+                    retryable = False
+                else:
+                    state = "waiting"
+                    reason_code = "peers_offline"
+                    retryable = True
+            else:
+                state = "offline"
+                reason_code = "hub_unreachable"
+                retryable = True
+                affected = []
             row = {"state": state, "pending_ops": 0,
-                   "last_synced_at": 0.0, "error": ""}
+                   "last_synced_at": 0.0, "error": "",
+                   "reason_code": reason_code, "retryable": retryable,
+                   "affected_devices": affected}
         row["label"] = labels.get(ws_id, ws_id)
         row["sync_policy"] = policies.get(ws_id, "")
         row["archived"] = ws_id in archived_ids
+        try:
+            row["last_ok_at"] = float(row.get("last_ok_at") or row.get("last_synced_at") or 0.0)
+        except (TypeError, ValueError):
+            row["last_ok_at"] = 0.0
+        devices = []
+        for item in row.get("affected_devices") or []:
+            if not isinstance(item, dict):
+                continue
+            device = dict(item)
+            device_id = str(device.get("device_id") or "")
+            device["label"] = device_labels.get(device_id) or str(device.get("label") or "")
+            devices.append(device)
+        row["affected_devices"] = devices
+        reason_code = str(row.get("reason_code") or "")
+        retryable_value = row.get("retryable")
+        if not reason_code or retryable_value is None:
+            if _classify_sync_reason is not None:
+                inferred_reason, inferred_retryable = _classify_sync_reason(
+                    str(row.get("state") or ""),
+                    str(row.get("error") or ""),
+                    "hub" if is_hub_host else "spoke",
+                    None,
+                )
+            else:
+                inferred_reason, inferred_retryable = "ok", False
+            if not reason_code:
+                row["reason_code"] = inferred_reason
+            if retryable_value is None:
+                row["retryable"] = inferred_retryable
+        row["retryable"] = bool(row.get("retryable"))
         workspaces[ws_id] = row
     # Archived workspaces (their workers keep draining lifecycle datoms,
     # klanker#268) and local-only workspaces are not sync-fleet members:
@@ -4329,17 +4463,9 @@ def _sync_status_payload() -> dict:
         has_hubs = bool(_hub_rows())
     except Exception:  # noqa: BLE001
         has_hubs = False
-    has_other_devices = False
-    if uid:
-        try:
-            from agents_workspace import Host as _Host
-
-            machine_rows = _canonical_machine_rows(_Host.from_env(), uid, strict=False)
-            has_other_devices = sum(
-                1 for machine in machine_rows if not machine.get("revoked_at")
-            ) > 1
-        except Exception:  # noqa: BLE001
-            has_other_devices = False
+    has_other_devices = bool(uid) and sum(
+        1 for machine in machine_rows if not machine.get("revoked_at")
+    ) > 1
     # A workspace set to "synced" is a wish, not a peer: alone it stays quiet.
     # Neither is a hub this device offers itself, as long as nobody uses it.
     has_sync_configured = elsewhere or has_hubs or has_other_devices
@@ -4358,6 +4484,9 @@ def _sync_status_payload() -> dict:
                 if str(row.get("state") or "") in ("offline", "waiting", "stalled", "error"):
                     row["state"] = "local"
                     row["error"] = ""
+                    row["reason_code"] = "local_only"
+                    row["retryable"] = False
+                    row["affected_devices"] = []
     if (total_count == 0 and user_pending_ops == 0
             and user_plane_state in ("offline", "bootstrapping", "waiting")):
         user_plane_state = "local"
@@ -4824,6 +4953,44 @@ def _dispatch(h: Any, method: str) -> bool:
         h._write_json(out, int(out.get("status") or 200))
         return True
     clean_path = path.rstrip("/")
+    retry_parts = clean_path.split("/")
+    if method == "POST" and (clean_path == "/v1/sync/retry" or (
+            len(retry_parts) == 6 and retry_parts[1] == "v1"
+            and retry_parts[2] == "workspaces" and retry_parts[4] == "sync"
+            and retry_parts[5] == "retry")):
+        if not _operator_edge_allowed(h, query, "sync retry"):
+            return True
+        ws_id = ""
+        if clean_path != "/v1/sync/retry":
+            ws_id = urllib.parse.unquote(retry_parts[3])
+            try:
+                from agents_relay import http_adapter as adapter
+
+                if not adapter.valid_id(ws_id):
+                    h.send_error(400, f"invalid workspace id: {ws_id!r}")
+                    return True
+            except Exception as exc:  # noqa: BLE001 - validator failure fails closed
+                h.send_error(500, f"workspace validation unavailable: {exc}")
+                return True
+        try:
+            ws_rt = _runtime()
+            retry_fn = getattr(ws_rt, "retry_workspace", None)
+            if not callable(retry_fn):
+                h._write_json({"ok": False, "error": "sync runtime is not running", "workspace": ws_id}, 503)
+                return True
+            result = retry_fn(ws_id)
+        except Exception as exc:  # noqa: BLE001 - route boundary owns retry failures
+            h.send_error(500, f"sync retry failed: {exc}")
+            return True
+        if not isinstance(result, dict):
+            h._write_json({"ok": False, "error": "sync retry returned invalid result", "workspace": ws_id}, 500)
+            return True
+        out = dict(result)
+        out.setdefault("ok", True)
+        out.setdefault("workspace", ws_id)
+        out["status"] = _sync_status_payload()
+        h._write_json(out, 200)
+        return True
     ws_del_parts = clean_path.split("/")
     if method == "DELETE" and len(ws_del_parts) == 4 \
             and ws_del_parts[1] == "v1" and ws_del_parts[2] == "workspaces" \

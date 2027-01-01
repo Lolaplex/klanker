@@ -32,7 +32,7 @@ const TeamBit = (props: TeamBitProps) => (
 import { MarkdownMessage } from "./MarkdownMessage";
 import { PowerComposer } from "./PowerComposer";
 import type { ModelPickerHostSelector } from "./ProviderModelPicker";
-import { ThinkingAccordion } from "./ThinkingAccordion";
+const LazyThinkingAccordion = React.lazy(() => import("./ThinkingAccordion").then((m) => ({ default: m.ThinkingAccordion })));
 import { ToolTimeline, applyLiveTurnEvent, groupEventsByTurn, usageFromTurnEvent, type TimelineStep, type UsageStats } from "./ToolTimeline";
 import { sendableFile, sendAhead, type OutAttachment } from "../pickedFile";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
@@ -723,9 +723,10 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
         <React.Fragment>
           {orchestratorSurface}
           <div className="mx-auto flex w-full max-w-4xl shrink-0 flex-col gap-2 px-4 pt-2 empty:hidden">
+            {orchestratorNotes}
             {(isLoading || (remoteActive && last?.role === "user"))
               ? <TurnStatusInline status={streamStatus} mark={thinkingMark} />
-              : orchestratorNotes}
+              : null}
           </div>
           {composerNode}
         </React.Fragment>
@@ -1319,7 +1320,9 @@ export const MessageBubble = React.memo(function MessageBubble({
             </div>
           ) : null}
           {thinkSplit?.thinking || message.thinking || liveThought ? (
-            <ThinkingAccordion thinking={[thinkSplit?.thinking, message.thinking, liveThought].filter(Boolean).join(String.fromCharCode(10))} streaming={streaming && (thinkSplit?.thinkingOpen || !!liveThought)} />
+            <React.Suspense fallback={null}>
+              <LazyThinkingAccordion thinking={[thinkSplit?.thinking, message.thinking, liveThought].filter(Boolean).join(String.fromCharCode(10))} streaming={streaming && (thinkSplit?.thinkingOpen || !!liveThought)} />
+            </React.Suspense>
           ) : null}
           {message.error ? (
             <div className="rounded-md border border-danger/50 bg-main px-2.5 py-2 text-[12px] leading-relaxed text-danger" data-testid="turn-error-message">
@@ -1346,6 +1349,21 @@ export const MessageBubble = React.memo(function MessageBubble({
               {serverText(message.content) || (thinking ? streamStatus || tr("Thinking…") : "")}
             </div>
           )}
+          {message.streamError ? (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger/50 bg-main px-2.5 py-1.5 text-[11px] leading-snug text-danger" data-testid="turn-stream-error">
+              <span className="min-w-0 flex-1 break-words">{message.streamError}</span>
+              {onRegenerate ? (
+                <button
+                  type="button"
+                  data-testid="turn-stream-retry"
+                  onClick={onRegenerate}
+                  className="shrink-0 rounded-md border border-danger/50 px-2 py-0.5 text-[10px] text-danger transition-colors hover:bg-hover"
+                >
+                  {tr("Retry")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {question?.options.length ? (
             <div className="mt-2 flex flex-wrap gap-2" data-testid="question-options">
               {question.options.map((option) => (

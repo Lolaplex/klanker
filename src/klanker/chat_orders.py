@@ -133,6 +133,20 @@ def queue_chat(home_ws, home_session: str, target_ws, *, text: str, session: str
         user=str(order.get("_home_user") or ""),
         user_id=str(order.get("user_id") or ""),
     )
+    payload = {
+        "workspace": str(getattr(target_ws, "id", "") or ""),
+        "workspace_label": str(getattr(target_ws, "label", "") or getattr(target_ws, "id", "") or ""),
+        "home_workspace": str(getattr(home_ws, "id", "") or ""),
+        "home_session": str(home_session or ""),
+        "session": str(session or ""),
+        "action": "attach" if action == "attach" else "create",
+    }
+    try:
+        from agents_relay.events import emit_event
+
+        emit_event("chat.routed", payload, workspace=payload["workspace"])
+    except Exception:  # noqa: BLE001 - relay events are best-effort and never block queueing
+        pass
     return order
 
 

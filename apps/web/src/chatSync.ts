@@ -219,11 +219,22 @@ export function eventsToMessages(events: SessionEvent[]): ChatMessage[] {
         ? (["stopped", "failed", "restart", "limit"] as const).find((state) => state === metadata.interrupted)
           ?? (metadata.interrupted === true ? "failed" as const : undefined)
         : undefined;
+      const rawThinking = metadata.thinking;
+      let persistedThinking = "";
+      if (typeof rawThinking === "string") {
+        persistedThinking = rawThinking.trim();
+      } else if (Array.isArray(rawThinking)) {
+        persistedThinking = rawThinking.filter((part): part is string => typeof part === "string").join("\n\n").trim();
+      }
+      if (!persistedThinking && typeof metadata.reasoning === "string") {
+        persistedThinking = metadata.reasoning.trim();
+      }
       const message: ChatMessage = {
         id: eventId || randomUuid(),
         role: metadata.role === "user" && !teamLine ? "user" : "klanker",
         ...orchestrationLine(body),
         content: teamLine ? "" : interrupted ? body.replace(/\s*\[interrupted\]$/, "") : jobBrief(body).replace(/^\[resume\] The usage limit .*$/s, t("Continued after the usage limit")).replace(/^\[resume\] .*$/s, t("Continued after the restart")),
+        thinking: persistedThinking || undefined,
         interrupted,
         reason: interrupted && String(metadata.error || "") || undefined,
         timestamp: event.ts || new Date().toISOString(),
@@ -317,8 +328,7 @@ export function mergeMessages(local: ChatMessage[], server: ChatMessage[]): Chat
   // reconciliation. Everything else is server-authoritative: a stale laptop
   // must not resurrect rows another device already replaced or never accepted.
   const transientState = (m: ChatMessage): { pending: boolean; streaming: boolean } => {
-    const row = m as ChatMessage & { pending?: unknown; streaming?: unknown };
-    return { pending: row.pending === true, streaming: row.streaming === true };
+    return { pending: m.pending === true, streaming: m.streaming === true };
   };
   const isTransient = (m: ChatMessage): boolean => {
     const state = transientState(m);
@@ -352,20 +362,27 @@ export function mergeMessages(local: ChatMessage[], server: ChatMessage[]): Chat
     }
     return m.content.length > 0 || state.streaming;
   };
+  const keepErroredPartial = (m: ChatMessage): boolean => {
+    if (m.role !== "klanker" || !m.content || !m.streamError) return false;
+    if (seen.has(messageKey(m))) return false;
+    if (serverBodies.has(bodyKey(m))) return false;
+    const localTs = Date.parse(m.timestamp || "");
+    return !Number.isFinite(serverAssistantTs) || (Number.isFinite(localTs) && serverAssistantTs < localTs);
+  };
   // A prompt the chat's own computer could not take never reaches a server.
   // The last one stays with its "Continue here" bubble until the chat moves on.
   const refusedAt = local.map((m) => !!m.ownerOffline).lastIndexOf(true);
   const refused = refusedAt < 0 ? [] : local.slice(Math.max(0, refusedAt - 1), refusedAt + 1);
   const refusedTs = Date.parse(refused[0]?.timestamp || "");
   const movedOn = server.some((m) => Date.parse(m.timestamp || "") > refusedTs);
-  const extra = local.filter((m) => keepTransient(m) || (!movedOn && refused.includes(m)));
+  const extra = local.filter((m) => keepTransient(m) || keepErroredPartial(m) || (!movedOn && refused.includes(m)));
   if (!server.length) return extra;
   // Client-side per-message metadata (latency, thinking, token usage) is
   // never re-emitted by the server sync — carry it over onto the replacing
   // server row. Primary match is the merge key; right after a streaming
   // turn the server row carries a fresh eventId the local bubble never saw,
   // so fall back to (role, content) in order, consuming each donor once.
-  const META_KEYS = ["elapsed_ms", "thinking", "tokens_in", "tokens_out", "cost_usd", "model"] as const;
+  const META_KEYS = ["elapsed_ms", "thinking", "streamError", "tokens_in", "tokens_out", "cost_usd", "model"] as const;
   const localByKey = new Map<string, ChatMessage>();
   const fallbackPool = new Map<string, ChatMessage[]>();
   for (const m of local) {

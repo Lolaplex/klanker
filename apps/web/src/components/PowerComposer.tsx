@@ -145,6 +145,8 @@ export function PowerComposer(props: {
   const { t } = useI18n();
   const [dragOver, setDragOver] = useState(false);
   const dragDepthRef = useRef(0);
+  const touchTapRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const recentSendAtRef = useRef(0);
   // Live draft stays local. The root only sees it on blur, unmount/chat
   // switch, submit, or an explicit programmatic insertion — never per key.
   const [draft, setDraft] = useState(externalInput);
@@ -404,15 +406,27 @@ export function PowerComposer(props: {
     return result !== false;
   };
 
-  const submit = (e?: React.FormEvent) => {
+  const submit = (e?: React.FormEvent, fromTouchTap = false) => {
+    const now = Date.now();
+    if (!fromTouchTap && now - recentSendAtRef.current < 350) {
+      e?.preventDefault();
+      return;
+    }
     if (isLoading) {
       e?.preventDefault();
+      if (!input.trim() || !session) return;
+      if (fromTouchTap) recentSendAtRef.current = now;
       void steer().then((ok) => {
         if (ok) setDraftValue("", true);
       });
       return;
     }
     const hadSendableDraft = !!input.trim() || files.length > 0;
+    if (!hadSendableDraft || sendHold) {
+      e?.preventDefault();
+      return;
+    }
+    if (fromTouchTap) recentSendAtRef.current = now;
     const prevDraft = draftRef.current;
     const result = onSubmit(e) as unknown;
     // The root input often never changed while typing, so the local draft is
@@ -563,6 +577,24 @@ export function PowerComposer(props: {
   ) : isLoading ? (
     <button
       type="submit"
+      onMouseDown={(e) => { e.preventDefault(); }}
+      onPointerDown={(e) => {
+        if (e.pointerType === "touch" || e.pointerType === "pen") {
+          touchTapRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        } else if (e.button === 0) {
+          e.preventDefault();
+        }
+      }}
+      onPointerUp={(e) => {
+        const start = touchTapRef.current;
+        touchTapRef.current = null;
+        if (!start || start.id !== e.pointerId) return;
+        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 14) return;
+        if (!isLoading && sendHold) return;
+        e.preventDefault();
+        submit(e as unknown as React.FormEvent, true);
+      }}
+      onPointerCancel={() => { touchTapRef.current = null; }}
       aria-label={t("composerSteer")}
       title={t("composerSteer")}
       className="inline-flex h-10 w-10 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover"
@@ -573,6 +605,24 @@ export function PowerComposer(props: {
     <button
       type="submit"
       disabled={sendHold}
+      onMouseDown={(e) => { e.preventDefault(); }}
+      onPointerDown={(e) => {
+        if (e.pointerType === "touch" || e.pointerType === "pen") {
+          touchTapRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        } else if (e.button === 0) {
+          e.preventDefault();
+        }
+      }}
+      onPointerUp={(e) => {
+        const start = touchTapRef.current;
+        touchTapRef.current = null;
+        if (!start || start.id !== e.pointerId) return;
+        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 14) return;
+        if (!isLoading && sendHold) return;
+        e.preventDefault();
+        submit(e as unknown as React.FormEvent, true);
+      }}
+      onPointerCancel={() => { touchTapRef.current = null; }}
       aria-label={t("composerSendAria")}
       title={t("composerSend")}
       className="inline-flex h-10 w-10 shrink-0 md:h-8 md:w-8 items-center justify-center rounded-full bg-accent text-accent-ink transition-all hover:bg-accent-hover disabled:bg-hover disabled:text-ink-dim"
