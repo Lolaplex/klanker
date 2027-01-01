@@ -25,6 +25,9 @@ export interface ChatsPageProps {
   onExpandWorkspace?: (wsId: string) => void;
   onWorkspaceSettings?: (wsId: string) => void;
   onNewWorkspace?: () => void;
+  onRenameSession?: (row: SessionRow, title: string, wsId?: string) => void;
+  onArchiveSession?: (row: SessionRow, wsId?: string) => void;
+  onDeleteSession?: (row: SessionRow, wsId?: string) => void;
 }
 
 /** The chats of all workspaces as a page of the mobile footer. */
@@ -46,6 +49,9 @@ export function ChatsPage({
   onExpandWorkspace,
   onWorkspaceSettings,
   onNewWorkspace,
+  onRenameSession,
+  onArchiveSession,
+  onDeleteSession,
 }: ChatsPageProps) {
   useI18n();
   const footerButton = (
@@ -91,6 +97,9 @@ export function ChatsPage({
             onWorkspaceSettings={onWorkspaceSettings}
             onSwitchWorkspace={onSwitchWorkspace}
             onExpandWorkspace={onExpandWorkspace}
+            onRenameSession={onRenameSession}
+            onArchiveSession={onArchiveSession}
+            onDeleteSession={onDeleteSession}
             listFooter={
               onNewWorkspace
                 ? footerButton(

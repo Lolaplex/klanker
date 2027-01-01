@@ -1,6 +1,6 @@
 import React, { Suspense } from "react";
 import type { ChatSidebarViewProps } from "./ChatSidebarView";
-import { Archive, FolderPlus, LayoutGrid, MessageSquare, Pencil, Plus, Puzzle, Search, Settings2, Share2 } from "lucide-react";
+import { Archive, FolderPlus, LayoutGrid, MessageSquare, Pencil, Plus, Puzzle, Search, Settings2, Share2, Trash2 } from "lucide-react";
 import type { SyncStatus, WorkspaceRow } from "../types/klanker";
 import type { NavEntry } from "../plugins/host";
 import { RibbonGlyph } from "../plugins/mounts";
@@ -39,8 +39,9 @@ export interface PrimaryRailProps {
   activeSession?: string;
   onSelectSession?: (row: SessionRow) => void;
   onNewChat?: () => void;
-  onRenameSession?: (row: SessionRow, title: string) => void;
-  onDeleteSession?: (row: SessionRow) => void;
+  onRenameSession?: (row: SessionRow, title: string, wsId?: string) => void;
+  onArchiveSession?: (row: SessionRow, wsId?: string) => void;
+  onDeleteSession?: (row: SessionRow, wsId?: string) => void;
   /** Workspace-context footer control state, forwarded to the switcher. */
   workspaces: WorkspaceRow[];
   activeWs: WorkspaceRow | null;
@@ -57,6 +58,7 @@ export interface PrimaryRailProps {
   onWorkspaceShare?: (ws: string) => void;
   onWorkspaceRename?: (ws: string) => void;
   onWorkspaceDelete?: (ws: string) => void;
+  onWorkspaceDeletePermanently?: (ws: string) => void;
   onWorkspaceMenu?: (event: React.MouseEvent, ws: WorkspaceRow, closeSwitcher?: () => void) => void;
   sessionsByWorkspace?: Record<string, SessionRow[]>;
   onExpandWorkspace?: (wsId: string) => void;
@@ -116,6 +118,7 @@ export function PrimaryRail({
   onSelectSession,
   onNewChat,
   onRenameSession,
+  onArchiveSession,
   onDeleteSession,
   workspaces,
   activeWs,
@@ -130,6 +133,7 @@ export function PrimaryRail({
   onWorkspaceShare,
   onWorkspaceRename,
   onWorkspaceDelete,
+  onWorkspaceDeletePermanently,
   onWorkspaceMenu,
   sessionsByWorkspace,
   onExpandWorkspace,
@@ -166,12 +170,19 @@ export function PrimaryRail({
     },
     { id: "workspace-danger-separator", separator: true },
     {
-      id: "delete-leave-workspace",
-      label: w.is_home ? t("wsDeleteLeaveHome") : t("wsDeleteLeave"),
+      id: "archive-workspace",
+      label: w.is_home ? t("Archive workspace (move Home first)") : t("Archive workspace"),
       icon: <Archive className="h-3.5 w-3.5" />,
-      danger: true,
       disabled: !!w.is_home || !onWorkspaceDelete,
       onSelect: () => onWorkspaceDelete?.(w.id),
+    },
+    {
+      id: "delete-workspace",
+      label: w.is_home ? t("Delete permanently (move Home first)") : t("Delete permanently"),
+      icon: <Trash2 className="h-3.5 w-3.5" />,
+      danger: true,
+      disabled: !!w.is_home || !(onWorkspaceDeletePermanently || onWorkspaceDelete),
+      onSelect: () => (onWorkspaceDeletePermanently ?? onWorkspaceDelete)?.(w.id),
     },
   ];
 
@@ -299,6 +310,7 @@ export function PrimaryRail({
         onSelectSession={(row) => onSelectSession?.(row)}
         onNewChat={() => onNewChat?.()}
         onRenameSession={onRenameSession}
+        onArchiveSession={onArchiveSession}
         onDeleteSession={onDeleteSession}
         workspaces={workspaces}
         activeWsId={activeWs?.id}

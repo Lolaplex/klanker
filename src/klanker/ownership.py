@@ -25,13 +25,15 @@ from agents_wire.hlc import fresh_ord, next_seq
 from . import store_domains as _store_domains
 from .store_domains import ALL_ATTRS, ensure_domains
 
-_DISMISSAL_ATTRS = {
+_OWNERSHIP_ATTR_EXTENSIONS = {
     "user_device:dismissed": ("bool", "one"),
     "user_device:dismissed_at": ("instant", "one"),
     "user_machine:dismissed": ("bool", "one"),
     "user_machine:dismissed_at": ("instant", "one"),
+    "user_specialist:archived": ("bool", "one"),
+    "user_specialist:archived_at": ("instant", "one"),
 }
-for _attr, _spec in _DISMISSAL_ATTRS.items():
+for _attr, _spec in _OWNERSHIP_ATTR_EXTENSIONS.items():
     _store_domains.KLANKER_ATTRS.setdefault(_attr, _spec)
     ALL_ATTRS.setdefault(_attr, _spec)
 
@@ -3118,7 +3120,11 @@ def upsert_user_specialist_record(host, uid: str, slug: str, data: Mapping, *, n
     # The projection calls this on every sync tick. A fresh timestamp alone is
     # no change: it would write and replicate one op per tick, on every host.
     types, current = _read_store_raw(path, entities=[entity], strict=True)
-    if current.get(entity) and not _diff_store_records({entity: attrs}, current, types):
+    existing = current.get(entity) or {}
+    for attr in ("user_specialist:archived", "user_specialist:archived_at"):
+        if attr in existing:
+            attrs[attr] = None
+    if existing and not _diff_store_records({entity: attrs}, current, types):
         return False
     attrs["user_specialist:updated_at"] = utc_now()
     return upsert_store_record(path, entity, attrs, node=node)
@@ -3128,9 +3134,84 @@ def delete_user_specialist_record(host, uid: str, slug: str, *, node: str = "loc
     attrs = {name: None for name in (
         "user_specialist:slug", "user_specialist:name", "user_specialist:role_prompt",
         "user_specialist:avatar", "user_specialist:model", "user_specialist:enabled",
+        "user_specialist:archived", "user_specialist:archived_at",
         "user_specialist:updated_at")}
     return upsert_store_record(
         user_store_path(host, uid), user_specialist_entity(uid, slug), attrs, node=node)
+
+
+def archive_user_specialist_record(host, uid: str, slug: str, data: Mapping, *, node: str = "local") -> dict:
+    """Mark one personal specialist archived in the replicated user plane."""
+    archived_at = utc_now()
+    attrs = {
+        "user_specialist:slug": str(slug),
+        "user_specialist:name": str(data.get("name") or slug),
+        "user_specialist:role_prompt": str(
+            data.get("role_prompt") or data.get("system_prompt") or data.get("prompt") or ""),
+        "user_specialist:avatar": str(data.get("avatar") or ""),
+        "user_specialist:model": str(data.get("model") or data.get("default_model") or ""),
+        "user_specialist:enabled": bool(data.get("enabled", True)),
+        "user_specialist:archived": True,
+        "user_specialist:archived_at": archived_at,
+        "user_specialist:updated_at": utc_now(),
+    }
+    upsert_store_record(
+        user_store_path(host, uid), user_specialist_entity(uid, slug), attrs, node=node)
+    return {
+        "archive_id": slug,
+        "id": slug,
+        "name": str(data.get("name") or slug),
+        "role": "specialist",
+        "scope": "personal",
+        "archived_at": archived_at,
+    }
+
+
+def list_archived_user_specialist_records(host, uid: str) -> list[dict]:
+    """List archived personal specialists from replicated rows, newest first."""
+    rows = read_store_records(user_store_path(host, uid), f"user_specialist:{uid}/")
+    archived = []
+    for row in rows:
+        if not bool(row.get("user_specialist:archived")):
+            continue
+        slug = str(row.get("user_specialist:slug") or row.get("entity", "").rsplit("/", 1)[-1])
+        archived.append({
+            "archive_id": slug,
+            "id": slug,
+            "name": str(row.get("user_specialist:name") or slug),
+            "role": "specialist",
+            "scope": "personal",
+            "archived_at": str(row.get("user_specialist:archived_at") or ""),
+        })
+    archived.sort(key=lambda row: str(row.get("archived_at") or ""), reverse=True)
+    return archived
+
+
+def restore_user_specialist_record(host, uid: str, slug: str, *, node: str = "local") -> dict | None:
+    """Restore one archived personal specialist manifest and clear its archive datoms."""
+    entity = user_specialist_entity(uid, slug)
+    rows = read_store_records(user_store_path(host, uid), f"user_specialist:{uid}/")
+    row = next((item for item in rows if str(item.get("entity") or "") == entity), None)
+    if row is None or not bool(row.get("user_specialist:archived")):
+        return None
+    manifest = {
+        "id": slug,
+        "name": str(row.get("user_specialist:name") or slug),
+        "role": "specialist",
+        "system_prompt": str(row.get("user_specialist:role_prompt") or ""),
+        "avatar": str(row.get("user_specialist:avatar") or ""),
+        "model": str(row.get("user_specialist:model") or ""),
+        "enabled": bool(row.get("user_specialist:enabled", True)),
+    }
+    upsert_store_record(user_store_path(host, uid), entity, {
+        "user_specialist:archived": None,
+        "user_specialist:archived_at": None,
+        "user_specialist:updated_at": utc_now(),
+    }, node=node)
+    from agents_workspace.userplane import write_user_specialist
+
+    write_user_specialist(host, uid, slug, manifest)
+    return manifest
 
 
 def project_user_specialist_records(host, user_dir: str | Path, uid: str, *, node: str = "local") -> dict:
@@ -3161,10 +3242,14 @@ def render_user_specialist_records(host, user_dir: str | Path, uid: str) -> dict
     root = Path(user_dir) / "specialists"
     root.mkdir(parents=True, exist_ok=True)
     wanted: set[str] = set()
+    archived_slugs: set[str] = set()
     written = 0
     for row in rows:
         slug = str(row.get("user_specialist:slug") or row.get("entity", "").rsplit("/", 1)[-1])
         if not slug or slug in ("default", "main_client"):
+            continue
+        if bool(row.get("user_specialist:archived")):
+            archived_slugs.add(slug)
             continue
         data = {
             "id": slug,
@@ -3203,7 +3288,7 @@ def render_user_specialist_records(host, user_dir: str | Path, uid: str) -> dict
     finally:
         conn.close()
     for path in root.glob("*.json"):
-        if path.stem in tombstoned and path.stem not in wanted:
+        if (path.stem in tombstoned or path.stem in archived_slugs) and path.stem not in wanted:
             try:
                 path.unlink()
                 removed += 1

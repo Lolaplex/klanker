@@ -20,6 +20,16 @@ bootstrapTheme();
 bootstrapLanguage();
 bootstrapUiScale();
 
+// Recover from stale lazy chunks after a deploy: reload once per 10s.
+window.addEventListener("vite:preloadError", () => {
+  try {
+    const now = Date.now();
+    if (now - Number(sessionStorage.getItem("klanker.preloadReload") || 0) < 10_000) return;
+    sessionStorage.setItem("klanker.preloadReload", String(now));
+  } catch {}
+  window.location.reload();
+});
+
 // One-time workspace-first storage migration (klanker#150): legacy
 // `klanker.chats.<inst> …` buckets, `klanker.sel.*` selection and
 // `klanker.titles` merge into the `klanker.ws.*` keyspace before any hook

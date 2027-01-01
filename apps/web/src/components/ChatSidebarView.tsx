@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, MessageSquare, Pencil, Plus, Settings2, Trash2, Users } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, Loader2, MessageSquare, Pencil, Plus, Settings2, Trash2, Users } from "lucide-react";
 import type { SessionRow } from "./KlankerList";
 import type { TeamManifest, WorkspaceRow } from "../types/klanker";
 import type { WsBadge } from "../wsTree";
@@ -18,8 +18,9 @@ export interface ChatSidebarViewProps {
   activeSession?: string;
   onSelectSession: (row: SessionRow) => void;
   onNewChat: () => void;
-  onRenameSession?: (row: SessionRow, title: string) => void;
-  onDeleteSession?: (row: SessionRow) => void;
+  onRenameSession?: (row: SessionRow, title: string, wsId?: string) => void;
+  onArchiveSession?: (row: SessionRow, wsId?: string) => void;
+  onDeleteSession?: (row: SessionRow, wsId?: string) => void;
   workspaces?: WorkspaceRow[];
   activeWsId?: string;
   sessionsByWorkspace?: Record<string, SessionRow[]>;
@@ -86,6 +87,7 @@ export function ChatSidebarView({
   onSelectSession,
   onNewChat,
   onRenameSession,
+  onArchiveSession,
   onDeleteSession,
   workspaces,
   activeWsId,
@@ -106,6 +108,7 @@ export function ChatSidebarView({
   const { t } = useI18n();
   const { openMenu } = useContextMenu();
   const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editingWs, setEditingWs] = useState<string | undefined>(undefined);
   const [editTitle, setEditTitle] = useState("");
   const cancelEdit = useRef(false);
 
@@ -185,37 +188,46 @@ export function ChatSidebarView({
     return buckets.filter((bucket) => bucket.rows.length > 0);
   }, [sessions, t]);
 
-  const beginRename = (row: SessionRow) => {
+  const beginRename = (row: SessionRow, wsId?: string) => {
     cancelEdit.current = false;
     setEditingKey(rowKey(row));
+    setEditingWs(wsId);
     setEditTitle(row.label || "");
   };
 
   const commitRename = (row: SessionRow) => {
     if (!cancelEdit.current) {
       const title = editTitle.trim();
-      if (title && title !== row.label) onRenameSession?.(row, title);
+      if (title && title !== row.label) onRenameSession?.(row, title, editingWs);
     }
     cancelEdit.current = false;
     setEditingKey(null);
+    setEditingWs(undefined);
   };
 
-  const menuItems = (row: SessionRow): ContextMenuItem[] => [
+  const menuItems = (row: SessionRow, wsId?: string): ContextMenuItem[] => [
     {
       id: "rename-chat",
       label: t("Rename"),
       icon: <Pencil className="h-3.5 w-3.5" />,
       disabled: !onRenameSession,
-      onSelect: () => beginRename(row),
+      onSelect: () => beginRename(row, wsId),
     },
     { id: "chat-danger-separator", separator: true },
     {
+      id: "archive-chat",
+      label: t("Archive"),
+      icon: <Archive className="h-3.5 w-3.5" />,
+      disabled: !onArchiveSession,
+      onSelect: () => onArchiveSession?.(row, wsId),
+    },
+    {
       id: "delete-chat",
-      label: t("Delete"),
+      label: t("Delete permanently"),
       icon: <Trash2 className="h-3.5 w-3.5" />,
       danger: true,
       disabled: !onDeleteSession,
-      onSelect: () => onDeleteSession?.(row),
+      onSelect: () => onDeleteSession?.(row, wsId),
     },
   ];
 
@@ -237,6 +249,7 @@ export function ChatSidebarView({
 
   const renderRow = (row: SessionRow, wsActive?: boolean, wsId?: string) => {
     const key = rowKey(row);
+    const targetWs = wsId ?? activeWsId;
     const team = teamOf(row.team, personasByWorkspace?.[wsId ?? activeWsId ?? ""] ?? []);
     const matchesActive = key === activeSession || row.session === activeSession || row.chatId === activeSession;
     const active = wsId !== undefined ? Boolean(wsActive) && matchesActive : matchesActive;
@@ -268,39 +281,77 @@ export function ChatSidebarView({
       );
     }
     return (
-      <button
+      <div
         key={key}
-        type="button"
         role="listitem"
-        data-testid={`chat-sidebar-row-${key}`}
-        title={row.label || row.session}
-        aria-current={active ? "page" : undefined}
-        onClick={() => {
-          if (wsId !== undefined && onSelectWorkspaceSession) onSelectWorkspaceSession(wsId, row);
-          else onSelectSession(row);
-        }}
         onContextMenu={(event) => {
-          if (!onRenameSession && !onDeleteSession) return;
-          openMenu(event, menuItems(row));
+          if (!onRenameSession && !onArchiveSession && !onDeleteSession) return;
+          openMenu(event, menuItems(row, wsId));
         }}
-        className={`group flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left transition-colors max-md:min-h-11 ${
+        className={`group flex min-h-9 w-full items-center gap-1 rounded-lg px-1 transition-colors max-md:min-h-11 ${
           active
             ? "bg-surface-active text-ink-primary ring-1 ring-inset ring-subtle"
             : "text-ink-dim hover:bg-surface-hover hover:text-ink-primary"
         }`}
       >
-        {team ? (
-          <TeamFaces workspace={wsId ?? activeWsId ?? ""} members={team.members} size={16} />
-        ) : (
-          <MessageSquare className="h-3.5 w-3.5 shrink-0" />
-        )}
-        <span className="min-w-0 flex-1 truncate text-[11px] font-medium max-md:text-[13px]">{row.label || row.session}</span>
-        {stateOf ? (
-          <ChatStateMark state={stateOf(wsId ?? activeWsId ?? "", row)} />
-        ) : row.pending ? (
-          <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" aria-label="pending" />
+        <button
+          type="button"
+          data-testid={`chat-sidebar-row-${key}`}
+          title={row.label || row.session}
+          aria-current={active ? "page" : undefined}
+          onClick={() => {
+            if (wsId !== undefined && onSelectWorkspaceSession) onSelectWorkspaceSession(wsId, row);
+            else onSelectSession(row);
+          }}
+          className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left max-md:min-h-11"
+        >
+          {team ? (
+            <TeamFaces workspace={wsId ?? activeWsId ?? ""} members={team.members} size={16} />
+          ) : (
+            <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span className="min-w-0 flex-1 truncate text-[11px] font-medium max-md:text-[13px]">{row.label || row.session}</span>
+          {stateOf ? (
+            <ChatStateMark state={stateOf(wsId ?? activeWsId ?? "", row)} />
+          ) : row.pending ? (
+            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" aria-label="pending" />
+          ) : null}
+        </button>
+        {onArchiveSession || onDeleteSession ? (
+          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100">
+            {onArchiveSession ? (
+              <button
+                type="button"
+                data-testid={`chat-archive-${key}`}
+                aria-label={t("Archive chat")}
+                title={t("Archive")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onArchiveSession(row, targetWs);
+                }}
+                className="inline-flex h-6 w-6 max-md:h-9 max-md:w-9 items-center justify-center rounded text-ink-dim transition-colors hover:bg-surface-hover hover:text-ink-primary"
+              >
+                <Archive className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            {onDeleteSession ? (
+              <button
+                type="button"
+                data-testid={`chat-delete-${key}`}
+                aria-label={t("Delete chat permanently")}
+                title={t("Delete permanently")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteSession(row, targetWs);
+                }}
+                className="inline-flex h-6 w-6 max-md:h-9 max-md:w-9 items-center justify-center rounded text-ink-dim transition-colors hover:bg-danger/10 hover:text-danger"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
         ) : null}
-      </button>
+      </div>
     );
   };
 

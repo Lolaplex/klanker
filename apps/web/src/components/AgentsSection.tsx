@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy, Download, MoreHorizontal, Pencil, Power, PowerOff, RefreshCw, Trash2, X } from "lucide-react";
+import { Archive, Copy, Download, MoreHorizontal, Pencil, Power, PowerOff, RefreshCw, Trash2, X } from "lucide-react";
 import type { KlankerInstance, TeamManifest, WorkspaceRow } from "../types/klanker";
 import type { SpecialistScope, SpecialistRoster } from "../services/api";
 import { api } from "../services/api";
+import { dialogs } from "../services/dialogs";
 import { listMissionJobs, type MissionJob } from "../services/missionControl";
 import { specialistRosterKey, swrKey, useSWR } from "../hooks/useSWR";
 import { personaVisibleLabel } from "../firstPersona";
@@ -397,12 +398,19 @@ export function AgentsSection({
     }
   }, [instance, busyId, workspace, patchLocal]);
 
-  const deleteAgent = useCallback(async (row: UiRow) => {
+  const removeAgent = useCallback(async (row: UiRow, hard: boolean) => {
     if (!instance || busyId) return;
+    const confirmed = await dialogs.confirm(
+      hard
+        ? tr('Permanently delete agent "{name}"? This cannot be undone.', { name: labelOf(row) })
+        : tr('Archive agent "{name}"? You can restore it in Settings → Archive.', { name: labelOf(row) }),
+      hard ? { danger: true } : undefined,
+    );
+    if (!confirmed) return;
     setBusyId(row.id);
     setNote("");
     try {
-      await api.deleteSpecialist(instance, workspace, row.scope, row.id);
+      await api.deleteSpecialist(instance, workspace, row.scope, row.id, hard);
       setDeleted((cur) => new Set([...cur, rowKey(row)]));
     } catch (error) {
       setNote(error instanceof Error ? error.message : String(error));
@@ -497,15 +505,22 @@ export function AgentsSection({
         onSelect: () => void toggleAgent(row),
       },
       {
+        id: "archive-agent",
+        label: tr("Archive"),
+        icon: <Archive className="h-3.5 w-3.5" />,
+        disabled: !instance,
+        onSelect: () => void removeAgent(row, false),
+      },
+      {
         id: "delete-agent",
-        label: tr("Delete agent"),
+        label: tr("Delete permanently"),
         icon: <Trash2 className="h-3.5 w-3.5" />,
         danger: true,
         disabled: !instance,
-        onSelect: () => void deleteAgent(row),
+        onSelect: () => void removeAgent(row, true),
       },
     ];
-  }, [onEditAgent, instance, workspaces, workspace, copyAgentToScope, exportAgent, toggleAgent, deleteAgent]);
+  }, [onEditAgent, instance, workspaces, workspace, copyAgentToScope, exportAgent, toggleAgent, removeAgent]);
 
   const refreshAgents = useCallback(async () => {
     setNote("");
@@ -570,12 +585,19 @@ export function AgentsSection({
     }
   }, [instance, busyId, workspace, mergedTeams, patchLocal]);
 
-  const deleteTeam = useCallback(async (row: UiRow) => {
+  const removeTeam = useCallback(async (row: UiRow, hard: boolean) => {
     if (!instance || busyId) return;
+    const confirmed = await dialogs.confirm(
+      hard
+        ? tr('Permanently delete team "{name}"? This cannot be undone.', { name: labelOf(row) })
+        : tr('Archive team "{name}"? You can restore it in Settings → Archive.', { name: labelOf(row) }),
+      hard ? { danger: true } : undefined,
+    );
+    if (!confirmed) return;
     setBusyId(row.id);
     setNote("");
     try {
-      await api.deletePersona(instance, workspace, row.id);
+      await api.deletePersona(instance, workspace, row.id, hard);
       setDeleted((cur) => new Set([...cur, rowKey(row)]));
     } catch (error) {
       setNote(error instanceof Error ? error.message : String(error));
@@ -592,14 +614,21 @@ export function AgentsSection({
       onSelect: () => setTeamEditor({ open: true, team: row }),
     },
     {
+      id: "archive-team",
+      label: tr("Archive"),
+      icon: <Archive className="h-3.5 w-3.5" />,
+      disabled: !instance,
+      onSelect: () => void removeTeam(row, false),
+    },
+    {
       id: "delete-team",
-      label: tr("Delete team"),
+      label: tr("Delete permanently"),
       icon: <Trash2 className="h-3.5 w-3.5" />,
       danger: true,
       disabled: !instance,
-      onSelect: () => void deleteTeam(row),
+      onSelect: () => void removeTeam(row, true),
     },
-  ], [instance, deleteTeam]);
+  ], [instance, removeTeam]);
 
   const startTeam = useCallback(async (row: UiRow) => {
     const text = startText.trim();
@@ -701,6 +730,38 @@ export function AgentsSection({
               >
                 {tr(status)}
               </span>
+              {instance ? (
+                <>
+                  <button
+                    type="button"
+                    data-testid={`agent-archive-${row.id}`}
+                    aria-label={tr("Archive agent")}
+                    title={tr("Archive")}
+                    disabled={busyId === row.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void removeAgent(row, false);
+                    }}
+                    className="inline-flex h-7 w-7 max-md:h-9 max-md:w-9 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary disabled:opacity-40"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`agent-delete-${row.id}`}
+                    aria-label={tr("Delete agent permanently")}
+                    title={tr("Delete permanently")}
+                    disabled={busyId === row.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void removeAgent(row, true);
+                    }}
+                    className="inline-flex h-7 w-7 max-md:h-9 max-md:w-9 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-danger/10 hover:text-danger disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              ) : null}
               <button
                 type="button"
                 data-testid={`agent-menu-${row.id}`}
@@ -750,6 +811,38 @@ export function AgentsSection({
                 >
                   {tr("Start")}
                 </button>
+                {instance ? (
+                  <>
+                    <button
+                      type="button"
+                      data-testid={`team-archive-${row.id}`}
+                      aria-label={tr("Archive team")}
+                      title={tr("Archive")}
+                      disabled={busyId === row.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void removeTeam(row, false);
+                      }}
+                      className="inline-flex h-7 w-7 max-md:h-9 max-md:w-9 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-hover hover:text-ink-primary disabled:opacity-40"
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`team-delete-${row.id}`}
+                      aria-label={tr("Delete team permanently")}
+                      title={tr("Delete permanently")}
+                      disabled={busyId === row.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void removeTeam(row, true);
+                      }}
+                      className="inline-flex h-7 w-7 max-md:h-9 max-md:w-9 shrink-0 items-center justify-center rounded-md text-ink-dim hover:bg-danger/10 hover:text-danger disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                ) : null}
                 <button
                   type="button"
                   data-testid={`team-menu-${row.id}`}

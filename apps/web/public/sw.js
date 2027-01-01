@@ -2,7 +2,7 @@
 // never waits for the network; a new build is fetched whole in the background
 // and only then replaces the old one. /v1/* and /health are auth/live data and
 // must never touch the cache: offline means "the shell opens, data calls fail".
-const CACHE = "klanker-shell-v17";
+const CACHE = "klanker-shell-v18";
 const PAGE = "/index.html";
 const STATICS = [
   "/manifest.webmanifest?v=4",

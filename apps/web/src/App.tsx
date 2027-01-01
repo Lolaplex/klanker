@@ -588,7 +588,7 @@ export function App() {
   const syncStatus = useSyncStatus(activeInstance).data ?? null;
 
   const firstWorkspaceId = tree.workspaces[0]?.id || "";
-  const effectiveSelWs = selWs || firstWorkspaceId;
+  const effectiveSelWs = selWs && (tree.workspaces.length === 0 || tree.workspaces.some((w) => w.id === selWs)) ? selWs : firstWorkspaceId;
   const workspaceLabelOf = useCallback(
     (workspaceId: string) => tree.workspaces.find((w) => w.id === workspaceId)?.label || workspaceId,
     [tree.workspaces]
@@ -1984,8 +1984,8 @@ export function App() {
     newChat(wsId, defaultPersonaOf(wsId));
   };
 
-  const handleRailRenameSession = (row: SessionRow, title: string) => {
-    const ws = selWsRef.current || effectiveSelWs;
+  const handleRailRenameSession = (row: SessionRow, title: string, wsId?: string) => {
+    const ws = wsId || selWsRef.current || effectiveSelWs;
     const persona = row.persona || selPersonaRef.current || "default";
     const session = row.session || row.chatId;
     const nextTitle = clipTitle(title);
@@ -1998,16 +1998,20 @@ export function App() {
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e), "error"));
   };
 
-  const handleRailDeleteSession = (row: SessionRow) => {
-    const ws = selWsRef.current || effectiveSelWs;
+  const removeRailSession = (row: SessionRow, hard: boolean, wsId?: string) => {
+    const ws = wsId || selWsRef.current || effectiveSelWs;
     const persona = row.persona || selPersonaRef.current || "default";
     const session = row.session || row.chatId;
     if (!activeInstance || !ws || !session) return;
     void (async () => {
-      const ok = await dialogs.confirm(`Delete chat "${row.label || session}"?`, { danger: true });
+      const name = row.label || session;
+      const ok = await (hard
+        ? dialogs.confirm(tr('Permanently delete chat "{name}"? This cannot be undone.', { name }), { danger: true })
+        : dialogs.confirm(tr('Archive chat "{name}"? You can restore it in Settings → Archive.', { name })));
       if (!ok) return;
       try {
-        await api.deleteSession(activeInstance, ws, persona, session);
+        if (hard) await api.deleteSession(activeInstance, ws, persona, session);
+        else await api.archiveSession(activeInstance, ws, persona, session);
       } catch (e) {
         pushToast(e instanceof Error ? e.message : String(e), "error");
         return;
@@ -2029,6 +2033,7 @@ export function App() {
         return next;
       });
       tree.refreshSessions(ws, persona);
+      if (!hard) pushToast(tr("Chat archived"), "info");
     })();
   };
 
@@ -3492,7 +3497,7 @@ export function App() {
   // room, assign moves a plate onto a host dock (default_host), the rest
   // delegate to the existing workspace dialogs. These hooks must live above
   // the AuthGate early return below.
-  const handleArchiveWorkspace = useCallback(async (ws: string) => {
+  const removeWorkspace = useCallback(async (ws: string, hard = false) => {
     const inst0 = activeInstance;
     const wsRow = tree.workspaces.find((row) => row.id === ws);
     const wsLabel = wsRow?.label || ws;
@@ -3501,9 +3506,12 @@ export function App() {
       pushToast("Move Home to another workspace first before deleting", "info");
       return;
     }
-    if (!inst0 || !(await dialogs.confirm(tr('Archive workspace "{name}"? You can restore or permanently delete it in Settings → Archive.', { name: wsLabel }), { danger: true }))) return;
+    const ok = hard
+      ? await dialogs.confirm(tr('Permanently delete workspace "{name}"? This cannot be undone.', { name: wsLabel }), { danger: true })
+      : await dialogs.confirm(tr('Archive workspace "{name}"? You can restore or permanently delete it in Settings → Archive.', { name: wsLabel }), { danger: true });
+    if (!inst0 || !ok) return;
     void api
-      .deleteWorkspace(inst0, ws)
+      .deleteWorkspace(inst0, ws, hard)
       .then(() => api.listWorkspaces(inst0))
       .then((rows) => {
         tree.setWorkspaces(rows);
@@ -3513,7 +3521,7 @@ export function App() {
           return next;
         });
         if (selWs === ws) setSelWs(rows[0]?.id ?? "");
-        pushToast(tr("Workspace archived"), "info");
+        pushToast(tr(hard ? "Workspace deleted" : "Workspace archived"), "info");
       })
       .catch((e) => {
         setWsNote(`workspace: ${e instanceof Error ? e.message : e}`);
@@ -3521,6 +3529,8 @@ export function App() {
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tree helpers are stable setters
   }, [activeInstance, selWs, dialogs, tree.workspaces, pushToast]);
+  const handleArchiveWorkspace = useCallback((ws: string) => removeWorkspace(ws, false), [removeWorkspace]);
+  const handleDeleteWorkspacePermanently = useCallback((ws: string) => removeWorkspace(ws, true), [removeWorkspace]);
 
   const handleRenameWorkspace = async (ws: string) => {
     const inst0 = activeInstance;
@@ -3682,6 +3692,7 @@ export function App() {
     onWorkspaceShare: (ws: string) => openWorkspacePanel(ws, "sharing"),
     onWorkspaceRename: (ws: string) => void handleRenameWorkspace(ws),
     onWorkspaceDelete: (ws: string) => void handleArchiveWorkspace(ws),
+    onWorkspaceDeletePermanently: (ws: string) => void handleDeleteWorkspacePermanently(ws),
     onOpenSync: () => openSettings("devices"),
   };
 
@@ -3870,7 +3881,8 @@ export function App() {
             if (selWs) newChat(selWs, defaultPersonaOf(selWs));
           }}
           onRenameSession={handleRailRenameSession}
-          onDeleteSession={handleRailDeleteSession}
+          onArchiveSession={(row, wsId) => removeRailSession(row, false, wsId)}
+          onDeleteSession={(row, wsId) => removeRailSession(row, true, wsId)}
           sessionsByWorkspace={sessionsByWorkspace}
           onExpandWorkspace={(wsId) => tree.expandWs(wsId)}
           onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
@@ -3987,6 +3999,9 @@ export function App() {
                         badgeOf={wsBadgeOf}
                         onSelectSession={handleRailSelectSession}
                         onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
+                        onRenameSession={handleRailRenameSession}
+                        onArchiveSession={(row, wsId) => removeRailSession(row, false, wsId)}
+                        onDeleteSession={(row, wsId) => removeRailSession(row, true, wsId)}
                         onNewChat={() => {
                           setPrimaryView("overview");
                           setOverviewOpenWorkspace(null);
@@ -4186,6 +4201,7 @@ export function App() {
                           tree.refreshHosts(row.id);
                         },
                         onDeleteWorkspace: (wsId) => void handleArchiveWorkspace(wsId),
+                        onDeleteWorkspacePermanently: (wsId) => void handleDeleteWorkspacePermanently(wsId),
                         onNamePersona: (workspaceId, suggestedName) => openPersonaNameStep(workspaceId, suggestedName),
                       }}
                     />
@@ -4335,6 +4351,7 @@ export function App() {
           persona={selPersona}
           onWorkspaceRestored={() => tree.refreshWorkspaces()}
           onPersonaRestored={(ws) => tree.refreshPersonas(ws, { force: true })}
+          onSessionRestored={(ws) => tree.refreshSessions(ws, defaultPersonaOf(ws))}
           voiceEnabled={voiceEnabled}
           onToggleVoice={voiceSupported ? toggleVoice : undefined}
           initialTab={settingsInitialTab}

@@ -8,6 +8,7 @@ import { AgentsSection, type AgentRow } from "./components/AgentsSection.tsx";
 import { Overview, type OverviewProps } from "./components/Overview.tsx";
 import { MobileTabBar } from "./components/MobileTabBar.tsx";
 import { ContextMenuProvider } from "./components/ui/ContextMenu.tsx";
+import { currentDialog, resolveDialog } from "./services/dialogs.ts";
 import type { OverviewCard } from "./services/overviewApi.ts";
 import type { KlankerInstance, WorkspaceRow } from "./types/klanker.ts";
 
@@ -145,7 +146,7 @@ test("the agent menu edits, copies to another workspace, pauses and deletes", as
     await until(() => document.querySelector('[data-testid="agent-menu-qa"]'), "the agent menu button");
     await click(document.querySelector('[data-testid="agent-menu-qa"]')!);
     const menu = await until(() => document.querySelector('[data-testid="context-menu"]'), "the agent context menu");
-    for (const id of ["edit-agent", "copy-agent", "copy-agent-scope", "export-agent", "pause-agent", "delete-agent"]) assert.ok(menu.querySelector(`[data-menu-item="${id}"]`), `${id} missing`);
+    for (const id of ["edit-agent", "copy-agent", "copy-agent-scope", "export-agent", "pause-agent", "archive-agent", "delete-agent"]) assert.ok(menu.querySelector(`[data-menu-item="${id}"]`), `${id} missing`);
     await click(menu.querySelector('[data-menu-item="edit-agent"]')!);
     assert.deepEqual(edited, ["qa"]);
 
@@ -160,7 +161,9 @@ test("the agent menu edits, copies to another workspace, pauses and deletes", as
 
     await click(document.querySelector('[data-testid="agent-menu-qa"]')!);
     await click((await until(() => document.querySelector('[data-menu-item="delete-agent"]'), "delete action"))!);
-    await until(() => calls.find((call) => call.init?.method === "DELETE" && call.url.includes("/v1/specialists/qa")), "the delete call");
+    await until(() => currentDialog() !== null, "the delete confirmation dialog");
+    await act(async () => resolveDialog(true));
+    await until(() => calls.find((call) => call.init?.method === "DELETE" && call.url.includes("/v1/specialists/qa") && call.url.includes("hard=1")), "the permanent delete call");
   } finally {
     restore();
     await view.unmount();

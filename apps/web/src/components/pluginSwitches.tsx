@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../services/api";
 import type { KlankerInstance } from "../types/klanker";
 import type { PluginRow } from "../plugins/types";
@@ -41,23 +41,39 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
   const [exchange, setExchange] = useState<Exchange>(NOTHING);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
+  const instRef = useRef(inst);
+  instRef.current = inst;
+  const instId = inst?.id ?? "";
+  const instBaseUrl = inst?.endpoint?.base_url ?? "";
+  const instUrl = (inst as (KlankerInstance & { url?: string }) | null | undefined)?.url ?? "";
+  const instKey = `${instId}\n${instBaseUrl}\n${instUrl}`;
+
+  const reload = useCallback(() => setReloadTick((tick) => tick + 1), []);
 
   const call = useCallback(
-    async <T,>(verb: string, params: Record<string, unknown>): Promise<T | null> =>
-      inst && workspaceId ? api.abiCall<T>(inst, verb, params, { workspace_id: workspaceId }) : null,
-    [inst, workspaceId],
+    async <T,>(verb: string, params: Record<string, unknown>): Promise<T | null> => {
+      const current = instRef.current;
+      if (!current || !workspaceId) return null;
+      const currentKey = `${current.id ?? ""}\n${current.endpoint?.base_url ?? ""}\n${(current as KlankerInstance & { url?: string }).url ?? ""}`;
+      return currentKey === instKey ? api.abiCall<T>(current, verb, params, { workspace_id: workspaceId }) : null;
+    },
+    [instKey, workspaceId],
   );
 
   const load = useCallback(async () => {
+    if (!instRef.current || !workspaceId) return [];
     const res = await call<{ plugins?: PluginRow[]; available?: PluginRow[]; built_in?: PluginRow[] } & Partial<Exchange>>("plugin.list", {});
     setExchange({ mine: res?.mine ?? [], theirs: res?.theirs ?? [] });
     setShared(Boolean(res?.theirs));
+    const builtIn = res?.built_in ?? [];
     return [
-      ...(res?.built_in ?? []).map((row) => ({ ...row, packaged: true, builtIn: true, offered: !row.enabled })),
+      ...builtIn.map((row) => ({ ...row, packaged: true, builtIn: true, offered: !row.enabled })),
       ...(res?.plugins ?? []),
       ...(res?.available ?? []).map((row) => ({ ...row, enabled: false, packaged: true, offered: true })),
     ];
-  }, [call]);
+  }, [call, workspaceId]);
 
   useEffect(() => {
     let live = true;
@@ -66,10 +82,14 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
     setError("");
     setRows([]);
     setExchange(NOTHING);
-    // A server without plugins answers with an error: then there are none.
-    void load().then((next) => { if (live) setRows(next); }).catch(() => {});
+    // A server without plugins answers with an error: the pool shows it and offers Retry.
+    setLoading(true);
+    void load()
+      .then((next) => { if (live) setRows(next); })
+      .catch((e) => { if (live) setError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [load]);
+  }, [load, reloadTick]);
 
   const run = async (id: string, step: () => Promise<void>) => {
     setBusy(id);
@@ -106,6 +126,8 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
     asking,
     busy,
     error,
+    loading,
+    reload,
     cancel: () => setAsking(null),
     allow: () => { if (asking) void run(asking.id, () => switchOn(asking.id, asking.wanted.digest)); },
     add: (row: SwitchablePlugin) => void run(row.id, async () => {
@@ -136,7 +158,7 @@ export function usePluginSwitches(inst?: KlankerInstance | null, workspaceId = "
       await switchOn(row.id);
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run and switchOn only close over call, load
-  }), [rows, exchange, asking, removing, shared, busy, error, call, load]);
+  }), [rows, exchange, asking, removing, shared, busy, error, loading, reload, call, load]);
 }
 
 export type PluginSwitches = ReturnType<typeof usePluginSwitches>;

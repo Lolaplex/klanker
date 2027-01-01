@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, GripVertical, Home, Pencil, Plus, Settings2, Share2, Trash2, Users } from "lucide-react";
+import { Archive, Check, GripVertical, Home, Pencil, Plus, Settings2, Share2, Trash2, Users } from "lucide-react";
 import type { WorkspaceRow } from "../types/klanker";
 import { isCoarsePointer } from "./ui/AdaptivePopover";
 import { dropEdge } from "../sidebarPrefs";
@@ -60,6 +60,7 @@ export function WorkspaceSwitcherMenu({
   onWorkspaceShare,
   onWorkspaceRename,
   onWorkspaceDelete,
+  onWorkspaceDeletePermanently,
   onOpenSync,
   onWorkspaceMenu,
   onClose,
@@ -237,19 +238,38 @@ export function WorkspaceSwitcherMenu({
             <Pencil className="h-3.5 w-3.5 shrink-0" /> {tr("Rename workspace")}
           </button>
         )}
-        {touch && activeWs && onWorkspaceDelete && (
-          <button
-            type="button"
-            data-testid="mobile-ws-delete"
-            disabled={Boolean(activeWs.is_home)}
-            onClick={() => {
-              close();
-              onWorkspaceDelete(activeWs.id);
-            }}
-            className={`flex ${rowMinHeight} w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover disabled:opacity-50 ${activeWs.is_home ? "text-ink-secondary" : "text-red-400"}`}
-          >
-            <Trash2 className="h-3.5 w-3.5 shrink-0" /> {activeWs.is_home ? tr("Delete / Leave (move Home first)") : tr("Delete / Leave")}
-          </button>
+        {touch && activeWs && (onWorkspaceDelete || onWorkspaceDeletePermanently) && (
+          <>
+            <div className="grid grid-cols-2 gap-1.5 px-3 py-1.5" data-testid="mobile-ws-archive-delete-row">
+              <button
+                type="button"
+                data-testid="mobile-ws-archive"
+                disabled={Boolean(activeWs.is_home) || !onWorkspaceDelete}
+                onClick={() => {
+                  close();
+                  onWorkspaceDelete?.(activeWs.id);
+                }}
+                className={`flex ${rowMinHeight} items-center justify-center gap-2 rounded border border-subtle px-2 py-1.5 font-mono text-[11px] text-ink-secondary outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover hover:text-ink-primary disabled:opacity-50`}
+              >
+                <Archive className="h-3.5 w-3.5 shrink-0" /> {tr("Archive")}
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-ws-delete"
+                disabled={Boolean(activeWs.is_home) || !(onWorkspaceDeletePermanently || onWorkspaceDelete)}
+                onClick={() => {
+                  close();
+                  (onWorkspaceDeletePermanently ?? onWorkspaceDelete)?.(activeWs.id);
+                }}
+                className={`flex ${rowMinHeight} items-center justify-center gap-2 rounded border px-2 py-1.5 font-mono text-[11px] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-strong hover:bg-hover disabled:opacity-50 ${activeWs.is_home || !(onWorkspaceDeletePermanently || onWorkspaceDelete) ? "border-subtle text-ink-secondary" : "border-red-400/50 text-red-400"}`}
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" /> {tr("Delete")}
+              </button>
+            </div>
+            {activeWs.is_home && (
+              <div className="px-3 pb-1 text-[10px] text-ink-dim" data-testid="mobile-ws-home-hint">{tr("Move Home to another workspace first")}</div>
+            )}
+          </>
         )}
         <button
           type="button"

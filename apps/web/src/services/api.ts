@@ -4,6 +4,8 @@ import type { PersonaRow } from "../components/KlankerList";
 import type { SetupAnswers, SetupRailGroup, StartAnswers, StartRecord } from "../onboarding.ts";
 import type {
   ArchivedPersonaRow,
+  ArchivedSessionRow,
+  ArchivedSpecialistRow,
   ArtifactRef,
   ArchivedWorkspaceRow,
   DesktopBootstrap,
@@ -1707,6 +1709,61 @@ export const api = {
     );
   },
 
+  async archiveSession(inst: KlankerInstance, workspace: string, persona: string, session: string): Promise<void> {
+    await jsonReq(inst, `/v1/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sessions/${encodeURIComponent(session)}/archive`, {});
+  },
+
+  async listArchivedSessions(inst: KlankerInstance, workspace: string): Promise<ArchivedSessionRow[]> {
+    const r = await req<{ sessions?: WireRow[] }>(
+      inst,
+      `/v1/workspaces/${encodeURIComponent(workspace)}/sessions/archived`,
+      { headers: headers(inst) }
+    );
+    return (r.sessions || []).map((row) => ({
+      id: wstr(row.id) || "",
+      persona: wstr(row.persona) || "",
+      title: wstr(row.title) || wstr(row.id) || "",
+      archived_at: wstr(row.archived_at) || "",
+      last_active: wstr(row.last_active) || undefined,
+    }));
+  },
+
+  async restoreArchivedSession(inst: KlankerInstance, workspace: string, sessionId: string): Promise<void> {
+    await jsonReq(inst, `/v1/workspaces/${encodeURIComponent(workspace)}/sessions/archived/${encodeURIComponent(sessionId)}/restore`, {});
+  },
+
+  async purgeArchivedSession(inst: KlankerInstance, workspace: string, sessionId: string): Promise<void> {
+    await req(
+      inst,
+      `/v1/workspaces/${encodeURIComponent(workspace)}/sessions/archived/${encodeURIComponent(sessionId)}`,
+      { method: "DELETE", headers: headers(inst) }
+    );
+  },
+
+  async listArchivedPersonalSpecialists(inst: KlankerInstance): Promise<ArchivedSpecialistRow[]> {
+    const r = await req<{ specialists?: WireRow[] }>(inst, "/v1/specialists/archived", { headers: headers(inst) });
+    return (r.specialists || []).map((row) => ({
+      archive_id: wstr(row.archive_id) || "",
+      id: wstr(row.id) || "",
+      name: wstr(row.name) || wstr(row.id) || "",
+      role: wstr(row.role),
+      scope: "personal" as const,
+      archived_at: wstr(row.archived_at) || "",
+    }));
+  },
+
+  async restoreArchivedPersonalSpecialist(inst: KlankerInstance, archiveId: string): Promise<void> {
+    await jsonReq(inst, `/v1/specialists/archived/${encodeURIComponent(archiveId)}/restore`, {});
+  },
+
+  async purgeArchivedPersonalSpecialist(inst: KlankerInstance, archiveId: string): Promise<void> {
+    await req(
+      inst,
+      `/v1/specialists/archived/${encodeURIComponent(archiveId)}`,
+      { method: "DELETE", headers: headers(inst) }
+    );
+  },
+
   async listPersonas(
     inst: KlankerInstance,
     workspace: string
@@ -1803,8 +1860,8 @@ export const api = {
   },
 
   /** DELETE /v1/specialists/<id> — remove a scoped specialist. */
-  async deleteSpecialist(inst: KlankerInstance, workspace: string, scope: SpecialistScope, id: string): Promise<void> {
-    const q = `?workspace=${encodeURIComponent(workspace)}&scope=${encodeURIComponent(scope)}`;
+  async deleteSpecialist(inst: KlankerInstance, workspace: string, scope: SpecialistScope, id: string, hard = false): Promise<void> {
+    const q = `?workspace=${encodeURIComponent(workspace)}&scope=${encodeURIComponent(scope)}${hard ? "&hard=1" : ""}`;
     await req(inst, `/v1/specialists/${encodeURIComponent(id)}${q}`, { method: "DELETE", headers: headers(inst) });
   },
 

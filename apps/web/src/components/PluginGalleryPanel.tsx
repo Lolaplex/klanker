@@ -53,6 +53,7 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
   // Off or only offered: the pool to add from.
   const pool = switches.rows.filter((row) => !shown.has(row.id) && !row.enabled && matchesQuery(row));
   const addedCount = visible.length + addedRest.length;
+  const showPool = pool.length > 0 || switches.loading || Boolean(switches.error) || addedCount === 0 || (q.length > 0 && addedCount === 0);
   const renderRow = (row: SwitchablePlugin) => (
     <li key={row.id} data-testid={`plugin-row-${row.id}`} className="rounded-lg border border-subtle bg-surface/60 px-2 py-2">
       <div className="flex min-h-9 items-center gap-2">
@@ -244,16 +245,29 @@ export function PluginGalleryPanel({ entries, order, plugins, activeKeys, pinned
             </div>
           )}
         </SurfaceSection>
-        {pool.length > 0 || (q.length > 0 && addedCount === 0) ? (
+        {showPool ? (
           <SurfaceSection label={tr("Plugin pool")} count={pool.length}>
             <div data-testid="plugin-gallery-pool">
-              <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-pool-list">
-                {pool.map(renderRow)}
-              </ul>
+              {switches.loading && pool.length === 0 ? (
+                <p data-testid="plugin-pool-loading" className="px-1 py-2 text-[11px] text-ink-dim">{tr("Loading plugins…")}</p>
+              ) : switches.error && pool.length === 0 ? (
+                <div role="alert" data-testid="plugin-pool-error" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/40 bg-surface/60 px-3 py-2 text-[11px] text-danger">
+                  <span className="font-medium">{tr("Could not load plugins.")}</span>
+                  <button type="button" data-testid="plugin-pool-retry" onClick={switches.reload} className={surfaceBtnClass}>{tr("Retry")}</button>
+                  <details className="w-full text-[10px] text-ink-dim"><summary className="cursor-pointer select-none">{tr("Details")}</summary><p className="mt-1 break-words font-mono">{switches.error}</p></details>
+                </div>
+              ) : pool.length === 0 ? (
+                <div data-testid="plugin-pool-empty" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface/60 px-3 py-2 text-[11px] text-ink-dim">
+                  <span>{tr(q ? "No matching plugins in pool." : "No plugins available right now.")}</span>
+                  {!q ? <button type="button" data-testid="plugin-pool-retry" onClick={switches.reload} className={surfaceBtnClass}>{tr("Retry")}</button> : null}
+                </div>
+              ) : (
+                <ul className="flex flex-col gap-1.5" data-testid="plugin-gallery-pool-list">{pool.map(renderRow)}</ul>
+              )}
             </div>
           </SurfaceSection>
         ) : null}
-        {switches.error ? <p role="alert" className="text-[11px] text-danger">{switches.error}</p> : null}
+        {switches.error && pool.length > 0 ? <p role="alert" className="text-[11px] text-danger">{switches.error}</p> : null}
         {mine.length ? (
           <SurfaceSection label={tr("Yours, for all here")} count={mine.length}>
             <p className="mb-2 text-[11px] text-ink-secondary">{tr("Only you see these. Add one and everybody in this workspace can use it. What you saved in it stays with you.")}</p>

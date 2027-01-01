@@ -429,12 +429,21 @@ describe("WorkspaceSettings boundary controls removed", () => {
   it("persists folders without re-adding workdir_lock or guest execution keys", async () => {
     const captured: { patch?: Record<string, unknown> } = {};
     const fx = stubFetch(modalFetchHandler(captured));
-    const r = await renderModal(wsRow({ sync_policy: "local", folders: ["C:\proj\alpha-app"] }));
+    const r = await renderModal(wsRow({ sync_policy: "local", folders: ["C:\\proj\\alpha-app", "C:\\proj\\beta-app"] }));
     try {
       assert.ok(r.html().includes("alpha-app/"), "folder row missing in general tab");
+      // Label-only rename sends diff-only PATCH without touching folders or policy.
       await editLabel("alpha edited");
       await clickSave();
-      assert.deepEqual(captured.patch?.folders, ["C:\proj\alpha-app"], "folders not patched");
+      assert.deepEqual(captured.patch, { label: "alpha edited" }, "label rename should send diff-only patch");
+      // Editing folders persists updated folders without workdir_lock or guest execution keys.
+      const removeBeta = await until(
+        () => document.querySelector('button[aria-label^="remove folder beta-app"]'),
+        "remove beta folder button"
+      );
+      await click(removeBeta);
+      await clickSave();
+      assert.deepEqual(captured.patch?.folders, ["C:\\proj\\alpha-app"], "folders not patched");
       assert.equal(hasKey(captured.patch, "workdir_lock"), false, "workdir_lock reappeared in PATCH");
       assert.equal(hasKey(captured.patch, "isolation"), false, "guest isolation reappeared in PATCH");
       const execution = (captured.patch?.execution || {}) as Record<string, unknown>;

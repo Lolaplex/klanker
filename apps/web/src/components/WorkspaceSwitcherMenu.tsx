@@ -136,5 +136,6 @@ export interface WorkspaceContextMenuProps {
   onWorkspaceShare?: (ws: string) => void;
   onWorkspaceRename?: (ws: string) => void;
   onWorkspaceDelete?: (ws: string) => void;
+  onWorkspaceDeletePermanently?: (ws: string) => void;
   onOpenSync?: () => void;
 }

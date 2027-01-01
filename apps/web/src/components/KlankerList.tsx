@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Archive, Search, Settings2, Share2, UserPlus, X } from "lucide-react";
+import { Archive, Search, Settings2, Share2, Trash2, UserPlus, X } from "lucide-react";
 import { WorkspaceHosts, WorkspaceRow, type TeamManifest } from "../types/klanker";
 import { KlankerMark } from "./KlankerMark";
 import { wsSyncBadge } from "../wsTree";
@@ -103,6 +103,7 @@ interface KlankerListProps {
   onNewWorkspace: () => void;
   onJoinWorkspace?: () => void;
   onDeleteWorkspace: (ws: string) => void;
+  onDeleteWorkspacePermanently?: (ws: string) => void;
   onWorkspaceSettings: (ws: string) => void;
   onWorkspaceShare?: (ws: string) => void;
   onNewPersona: (ws: string) => void;
@@ -158,7 +159,7 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
     workspaces, wsHostsOf, personasOf, selWs, selPersona,
     width, collapsed, onResize, onToggleCollapse, onExpandWs,
     onSelectPersona,
-    onNewWorkspace, onJoinWorkspace, onDeleteWorkspace, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
+    onNewWorkspace, onJoinWorkspace, onDeleteWorkspace, onDeleteWorkspacePermanently, onWorkspaceSettings, onWorkspaceShare, onNewPersona,
     onSelectWorkspace, onOpenPalette, emptyNote, loading = false,
     onRefresh,
     offlineCached = false,
@@ -217,9 +218,16 @@ const KlankerListBase: React.FC<KlankerListProps> = (props) => {
       id: "archive-workspace",
       label: w.is_home ? "Archive workspace (move Home first)" : "Archive workspace",
       icon: <Archive className="h-3.5 w-3.5" />,
-      danger: true,
       disabled: !!w.is_home,
       onSelect: () => onDeleteWorkspace(w.id),
+    },
+    {
+      id: "delete-workspace",
+      label: w.is_home ? "Delete permanently (move Home first)" : "Delete permanently",
+      icon: <Trash2 className="h-3.5 w-3.5" />,
+      danger: true,
+      disabled: !!w.is_home,
+      onSelect: () => (onDeleteWorkspacePermanently ?? onDeleteWorkspace)(w.id),
     },
   ];
 

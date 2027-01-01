@@ -44,6 +44,8 @@ interface SettingsPanelProps {
   persona?: string;
   onWorkspaceRestored?: () => void;
   onPersonaRestored?: (workspace: string) => void;
+  onSessionRestored?: (workspace: string) => void;
+  onPersonalSpecialistRestored?: () => void;
   /** Browser read-aloud (speechSynthesis) — lives here, not the topbar
    *  (klanker#160 U05). */
   voiceEnabled?: boolean;
@@ -103,6 +105,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   persona,
   onWorkspaceRestored,
   onPersonaRestored,
+  onSessionRestored,
+  onPersonalSpecialistRestored,
   voiceEnabled,
   onToggleVoice,
   devicesInstance,
@@ -565,6 +569,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               workspaceLabel={workspaceLabel}
               onWorkspaceRestored={onWorkspaceRestored}
               onPersonaRestored={onPersonaRestored}
+              onSessionRestored={onSessionRestored}
+              onPersonalSpecialistRestored={onPersonalSpecialistRestored}
             />
           ) : (
             <p className="p-4 text-[10px] text-ink-dim">{t("noInstanceSelected")}</p>
