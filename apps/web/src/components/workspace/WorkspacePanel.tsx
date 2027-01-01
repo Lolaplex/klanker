@@ -3,6 +3,7 @@ import { ArrowLeft, Check, ChevronDown, Plus, UserPlus, X } from "lucide-react";
 import type { KlankerInstance, WorkspaceHosts, WorkspaceRow } from "../../types/klanker";
 import { t as tr, useI18n } from "../../i18n";
 import { AdaptivePopover, useIsNarrowMobile } from "../ui/AdaptivePopover";
+import { ActionButton, PanelHeader } from "../ui/SurfacePrimitives";
 import { useBackDismiss } from "../../hooks/useBackDismiss";
 import { UnifiedDiffView } from "../UnifiedDiffView";
 import type { WorkbenchDetail, WorkspacePanelSection } from "./types";
@@ -31,7 +32,6 @@ const SETTINGS: ReadonlySet<WorkspacePanelSection> = new Set(["general", "sharin
 
 type SettingsProps = React.ComponentProps<typeof import("./WorkspaceSettings").WorkspaceSettings>;
 
-const iconBtn = "inline-flex h-9 w-9 max-md:h-11 max-md:w-11 shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary";
 const pickRow = "flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-ink-primary transition-colors hover:bg-hover max-md:min-h-11";
 const clampRailWidth = (n: number) => Math.max(320, Math.min(640, Math.round(n)));
 
@@ -271,6 +271,7 @@ export function WorkspacePanel({
   return (
     <aside
       data-testid="workspace-panel"
+      data-no-safe-top=""
       aria-label={tr("Workspace")}
       style={{
         "--workbench-width": `${railWidth}px`,
@@ -291,26 +292,25 @@ export function WorkspacePanel({
         }}
         className={`absolute left-0 top-0 z-20 hidden h-full w-2 cursor-col-resize hover:bg-strong ${shown ? "md:block" : "md:hidden"}`}
       />
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-strong px-2">
-        {tab === "overview" ? null : (
-          <button type="button" onClick={backWithGuard} data-testid="workspace-panel-back" aria-label={tr("Back")} title={tr("Back")} className={iconBtn}>
+      <PanelHeader
+        leading={tab === "overview" ? undefined : (
+          <ActionButton variant="icon" onClick={backWithGuard} data-testid="workspace-panel-back" aria-label={tr("Back")} title={tr("Back")}>
             <ArrowLeft className="h-4 w-4" />
-          </button>
+          </ActionButton>
         )}
-        <div className="min-w-0 flex-1 px-1">
-          {tab === "overview" ? (
-            narrowMobile ? (
-              <button
-                type="button"
-                data-testid="workspace-panel-picker"
-                title={tr("Show another workspace")}
-                onClick={() => setPickingWorkspace(true)}
-                className="flex h-11 max-w-full items-center gap-1.5 rounded-md px-2 text-left hover:bg-hover"
-              >
-                <span className="truncate text-[14px] font-semibold text-ink-primary">{name}</span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
-              </button>
-            ) : (
+        title={tab === "overview" ? (
+          narrowMobile ? (
+            <button
+              type="button"
+              data-testid="workspace-panel-picker"
+              title={tr("Show another workspace")}
+              onClick={() => setPickingWorkspace(true)}
+              className="flex h-11 max-w-full items-center gap-1.5 rounded-md px-2 text-left hover:bg-hover"
+            >
+              <span className="truncate text-[14px] font-semibold text-ink-primary">{name}</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
+            </button>
+          ) : (
             <AdaptivePopover
               open={pickerOpen}
               onOpenChange={setPickerOpen}
@@ -326,18 +326,19 @@ export function WorkspacePanel({
             >
               {({ close }) => renderWorkspaceList(close, false)}
             </AdaptivePopover>
-            )
-          ) : (
-            <>
-              <div className="truncate text-[13px] font-semibold text-ink-primary">{tr(TITLES[tab])}</div>
-              <div className="truncate text-[11px] text-ink-secondary">{name}</div>
-            </>
-          )}
-        </div>
-        <button type="button" onClick={() => guardLeave(onClose)} aria-label={tr("Close workspace panel")} title={tr("Close workspace panel")} className={iconBtn}>
-          <X className="h-4 w-4" />
-        </button>
-      </header>
+          )
+        ) : (
+          <>
+            <div className="truncate text-[13px] font-semibold text-ink-primary">{tr(TITLES[tab])}</div>
+            <div className="truncate text-[11px] text-ink-secondary">{name}</div>
+          </>
+        )}
+        trailing={(
+          <ActionButton variant="icon" onClick={() => guardLeave(onClose)} aria-label={tr("Close workspace panel")} title={tr("Close workspace panel")}>
+            <X className="h-4 w-4" />
+          </ActionButton>
+        )}
+      />
       {elsewhere ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-strong bg-hover px-3 py-2 text-[11px] text-ink-secondary" data-testid="workspace-panel-elsewhere">
           <span className="min-w-0">{tr("The open chat belongs to another workspace.")}</span>

@@ -8,12 +8,13 @@ export interface OverviewNotesProps {
   messages: ChatMessage[];
   workspaces: WorkspaceRow[];
   homeWorkspace: string;
+  liveRoutes?: LiveRouteNote[];
   onOpenChat: (ws: string, session: string) => void;
   onMoveChat: (ws: string, session: string, to: string) => void | Promise<void>;
   onShowHistory: () => void;
 }
 
-type RouteNote = {
+export type LiveRouteNote = {
   key: string;
   workspace: string;
   label: string;
@@ -21,6 +22,8 @@ type RouteNote = {
   action: "attach" | "create";
   ended?: "done" | "failed";
 };
+
+type RouteNote = LiveRouteNote;
 
 function workspaceLabel(rows: WorkspaceRow[], id: string): string {
   return rows.find((row) => row.id === id)?.label || id;
@@ -66,14 +69,21 @@ function isRecent(messages: ChatMessage[]): boolean {
   return !Number.isFinite(at) || Date.now() - at < RECENT_MS;
 }
 
-export function OverviewNotes({ messages, workspaces, homeWorkspace, onOpenChat, onMoveChat, onShowHistory }: OverviewNotesProps) {
+export function OverviewNotes({ messages, workspaces, homeWorkspace, liveRoutes = [], onOpenChat, onMoveChat, onShowHistory }: OverviewNotesProps) {
   const { t } = useI18n();
   const [moveFor, setMoveFor] = useState("");
-  const notes = useMemo(() => newestTurnRouteNotes(messages, workspaces, homeWorkspace), [messages, workspaces, homeWorkspace]);
+  const notes = useMemo(() => {
+    const durable = newestTurnRouteNotes(messages, workspaces, homeWorkspace);
+    if (!liveRoutes.length) return durable;
+    const durableSessions = new Set(durable.map((note) => note.session));
+    const live = liveRoutes.filter((note) => note.session && !durableSessions.has(note.session));
+    return [...live, ...durable].slice(0, 6);
+  }, [messages, workspaces, homeWorkspace, liveRoutes]);
   const answer = useMemo(() => latestAnswer(messages), [messages]);
   if (!notes.length && !answer) return null;
+  const recent = isRecent(messages);
   // An old answer does not stay in the way; the history keeps it.
-  if (!isRecent(messages)) {
+  if (!notes.length && !recent) {
     return (
       <div className="ov-notes">
         <button type="button" className="ov-history" data-testid="overview-show-history" onClick={onShowHistory}>{t("Show history")}</button>
@@ -128,7 +138,7 @@ export function OverviewNotes({ messages, workspaces, homeWorkspace, onOpenChat,
           ))}
         </div>
       ) : null}
-      {answer ? (
+      {answer && recent ? (
         <div className="ov-answer-note" data-testid="overview-latest-answer">
           <div className="ov-answer-text">{answer}</div>
           <button type="button" className="ov-btn" data-testid="overview-show-history" onClick={onShowHistory}>{t("Show history")}</button>

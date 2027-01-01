@@ -107,7 +107,11 @@ def test_hub_worker_with_offline_spoke_waits(module, monkeypatch):
     assert row["state"] not in {"syncing", "bootstrapping"}
     merged = public_row(module, rt)
     assert merged["state"] == "waiting"
-    assert set(merged) == {"state", "pending_ops", "last_synced_at", "error"}
+    expected_keys = {"state", "pending_ops", "last_synced_at", "error"}
+    if module is wssync:
+        expected_keys |= {"reason_code", "last_ok_at", "affected_devices", "retryable"}
+    assert set(merged) == expected_keys
+    assert "transfer_done" not in merged and "transfer_total" not in merged
 
 
 @pytest.mark.parametrize("module", [wssync, usersync])

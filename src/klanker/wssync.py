@@ -67,6 +67,39 @@ def _client_stream_connected(client) -> bool | None:
     return None
 
 
+def _classify_sync_reason(state: str, error: str, role: str,
+                          peer_connected: bool | None) -> tuple[str, bool]:
+    """Classify one sync state into a stable reason code + retry hint."""
+    state = str(state or "")
+    error = str(error or "")
+    role = str(role or "")
+    if error:
+        err = error.lower()
+        if any(k in err for k in ("collision", "409", "conflict")):
+            return ("workspace_collision", False)
+        if any(k in err for k in ("401", "403", "auth", "unauth", "revoked",
+                                  "signature", "forbidden", "denied", "key")):
+            return ("auth_failed", False)
+        if any(k in err for k in ("timeout", "timed out", "reset", "refused",
+                                  "unreachable", "disconnect", "eof",
+                                  "broken pipe", "network")):
+            return ("transient_network", True)
+        if state == "stalled" or "stalled" in err:
+            return ("ack_stalled", True)
+        return ("sync_error", True)
+    if state == "stalled":
+        return ("ack_stalled", True)
+    if state == "waiting":
+        return ("peers_offline", True)
+    if state == "offline":
+        return ("peers_offline", True) if role == "hub" else ("hub_unreachable", True)
+    if state in ("bootstrapping", "syncing"):
+        return ("syncing", False)
+    if state == "local":
+        return ("local_only", False)
+    return ("ok", False)
+
+
 def _cold_snapshot_threshold() -> int:
     try:
         return max(0, int(os.environ.get("KLANKER_COLD_SNAPSHOT_THRESHOLD", "50")))
@@ -2650,11 +2683,17 @@ class SyncRuntime:
                 batch_start_pending = max(int(prior.get("batch_start_pending") or 0), pending)
             transfer_total = batch_start_pending if pending > 0 else 0
             transfer_done = max(0, transfer_total - pending) if pending > 0 else 0
+            reason_code, retryable = _classify_sync_reason(
+                state, eff_error, role, peer_connected)
             row = {"state": state, "pending_ops": pending,
                    "last_synced_at": last_synced, "error": eff_error,
                    "last_acked": acked, "last_progress_at": last_progress_at,
                    "batch_start_pending": batch_start_pending,
-                   "transfer_done": transfer_done, "transfer_total": transfer_total}
+                   "transfer_done": transfer_done, "transfer_total": transfer_total,
+                   "peer": str(getattr(worker, "peer", "") or ""),
+                   "role": role, "peer_connected": peer_connected,
+                   "reason_code": reason_code, "retryable": retryable,
+                   "last_ok_at": last_synced}
             self._worker_states[key] = row
             self._recompute_workspace_state_locked(str(worker.ws_id))
             scope = self._workspace_states.get(str(worker.ws_id)) or {}
@@ -2676,12 +2715,62 @@ class SyncRuntime:
                 break
         else:
             state = "synced"
+
+        def _state_rank(row: dict) -> int:
+            return {
+                "error": 0,
+                "stalled": 1,
+                "offline": 2,
+                "waiting": 3,
+                "bootstrapping": 4,
+                "syncing": 5,
+                "synced": 6,
+                "local": 7,
+            }.get(str(row.get("state") or ""), 8)
+
+        ordered = sorted(rows, key=lambda row: (_state_rank(row), str(row.get("peer") or "")))
+        affected_devices = []
+        for row in ordered:
+            peer = str(row.get("peer") or "")
+            if not peer:
+                continue
+            try:
+                pending_ops = int(row.get("pending_ops") or 0)
+            except (TypeError, ValueError):
+                pending_ops = 0
+            try:
+                last_ok_at = float(row.get("last_synced_at") or 0.0)
+            except (TypeError, ValueError):
+                last_ok_at = 0.0
+            affected_devices.append({
+                "device_id": peer,
+                "role": str(row.get("role") or ""),
+                "state": str(row.get("state") or ""),
+                "online": bool(row.get("peer_connected")),
+                "pending_ops": pending_ops,
+                "error": str(row.get("error") or ""),
+                "last_ok_at": last_ok_at,
+            })
+        winning = next((row for row in ordered if str(row.get("state") or "") == state), ordered[0])
+        reason_code = str(winning.get("reason_code") or "")
+        retryable = bool(winning.get("retryable"))
+        if not reason_code:
+            reason_code, retryable = _classify_sync_reason(
+                state,
+                str(winning.get("error") or ""),
+                str(winning.get("role") or ""),
+                winning.get("peer_connected"),
+            )
         merged = {
             "state": state,
             "pending_ops": sum(int(row.get("pending_ops") or 0) for row in rows if str(row.get("state") or "") != "waiting"),
             "last_synced_at": max(float(row.get("last_synced_at") or 0.0) for row in rows),
             "error": next((str(row.get("error") or "") for row in rows if row.get("error")), ""),
         }
+        merged["last_ok_at"] = merged["last_synced_at"]
+        merged["reason_code"] = reason_code
+        merged["retryable"] = retryable
+        merged["affected_devices"] = affected_devices
         transferring = [row for row in rows
                         if str(row.get("state") or "") in ("syncing", "bootstrapping")
                         and int(row.get("transfer_total") or 0) > 0]
@@ -2707,6 +2796,43 @@ class SyncRuntime:
         with self._state_lock:
             self._prune_worker_states_locked(workers)
             return {ws: dict(row) for ws, row in self._workspace_states.items()}
+
+    def retry_workspace(self, ws_id: str = "") -> dict:
+        """Wake the sync runtime and drain matching live workers immediately."""
+        ws_id = str(ws_id or "")
+        workers = [
+            worker for worker in self._workers()
+            if not ws_id or str(getattr(worker, "ws_id", "") or "") == ws_id
+        ]
+        with self._lock:
+            worker_ids = {id(worker) for worker in workers}
+            for hub_id, rows in self._client_workers.items():
+                if not ws_id or any(id(worker) in worker_ids for worker in rows):
+                    self._dead_hubs.discard(hub_id)
+        # Wake the background tick loop so share reconciliation / hub attach runs immediately.
+        self._dirty.set()
+        drained = 0
+        for worker in workers:
+            try:
+                _try_drain(worker)
+                drained += 1
+            except Exception as exc:  # noqa: BLE001 - drain errors surface through worker observation
+                log.warning("ws %s: retry drain failed: %s",
+                            getattr(worker, "ws_id", ""), exc)
+            try:
+                self._observe_worker(worker)
+            except Exception as exc:  # noqa: BLE001 - status remains readable
+                log.warning("ws %s: retry re-observe failed: %s",
+                            getattr(worker, "ws_id", ""), exc)
+        with self._state_lock:
+            current = dict(self._workspace_states.get(ws_id) or {}) if ws_id else {}
+        return {
+            "ok": True,
+            "workspace": ws_id,
+            "workers_nudged": drained,
+            "runtime_woken": True,
+            "state": current,
+        }
 
     def hub_connected(self) -> bool:
         with self._lock:

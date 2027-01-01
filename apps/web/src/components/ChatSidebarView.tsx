@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ChevronDown, ChevronRight, Loader2, MessageSquare, Pencil, Plus, Settings2, Trash2, Users } from "lucide-react";
 import type { SessionRow } from "./KlankerList";
-import type { TeamManifest, WorkspaceRow } from "../types/klanker";
-import type { WsBadge } from "../wsTree";
+import type { SyncStatus, TeamManifest, WorkspaceHosts, WorkspaceRow } from "../types/klanker";
+import type { WsBadge, WsSyncDiagnostic } from "../wsTree";
+import { wsSyncDiagnostic } from "../syncDiagnostic";
 import { SyncBadge } from "./WorkspaceSwitcherMenu";
 import { TeamFaces } from "./TeamFaces";
 import { teamOf } from "../teamOf";
@@ -25,6 +26,11 @@ export interface ChatSidebarViewProps {
   activeWsId?: string;
   sessionsByWorkspace?: Record<string, SessionRow[]>;
   badgeOf?: (ws: WorkspaceRow) => WsBadge;
+  wsHostsOf?: (wsId: string) => WorkspaceHosts | null | undefined;
+  syncStatus?: SyncStatus | null;
+  syncDiagnosticOf?: (ws: WorkspaceRow) => WsSyncDiagnostic;
+  onOpenWorkspaceSection?: (wsId: string, section: "sharing" | "jobs") => void;
+  onRetryWorkspaceSync?: (wsId: string) => Promise<void>;
   onSwitchWorkspace?: (wsId: string) => void;
   onExpandWorkspace?: (wsId: string) => void;
   onSelectWorkspaceSession?: (wsId: string, row: SessionRow) => void;
@@ -93,6 +99,11 @@ export function ChatSidebarView({
   activeWsId,
   sessionsByWorkspace,
   badgeOf,
+  wsHostsOf,
+  syncStatus,
+  syncDiagnosticOf,
+  onOpenWorkspaceSection,
+  onRetryWorkspaceSync,
   onSwitchWorkspace,
   onExpandWorkspace,
   onSelectWorkspaceSession,
@@ -438,8 +449,17 @@ export function ChatSidebarView({
                       <ChevronRight className="h-3 w-3 shrink-0 text-ink-dim" />
                     )}
                     <span className="min-w-0 flex-1 truncate text-[11px] font-semibold max-md:text-[13px]">{label}</span>
-                    {badge ? <SyncBadge badge={badge} /> : null}
                   </button>
+                  {badge ? (
+                    <SyncBadge
+                      badge={badge}
+                      workspaceId={ws.id}
+                      workspaceLabel={label}
+                      diagnostic={syncDiagnosticOf ? syncDiagnosticOf(ws) : wsSyncDiagnostic(ws, wsHostsOf?.(ws.id), syncStatus)}
+                      onRetry={onRetryWorkspaceSync}
+                      onOpenSection={onOpenWorkspaceSection}
+                    />
+                  ) : null}
                   {stateOf ? <ChatStateMark state={wsState} /> : null}
                   {onNewChatInWorkspace ? (
                     <button

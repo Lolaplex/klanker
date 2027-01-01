@@ -30,15 +30,20 @@ import {
   saveRibbonOrder,
 } from "./plugins/usePlugins";
 import { wsSyncBadge } from "./wsTree";
-import { PluginTabSurface, PluginOverlayWindow, orderedRibbonEntries } from "./plugins/mounts";
+const PluginTabSurface = lazy(() => import("./plugins/mounts").then((m) => ({ default: m.PluginTabSurface })));
+const PluginOverlayWindow = lazy(() => import("./plugins/mounts").then((m) => ({ default: m.PluginOverlayWindow })));
+function orderedRibbonEntries<T extends RibbonEntry>(entries: T[], order: string[]): T[] {
+  const byKey = new Map(entries.map((e) => [e.key, e]));
+  return [...order.map((k) => byKey.get(k)).filter((e): e is T => Boolean(e)), ...entries.filter((e) => !order.includes(e.key))];
+}
 import { MAP_TAB_KEY } from "./plugins/builtinMap";
 import { WORKSHOP_TAB_KEY } from "./plugins/builtinWorkshop";
 import { MEET_TAB_KEY } from "./plugins/builtinMeet";
 import "./plugins/native/register";
 import type { RibbonEntry } from "./plugins/host";
 import { dialogs } from "./services/dialogs";
-import { DialogHost } from "./components/DialogHost";
-import { Dialog } from "./components/ui/Dialog";
+const DialogHost = lazy(() => import("./components/DialogHost").then((m) => ({ default: m.DialogHost })));
+const Dialog = lazy(() => import("./components/ui/Dialog").then((m) => ({ default: m.Dialog })));
 import { createDeltaQueue } from "./chatPersist";
 import { appendComposerDraft } from "./composerDraft";
 import type { SessionRow } from "./components/KlankerList";
@@ -84,6 +89,7 @@ import {
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
 import { DEFAULT_MAIN_CLIENT, normalizeMainClientProfile, parseMainClientFace, type MainClientProfile } from "./mainClient";
 import type { WorkspaceContextMenuProps } from "./components/WorkspaceSwitcherMenu";
+import type { LiveRouteNote } from "./components/OverviewNotes";
 
 import { filterVisibleProviders, localProviderEnvActive, mergeCodingAgentCatalog, resolveTurnProvider, subscribeProviderEnv } from "./services/providerCatalog";
 import { refreshProviders as forceHostProviderRefresh } from "./services/streamExtrasApi";
@@ -128,9 +134,10 @@ import { useKeyboardViewport } from "./hooks/useKeyboardViewport";
 import { useInstances } from "./hooks/useInstances";
 import { usePersistChats } from "./hooks/usePersistChats";
 import { useTemporaryChat } from "./hooks/useTemporaryChat";
-import { TemporaryChat } from "./components/TemporaryChat";
+const TemporaryChat = lazy(() => import("./components/TemporaryChat").then((m) => ({ default: m.TemporaryChat })));
 import { useRelayEvents } from "./hooks/useRelayEvents";
 import { useSyncStatus } from "./hooks/useSyncStatus";
+import { syncStatusKey } from "./hooks/useSWR";
 import { applySavedWorkspaceRow, useSidebarTree } from "./hooks/useSidebarTree";
 import { useChatSync } from "./hooks/useChatSync";
 import { useApprovals } from "./hooks/useApprovals";
@@ -368,11 +375,16 @@ export function App() {
   const [workspaceOrder, setWorkspaceOrder] = useState<string[] | null>(() => loadWorkspaceOrder());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [delegationChips, setDelegationChips] = useState<DelegationChip[]>([]);
+  const [liveOverviewRoutes, setLiveOverviewRoutes] = useState<LiveRouteNote[]>([]);
+  const delegatedRunsRef = useRef<Set<string>>(new Set());
+  const showOverviewSurfaceRef = useRef(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [offlineMeta, setOfflineMeta] = useState(() => readOfflineMetadata());
 
   useEffect(() => {
     setDelegationChips([]);
+    setLiveOverviewRoutes([]);
+    delegatedRunsRef.current.clear();
   }, [activeInstance?.id]);
 
   const { kbBox, idleH } = useKeyboardViewport();
@@ -703,6 +715,33 @@ export function App() {
     () => apiRequest<{ workspace: string; session_id: string }>(activeInstance!, "/v1/missions/home"),
     { ttlMs: 60_000, refreshIntervalMs: 60_000, persist: "session", enabled: !!activeInstance },
   ).data;
+
+  const upsertLiveOverviewRoute = useCallback((note: Omit<LiveRouteNote, "key"> & { key?: string }) => {
+    if (!note.session) return;
+    setLiveOverviewRoutes((prev) => {
+      const current = prev.find((row) => row.session === note.session);
+      const row: LiveRouteNote = {
+        ...note,
+        key: note.key || current?.key || `live-${note.session}`,
+        ended: note.ended ?? current?.ended,
+      };
+      return [row, ...prev.filter((item) => item.session !== note.session)].slice(0, 6);
+    });
+  }, []);
+
+  const releaseDelegatedBusy = useCallback((targetSession: string) => {
+    const homeSession = home?.session_id || "";
+    const hit = Object.entries(turnBusyRef.current).find(([, busy]) =>
+      busy.session === targetSession || (showOverviewSurfaceRef.current && homeSession !== "" && busy.session === homeSession)
+    );
+    if (!hit) return;
+    const [key, busy] = hit;
+    if (busy.run) delegatedRunsRef.current.add(busy.run);
+    const next = { ...turnBusyRef.current };
+    delete next[key];
+    turnBusyRef.current = next;
+    setTurnBusy(next);
+  }, [home?.session_id]);
 
   const defaultPersonaOf = (ws: string) => tree.workspaces.find((w) => w.id === ws)?.default_persona || "default";
 
@@ -1742,7 +1781,16 @@ export function App() {
         void needsYouQueue.refresh();
         if (ev.kind === "session.changed") void refreshOverview();
       }
-      if (ev.kind === "inbox.changed") {
+      if (ev.kind === "chat.routed") {
+        const p = (ev.payload || {}) as Record<string, unknown>;
+        const workspace = String(p.workspace || ev.workspace || "");
+        const label = String(p.workspace_label || workspace);
+        const session = String(p.session || "");
+        const homeSession = String(p.home_session || "");
+        const action = p.action === "attach" ? "attach" : "create";
+        upsertLiveOverviewRoute({ key: `live-${session}`, workspace, label, session, action });
+        releaseDelegatedBusy(homeSession || home?.session_id || "");
+      } else if (ev.kind === "inbox.changed") {
         const ws = ev.workspace || selWs;
         tree.refreshInbox(ws || undefined);
         if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "ws-inbox-tab"));
@@ -1779,6 +1827,17 @@ export function App() {
       } else if (ev.kind === "remote.changed") {
         void inst.refreshInstances();
       } else if (ev.kind.startsWith("delegation.") || ev.kind.startsWith("job.")) {
+        if (ev.kind === "delegation.started") {
+          const p = (ev.payload || {}) as Record<string, unknown>;
+          const parentSession = String(p.parent_session || p.home_session || p.session || "");
+          const taskId = String(p.task_id || p.job_id || "");
+          const workspace = String(ev.workspace || p.workspace || selWs);
+          const label = String(p.specialist || p.title || workspace);
+          releaseDelegatedBusy(parentSession);
+          if (taskId) {
+            upsertLiveOverviewRoute({ key: `live-a2a-${taskId}`, workspace, label, session: `a2a-${taskId}`, action: "create" });
+          }
+        }
         setDelegationChips((rows) => ev.kind.startsWith("job.") ? upsertJobChip(rows, ev) : upsertDelegationChip(rows, ev));
         const ws = ev.workspace || selWs;
         if (activeInstance && ws) invalidateSWR(swrKey(activeInstance.id, ws, "mission-jobs"));
@@ -2447,6 +2506,7 @@ export function App() {
       content: "",
       timestamp: new Date().toISOString(),
       persona: teamChat?.lead || undefined,
+      streaming: true,
     };
     setChats((prev) =>
       mapChat(prev, selKey, chatId, (item) => ({
@@ -2455,7 +2515,7 @@ export function App() {
         draft: false,
         input: "",
         messages: reuseId
-          ? item.messages.map((m) => (m.id === reuseId ? { ...m, content: "", elapsed_ms: undefined, thinking: undefined, error: undefined } : m))
+          ? item.messages.map((m) => (m.id === reuseId ? { ...m, content: "", elapsed_ms: undefined, thinking: undefined, error: undefined, streamError: undefined, interrupted: undefined, streaming: true } : m))
           : asCommand
             ? [...item.messages, assistantMessage]
             : [...item.messages, userMessage, assistantMessage],
@@ -2488,21 +2548,35 @@ export function App() {
     const teamSplit: ReturnType<typeof createTeamSpeakerSplitter> | null = teamChat
       ? (await import("./teamTurn")).createTeamSpeakerSplitter(assistantId, teamChat.lead, patchMessages, randomUuid)
       : null;
+    let replyBuf = "";
+    let thoughtBuf = "";
+    let thoughtFlushQueued = false;
+    const flushThought = () => {
+      thoughtFlushQueued = false;
+      if (!thoughtBuf) return;
+      patchMessages((rows) => rows.map((m) => (
+        m.id === assistantId && m.thinking !== thoughtBuf ? { ...m, thinking: thoughtBuf } : m
+      )));
+    };
+    const scheduleThoughtFlush = () => {
+      if (thoughtFlushQueued) return;
+      thoughtFlushQueued = true;
+      if (!document.hidden && typeof requestAnimationFrame === "function") requestAnimationFrame(flushThought);
+      else window.setTimeout(flushThought, 32);
+    };
     const deltas = createDeltaQueue((text) => {
       const id = teamSplit?.id() || assistantId;
       setChats((prev) =>
         mapChat(prev, selKey, chatId, (item) => ({
           ...item,
           messages: item.messages.map((m) =>
-            m.id === id ? { ...m, content: m.content + text } : m
+            m.id === id ? { ...m, content: m.content + text, thinking: thoughtBuf || m.thinking || undefined } : m
           ),
         }))
       );
     });
     deltaFlush.current.add(deltas.flush);
 
-    let replyBuf = "";
-    let thoughtBuf = "";
     let turnTokensIn = 0;
     let turnTokensOut = 0;
     let turnCostUsd = 0;
@@ -2687,6 +2761,7 @@ export function App() {
               }
             } else if (ev.type === "thought" && ev.text) {
               thoughtBuf += ev.text;
+              scheduleThoughtFlush();
             } else if (ev.type === "status" && ev.text) {
               lastStatus = ev.text;
               setStreamStatusFor(bk, ev.text);
@@ -2702,7 +2777,8 @@ export function App() {
                       ? {
                           ...m,
                           elapsed_ms: Date.now() - started,
-                          thinking: thoughtBuf || undefined,
+                          thinking: thoughtBuf || m.thinking || undefined,
+                          streaming: undefined,
                           tokens_in: turnTokensIn || undefined,
                           tokens_out: turnTokensOut || undefined,
                           cost_usd: turnCostUsd || undefined,
@@ -2765,7 +2841,7 @@ export function App() {
           mapChat(prev, selKey, chatId, (item) => ({
             ...item,
             messages: item.messages.map((m) => m.id === assistantId
-              ? { ...m, interrupted: "stopped" as const, thinking: thoughtBuf || undefined, elapsed_ms: Date.now() - started }
+              ? { ...m, interrupted: "stopped" as const, streaming: undefined, thinking: thoughtBuf || m.thinking || undefined, elapsed_ms: Date.now() - started }
               : m),
           }))
         );
@@ -2803,13 +2879,27 @@ export function App() {
               ...item,
               messages: item.messages.map((m) =>
                 m.id === assistantId
-                  ? {
-                      ...m,
-                      content: "Turn failed: stream disconnected before a reply arrived. Check the relay or retry.",
-                      error: true,
-                      thinking: thoughtBuf || undefined,
-                      elapsed_ms: Date.now() - started,
-                    }
+                  ? (() => {
+                      const hasPartial = Boolean(m.content && m.content.trim());
+                      if (hasPartial) {
+                        return {
+                          ...m,
+                          streaming: undefined,
+                          interrupted: "failed" as const,
+                          streamError: tr("Stream disconnected before completion. Partial reply preserved."),
+                          thinking: thoughtBuf || m.thinking || undefined,
+                          elapsed_ms: Date.now() - started,
+                        };
+                      }
+                      return {
+                        ...m,
+                        content: "Turn failed: stream disconnected before a reply arrived. Check the relay or retry.",
+                        error: true,
+                        streaming: undefined,
+                        thinking: thoughtBuf || m.thinking || undefined,
+                        elapsed_ms: Date.now() - started,
+                      };
+                    })()
                   : m
               ),
             }))
@@ -2828,9 +2918,9 @@ export function App() {
           ...item,
           messages: item.messages.map((m) => {
             if (m.id !== assistantId) return m;
-            const thinking = thoughtBuf || undefined;
+            const thinking = thoughtBuf || m.thinking || undefined;
             if (limitText !== undefined) {
-              return { ...m, interrupted: "limit" as const, reason: limitText || undefined, thinking, elapsed_ms: Date.now() - started };
+              return { ...m, interrupted: "limit" as const, reason: limitText || undefined, thinking, streaming: undefined, elapsed_ms: Date.now() - started };
             }
             if (turnFailure) {
               // A nonzero exit with reply text still paints an error — the
@@ -2838,17 +2928,22 @@ export function App() {
               // otherwise, and provider 500s vanish into a normal bubble.
               const body = m.content.trim();
               const failureText = `Turn failed: ${turnFailure}`;
-              const content = body.startsWith("Turn failed:")
-                ? body
-                : body
-                  ? `${body}\n\n${failureText}`
-                  : failureText;
-              return { ...m, content, error: true, thinking, elapsed_ms: Date.now() - started };
+              if (body && !body.startsWith("Turn failed:")) {
+                return {
+                  ...m,
+                  streaming: undefined,
+                  interrupted: "failed" as const,
+                  streamError: failureText,
+                  thinking,
+                  elapsed_ms: Date.now() - started,
+                };
+              }
+              return { ...m, content: body || failureText, error: true, streaming: undefined, thinking, elapsed_ms: Date.now() - started };
             }
             if (!m.content) {
-              return { ...m, content: "(no reply)", thinking, elapsed_ms: Date.now() - started };
+              return { ...m, content: "(no reply)", thinking, streaming: undefined, elapsed_ms: Date.now() - started };
             }
-            return thinking && !m.thinking ? { ...m, thinking } : m;
+            return thinking && !m.thinking ? { ...m, thinking, streaming: undefined } : { ...m, streaming: undefined };
           }),
         }))
       );
@@ -2866,16 +2961,31 @@ export function App() {
           // a draft instead of losing it behind the error bubble. A server
           // TurnError already accepted the user turn, so that transcript owns it.
           input: e instanceof TurnError || limitText !== undefined ? item.input : text,
-          messages: item.messages.map((m) =>
-            m.id === assistantId ? limitText !== undefined
-              ? { ...m, interrupted: "limit" as const, reason: limitText || undefined, thinking: thoughtBuf || undefined }
-              : { ...m, content: failure, error: true, ownerOffline: !!offline || undefined, thinking: thoughtBuf || undefined } : m
-          ),
+          messages: item.messages.map((m) => {
+            if (m.id !== assistantId) return m;
+            const hasPartial = Boolean(m.content && m.content.trim());
+            if (limitText !== undefined) {
+              return { ...m, interrupted: "limit" as const, reason: limitText || undefined, streaming: undefined, thinking: thoughtBuf || m.thinking || undefined };
+            }
+            if (hasPartial) {
+              return {
+                ...m,
+                streaming: undefined,
+                interrupted: "failed" as const,
+                streamError: failure,
+                ownerOffline: !!offline || undefined,
+                thinking: thoughtBuf || m.thinking || undefined,
+                elapsed_ms: Date.now() - started,
+              };
+            }
+            return { ...m, content: failure, error: true, streaming: undefined, ownerOffline: !!offline || undefined, thinking: thoughtBuf || m.thinking || undefined };
+          }),
         }))
       );
     } finally {
       deltaFlush.current.delete(deltas.flush);
       stopTurnRef.current.delete(busy.run);
+      delegatedRunsRef.current.delete(busy.run);
       flushPersist();
       turnBusyRef.current = Object.fromEntries(
         Object.entries(turnBusyRef.current).filter(([, b]) => !(b.chatId === chatId && b.run === busy.run))
@@ -3213,6 +3323,11 @@ export function App() {
   };
   toggleWorkspacePanelRef.current = toggleWorkspacePanel;
   const wsBadgeOf = (w: WorkspaceRow) => wsSyncBadge(w, tree.wsHostsOf(w.id), syncStatus);
+  const retryWorkspaceSync = useCallback(async (wsId: string) => {
+    if (!activeInstance) return;
+    await apiRequest(activeInstance, `/v1/workspaces/${encodeURIComponent(wsId)}/sync/retry`, { method: "POST" });
+    invalidateSWR(syncStatusKey(activeInstance.id));
+  }, [activeInstance]);
   const modelPickerHostSelector = activeInstance && wsHosts && hostPickerVisible(wsHosts, { repoPinned: workspaceRepoPinned }) ? {
     rows: hostPickerRows(wsHosts),
     binding: chatHostBinding,
@@ -3274,6 +3389,7 @@ export function App() {
   const showOverviewSurface = Boolean(
     primaryView === "overview" && overviewSurfaceOpen && homeChatOpen && !overviewQuietEmpty
   );
+  showOverviewSurfaceRef.current = showOverviewSurface;
   const pluginSurfaceOpen = Boolean(plugins.host && activePlugin && pluginTabMeta);
   const chatTopbarVisible = isChatTopbarVisible({
     hasActiveInstance: Boolean(activeInstance),
@@ -3679,6 +3795,9 @@ export function App() {
     activeWs: tree.workspaces.find((w) => w.id === selWs) ?? null,
     syncStatus,
     badgeOf: wsBadgeOf,
+    wsHostsOf: tree.wsHostsOf,
+    onOpenWorkspaceSection: (wsId: string, section: WorkspacePanelSection) => openWorkspacePanel(wsId, section),
+    onRetryWorkspaceSync: retryWorkspaceSync,
     onSwitchWorkspace: (ws: string) => {
       // Context switch only: files/plugins/terminals/missions follow the
       // workspace, the Main-Klanker stream stays exactly where it was.
@@ -3962,7 +4081,9 @@ export function App() {
                       </Suspense>
                     </section>
                   ) : plugins.host && activePlugin && pluginTabMeta ? (
-                    <PluginTabSurface key={pluginTabMeta.key} host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
+                    <Suspense fallback={null}>
+                      <PluginTabSurface key={pluginTabMeta.key} host={plugins.host} plugin={activePlugin} tabKey={pluginTabMeta.key} nativeProps={pluginNativeProps[pluginTabMeta.key]} />
+                    </Suspense>
                   ) : primaryView === "computer-use" && shellDebugMode ? (
                     <Suspense fallback={null}>
                       <ComputerUsePanel
@@ -3997,6 +4118,10 @@ export function App() {
                         sessionsByWorkspace={sessionsByWorkspace}
                         activeSession={openChat?.session}
                         badgeOf={wsBadgeOf}
+                        wsHostsOf={tree.wsHostsOf}
+                        syncStatus={syncStatus}
+                        onOpenWorkspaceSection={(wsId, section) => openWorkspacePanel(wsId, section)}
+                        onRetryWorkspaceSync={retryWorkspaceSync}
                         onSelectSession={handleRailSelectSession}
                         onSelectWorkspaceSession={handleRailSelectWorkspaceSession}
                         onRenameSession={handleRailRenameSession}
@@ -4060,6 +4185,7 @@ export function App() {
                           messages={messages}
                           workspaces={orderedOverviewWorkspaces}
                           homeWorkspace={home?.workspace || effectiveSelWs}
+                          liveRoutes={liveOverviewRoutes}
                           onOpenChat={openOverviewChat}
                           onMoveChat={handleOverviewMoveChat}
                           onShowHistory={() => setOverviewSurfaceOpen(false)}
@@ -4073,11 +4199,13 @@ export function App() {
                       onAction: openOverview,
                     } : null}
                     temporaryNote={(openChat?.temporary || !openChat?.session) ? (
-                      <TemporaryChat
-                        on={!!openChat?.temporary}
-                        agent={(displayedChatPick?.provider || "").startsWith("acp.") ? displayedChatPick!.provider.slice(4) : ""}
-                        onChange={openChat?.session ? undefined : setTemporary}
-                      />
+                      <Suspense fallback={null}>
+                        <TemporaryChat
+                          on={!!openChat?.temporary}
+                          agent={(displayedChatPick?.provider || "").startsWith("acp.") ? displayedChatPick!.provider.slice(4) : ""}
+                          onChange={openChat?.session ? undefined : setTemporary}
+                        />
+                      </Suspense>
                     ) : null}
                     onOpenRoutedSession={openRoutedSession}
                     onOpenLiveVoice={() => setLiveVoiceOpen(true)}
@@ -4263,25 +4391,26 @@ export function App() {
         if (!entry || !plugin) return null;
         const pos = overlayPos[key] ?? { x: 120, y: 120 };
         return (
-          <PluginOverlayWindow
-            key={key}
-            host={plugins.host!}
-            plugin={plugin}
-            entry={entry}
-            pos={pos}
-            onMove={(x, y) => {
-              const next = { ...overlayPos, [key]: { x, y } };
-              setOverlayPos(next);
-              if (activeInstance) saveOverlayPos(activeInstance.id, effectiveSelWs, next);
-            }}
-            onClose={() => {
-              setOpenOverlays((prev) => prev.filter((k) => k !== key));
-              const navEntry = plugins.nav.find((candidate) =>
-                candidate.pluginId === entry.pluginId && candidate.action === `overlay:${entry.overlayId}`
-              );
-              if (navEntry && primaryView === navEntry.viewId) setPrimaryView("overview");
-            }}
-          />
+          <Suspense key={key} fallback={null}>
+            <PluginOverlayWindow
+              host={plugins.host!}
+              plugin={plugin}
+              entry={entry}
+              pos={pos}
+              onMove={(x, y) => {
+                const next = { ...overlayPos, [key]: { x, y } };
+                setOverlayPos(next);
+                if (activeInstance) saveOverlayPos(activeInstance.id, effectiveSelWs, next);
+              }}
+              onClose={() => {
+                setOpenOverlays((prev) => prev.filter((k) => k !== key));
+                const navEntry = plugins.nav.find((candidate) =>
+                  candidate.pluginId === entry.pluginId && candidate.action === `overlay:${entry.overlayId}`
+                );
+                if (navEntry && primaryView === navEntry.viewId) setPrimaryView("overview");
+              }}
+            />
+          </Suspense>
         );
       })}
 
@@ -4417,7 +4546,7 @@ export function App() {
         </Suspense>
       )}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
-    <DialogHost />
+      <Suspense fallback={null}><DialogHost /></Suspense>
     </div>
     </ActivityProvider>
   );

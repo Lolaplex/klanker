@@ -1,5 +1,5 @@
 import type { NavEntry } from "../plugins/host";
-import { RibbonGlyph } from "../plugins/mounts";
+import { RibbonGlyph } from "../plugins/ribbonGlyph";
 import { MessagesSquare } from "lucide-react";
 import { CORE_ENTRIES, PLUGIN_MANAGER_ENTRY, navEntryAssetBase, type PrimaryView } from "./PrimaryRail";
 import { t as tr, useI18n } from "../i18n";

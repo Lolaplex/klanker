@@ -220,10 +220,52 @@ export function useChatSync(args: {
         }))
       );
     };
+    const updateRemoteBubble = (update: (message: ChatMessage) => ChatMessage) => {
+      setChats((prev) =>
+        mapChat(prev, key, chatId, (item) => {
+          const idx = item.messages.findIndex((m) => m.id === remoteBubbleId);
+          if (idx >= 0) {
+            const ms = [...item.messages];
+            ms[idx] = update(ms[idx]);
+            return { ...item, messages: ms };
+          }
+          return {
+            ...item,
+            messages: [
+              ...item.messages,
+              update({
+                id: remoteBubbleId,
+                role: "klanker",
+                content: "",
+                timestamp: new Date().toISOString(),
+                streaming: true,
+              }),
+            ],
+          };
+        })
+      );
+    };
+    const dropOrMarkRemoteBubble = (errMsg: string) => {
+      setChats((prev) =>
+        mapChat(prev, key, chatId, (item) => {
+          const idx = item.messages.findIndex((m) => m.id === remoteBubbleId);
+          if (idx < 0) return item;
+          const bubble = item.messages[idx];
+          if (!bubble.content) {
+            return { ...item, messages: item.messages.filter((m) => m.id !== remoteBubbleId) };
+          }
+          const ms = [...item.messages];
+          ms[idx] = { ...bubble, streaming: false, streamError: errMsg || "Stream interrupted" };
+          return { ...item, messages: ms };
+        })
+      );
+    };
     const maybeAttach = (runId?: string) => {
       if (!remoteActiveRef.current || attachLive || attachUnavailable) return;
       attachLive = true;
       let ended = false;
+      let endType = "";
+      let endError = "";
       (async () => {
         try {
           for await (const ev of api.attachRun(inst, { run: runId || undefined, workspace: ws, persona, session })) {
@@ -234,33 +276,21 @@ export function useChatSync(args: {
             publishTurnEvent({ ...ev, session: ev.session || session, activityOnly: true });
             if (ev.type === "delta" && ev.text) {
               const text = ev.text;
-              setChats((prev) =>
-                mapChat(prev, key, chatId, (item) => {
-                  const idx = item.messages.findIndex((m) => m.id === remoteBubbleId);
-                  if (idx >= 0) {
-                    const ms = [...item.messages];
-                    ms[idx] = { ...ms[idx], content: ms[idx].content + text };
-                    return { ...item, messages: ms };
-                  }
-                  return {
-                    ...item,
-                    messages: [
-                      ...item.messages,
-                      {
-                        id: remoteBubbleId,
-                        role: "klanker",
-                        content: text,
-                        timestamp: new Date().toISOString(),
-                        streaming: true,
-                      } as ChatMessage & { streaming: boolean },
-                    ],
-                  };
-                })
-              );
+              updateRemoteBubble((m) => ({ ...m, content: m.content + text }));
+            } else if (ev.type === "thought" && ev.text) {
+              const text = ev.text;
+              updateRemoteBubble((m) => ({ ...m, thinking: (m.thinking || "") + text }));
             } else if (ev.type === "status" && ev.text) {
               setStreamStatus(`${ws}::${session}`, ev.text);
             } else if (ev.type === "trailer" || ev.type === "error" || ev.type === "run_canceled") {
               ended = true;
+              endType = ev.type;
+              const row = ev as { error?: unknown; text?: unknown; meta?: Record<string, unknown> };
+              endError = typeof row.error === "string" && row.error.trim()
+                ? row.error.trim()
+                : typeof row.text === "string" && row.text.trim()
+                  ? row.text.trim()
+                  : typeof row.meta?.error === "string" ? row.meta.error.trim() : "";
               streamedTurnEnd = true;
               break;
             }
@@ -276,7 +306,8 @@ export function useChatSync(args: {
           }
         }
         attachLive = false;
-        dropRemoteBubble();
+        if (endType === "error") dropOrMarkRemoteBubble(endError || "Stream interrupted");
+        else dropRemoteBubble();
         setStreamStatus(`${ws}::${session}`, null);
         // A stream that closes without a trailer is not re-attached at once:
         // the run may be gone, and an instant retry would spin and flicker.

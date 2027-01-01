@@ -1,10 +1,10 @@
 import React, { Suspense } from "react";
 import type { ChatSidebarViewProps } from "./ChatSidebarView";
 import { Archive, FolderPlus, LayoutGrid, MessageSquare, Pencil, Plus, Puzzle, Search, Settings2, Share2, Trash2 } from "lucide-react";
-import type { SyncStatus, WorkspaceRow } from "../types/klanker";
+import type { SyncStatus, WorkspaceHosts, WorkspaceRow } from "../types/klanker";
 import type { NavEntry } from "../plugins/host";
-import { RibbonGlyph } from "../plugins/mounts";
-import type { WsBadge } from "../wsTree";
+import { RibbonGlyph } from "../plugins/ribbonGlyph";
+import type { WsBadge, WsSyncDiagnostic } from "../wsTree";
 import { SyncProgressPill, syncProgressActive } from "./WorkspaceSwitcherMenu";
 import { useContextMenu, type ContextMenuItem } from "./ui/ContextMenu";
 import { useI18n } from "../i18n";
@@ -47,6 +47,10 @@ export interface PrimaryRailProps {
   activeWs: WorkspaceRow | null;
   syncStatus?: SyncStatus | null;
   badgeOf: (ws: WorkspaceRow) => WsBadge;
+  wsHostsOf?: (wsId: string) => WorkspaceHosts | null | undefined;
+  syncDiagnosticOf?: (ws: WorkspaceRow) => WsSyncDiagnostic;
+  onOpenWorkspaceSection?: (wsId: string, section: "sharing" | "jobs") => void;
+  onRetryWorkspaceSync?: (wsId: string) => Promise<void>;
   onSwitchWorkspace: (ws: string) => void;
   onNewWorkspace: () => void;
   /** Open a workspace deck inside the overview. */
@@ -124,6 +128,10 @@ export function PrimaryRail({
   activeWs,
   syncStatus,
   badgeOf,
+  wsHostsOf,
+  syncDiagnosticOf,
+  onOpenWorkspaceSection,
+  onRetryWorkspaceSync,
   onSwitchWorkspace,
   onNewWorkspace,
   onOpenWorkspaceOverview,
@@ -316,6 +324,11 @@ export function PrimaryRail({
         activeWsId={activeWs?.id}
         sessionsByWorkspace={sessionsByWorkspace}
         badgeOf={badgeOf}
+        wsHostsOf={wsHostsOf}
+        syncStatus={syncStatus}
+        syncDiagnosticOf={syncDiagnosticOf}
+        onOpenWorkspaceSection={onOpenWorkspaceSection}
+        onRetryWorkspaceSync={onRetryWorkspaceSync}
         onSwitchWorkspace={onSwitchWorkspace}
         onExpandWorkspace={onExpandWorkspace}
         onSelectWorkspaceSession={onSelectWorkspaceSession}
