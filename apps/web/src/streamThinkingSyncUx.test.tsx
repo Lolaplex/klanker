@@ -288,30 +288,48 @@ describe("structured sync diagnostics, stale debounce, and interactive popover",
     ...over,
   });
 
-  it("debounces peers_offline and transient drops into amber stale and reserves hard red for actionable failures", () => {
+  it("treats peers_offline as calm synced, debounces transient drops into amber stale, and reserves hard red for actionable failures", () => {
     const nowSec = 1_800_000_000;
     const peersOfflineStatus: SyncStatus = {
       ok: true,
-      phase: "waiting",
+      phase: "synced",
       hub_connected: true,
-      synced_count: 0,
+      synced_count: 1,
       total_count: 1,
       workspaces: {
         "ws-alpha": {
-          state: "waiting",
+          state: "synced",
           reason_code: "peers_offline",
           last_ok_at: nowSec - 120,
-          retryable: true,
+          retryable: false,
           affected_devices: [{ device_id: "dev-mainpc", label: "mainpc", online: false, state: "offline" }],
         },
       },
     };
-    assert.equal(wsSyncBadge(sampleWs, hosts(), peersOfflineStatus).kind, "stale");
+    assert.equal(wsSyncBadge(sampleWs, hosts(), peersOfflineStatus).kind, "none");
     const diag = wsSyncDiagnostic(sampleWs, hosts(), peersOfflineStatus, nowSec);
-    assert.equal(diag.severity, "stale");
+    assert.equal(diag.severity, "ok");
     assert.equal(diag.reasonCode, "peers_offline");
-    assert.equal(diag.retryable, true);
+    assert.equal(diag.retryable, false);
     assert.equal(diag.affectedDevices.length, 1);
+
+    const transientStatus: SyncStatus = {
+      ok: true,
+      phase: "offline",
+      hub_connected: false,
+      synced_count: 0,
+      total_count: 1,
+      workspaces: {
+        "ws-alpha": {
+          state: "offline",
+          reason_code: "transient_network",
+          last_ok_at: nowSec - 30,
+          retryable: true,
+        },
+      },
+    };
+    assert.equal(wsSyncBadge(sampleWs, hosts(), transientStatus).kind, "stale");
+    assert.equal(wsSyncDiagnostic(sampleWs, hosts(), transientStatus, nowSec).severity, "stale");
 
     const authStatus: SyncStatus = {
       ok: true,

@@ -115,6 +115,7 @@ interface ChatConsoleProps {
   providersDisabled?: boolean;
   onRefreshProviders?: () => void;
   onOpenProviderSettings?: () => void;
+  onOpenVoiceSettings?: () => void;
   /** Label of the remote host whose turn paused for this approval —
    *  renders the remote banner variant inside the approval card. */
   remoteApprovalLabel?: string | null;
@@ -197,6 +198,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
   providersDisabled = false,
   onRefreshProviders,
   onOpenProviderSettings,
+  onOpenVoiceSettings,
   remoteApprovalLabel = null,
   sttConfigured = null,
   sttReason = null,
@@ -670,6 +672,7 @@ const ChatConsoleBase: React.FC<ChatConsoleProps> = ({
       onStar={onStar}
       onRefreshProviders={onRefreshProviders}
       onOpenProviderSettings={onOpenProviderSettings}
+      onOpenVoiceSettings={onOpenVoiceSettings}
       pickProvider={pick?.provider}
       executionOptions={executionOptions}
       onExecutionOptionsChange={onExecutionOptionsChange}

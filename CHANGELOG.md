@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Dedicated Voice & Speech settings tab (`Settings → Voice`) with separated Speech-to-Text (STT) provider, API key vault, Eureka URL, language, and Read Aloud (TTS) controls, deep-linked directly from the composer voice setup action.
 - One start page: a stack of cards for every workspace, with what waits for you, what runs and what is done. Only workspaces with something open have a stack; an × hides one, and a click on its name below brings it back. A tap opens the workspace there, with its goal, "later", chats and agents. The sidebar and the chat bar stay.
 - "Needs you" collects questions, approvals, failed and limited turns of all workspaces and devices in one place, with one number.
 - The chat on the start page works across workspaces: it lists and creates workspaces, starts chats in them and puts tasks into "later".
@@ -31,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+- Overview now hydrates instantly on first paint from persistent localStorage SWR cache and preloaded chunks instead of waiting on sequential boot waterfalls.
+- Hub hosts no longer flag offline/sleeping peers as sync errors or warning badges; only real inbound/receiving, hub connectivity, auth, or workspace collision failures surface sync errors.
+- Revoked, dismissed, and orphaned ghost devices are now pruned from workspace hosts, workspace device counts, host pickers, and sync status affected-device lists, and immediately purged from workspace `sync_hosts` on revoke or delete.
+- Tapping any button or control on mobile while the virtual keyboard is open (model switcher, host picker, mic, tabs, header, etc.) now triggers on the first tap without being swallowed by keyboard collapse.
 - Late stream aborts, timeouts, and errors no longer overwrite already-rendered partial output or markdown tables: partial replies stay intact with a non-destructive error banner and Retry action, and model thinking/reasoning persists across fast turns, reloads, and exports as collapsible blocks.
 - Orchestrator delegation in Overview now emits real-time `chat.routed` updates and releases the composer's blocking Stop lock as soon as a sub-chat or specialist starts, keeping the input interactive and delegated links immediately clickable.
 - Tapping Send on mobile while the virtual keyboard is open now submits reliably on the first tap without keyboard collapse swallowing the touch event.

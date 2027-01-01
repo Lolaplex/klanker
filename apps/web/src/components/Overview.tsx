@@ -582,7 +582,7 @@ export function Overview(props: OverviewProps) {
             ))}
           </div>
         ))}
-        {!stacks.length && props.loaded !== false ? (
+        {!stacks.length && (props.loaded !== false || Boolean(props.emptyFallback)) ? (
           <div className={props.emptyFallback ? "ov-nothing-canvas" : "ov-nothing"} data-testid="overview-nothing-open">
             {props.emptyFallback ?? t("Nothing open")}
           </div>

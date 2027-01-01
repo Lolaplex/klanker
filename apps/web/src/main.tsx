@@ -19,6 +19,9 @@ const QuickAskApp = React.lazy(() => import("./components/QuickAskApp").then((m)
 bootstrapTheme();
 bootstrapLanguage();
 bootstrapUiScale();
+if (typeof window !== "undefined") {
+  void import("./mobileKeyboardTap").then((m) => m.installMobileKeyboardTapGuard());
+}
 
 // Recover from stale lazy chunks after a deploy: reload once per 10s.
 window.addEventListener("vite:preloadError", () => {
