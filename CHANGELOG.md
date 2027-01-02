@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+- User-plane op-log sync now signs and verifies across owner-fleet hosts (including legacy `<uid>.ed25519` keys and spokes carrying only `device.ed25519`, backed by a host-only `fleet_key` directory) so workspace deletions, archives, and catalog changes converge cleanly from hub to spokes without copying private user keys.
+- Stale passive `ws:announce` frames for archived workspaces are now rejected on both hubs and spokes instead of recreating active workspace shells and looping repeated `.trash/` copies.
+- Delegation event watching now discovers workspaces dynamically (matching mission watching) and skips missing stores instead of repeatedly logging SQLite errors for deleted workspaces.
 - Overview now hydrates instantly on first paint from persistent localStorage SWR cache and preloaded chunks instead of waiting on sequential boot waterfalls.
 - Hub hosts no longer flag offline/sleeping peers as sync errors or warning badges; only real inbound/receiving, hub connectivity, auth, or workspace collision failures surface sync errors.
 - Revoked, dismissed, and orphaned ghost devices are now pruned from workspace hosts, workspace device counts, host pickers, and sync status affected-device lists, and immediately purged from workspace `sync_hosts` on revoke or delete.
