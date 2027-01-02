@@ -739,7 +739,7 @@ def hub_profile_payload(host=None, *, advertised_url: str = "", bind_host: str =
     from agents_workspace import Host
 
     from .hub_topology import detect_host_kind
-    from .ownership import _host_serves_inbound_hub, list_user_machines, owner_uid
+    from .ownership import _host_serves_inbound_hub, owner_uid, project_user_fleet
 
     host_obj = host or Host.from_env()
     hid = str(host_obj.host_id() or "")
@@ -752,17 +752,19 @@ def hub_profile_payload(host=None, *, advertised_url: str = "", bind_host: str =
     )
     is_hub = bool(_host_serves_inbound_hub(host_obj))
     has_server_hub = bool(is_hub and profile.get("is_server"))
-    try:
-        uid = owner_uid(host_obj, create=False)
-        if uid and not has_server_hub:
-            for row in list_user_machines(host_obj, uid, strict=False):
-                if str(row.get("status") or "active") == "active" \
-                        and (row.get("is_hub") or row.get("role") == "hub") \
-                        and str(row.get("host_kind") or "") == "server":
-                    has_server_hub = True
-                    break
-    except Exception:  # noqa: BLE001 - best-effort check
-        pass
+    uid = owner_uid(host_obj, create=False)
+    if uid and not has_server_hub:
+        # Fleet rows are machine inventory, not proof that this relay is an
+        # active inbound hub. A remote canonical server hub may inhibit a
+        # local flip; folded reset spellings and the local machine never do.
+        for row in project_user_fleet(host_obj, uid, strict=True).get("execution_targets") or []:
+            if str(row.get("host_id") or "") == hid or row.get("execution_alias_of"):
+                continue
+            if str(row.get("status") or "active") == "active" \
+                    and (row.get("is_hub") or row.get("role") == "hub") \
+                    and str(row.get("host_kind") or "") == "server":
+                has_server_hub = True
+                break
     return {
         "ok": True,
         "host_id": hid,
@@ -1172,7 +1174,7 @@ def session_host_switch(ws_id: str, session_id: str, new_host: str,
         if checkout is not None and res.get("checkpoint") \
                 and not res["checkpoint"].get("unpushed"):
             remove_worktree(checkout, session_id)
-        return {"session": session_id, "host": new_host,
+        return {"session": session_id, "host": res.get("host", new_host),
                 "checkpoint": res.get("checkpoint")}
     finally:
         if conn is not None:
@@ -3948,7 +3950,7 @@ def _machine_online(machine: dict) -> bool:
     """Best-effort live edge state for one canonical machine row."""
     if machine.get("is_self"):
         return True
-    credentials = {str(d) for d in (machine.get("credential_ids") or []) if d}
+    credentials = {str(d) for d in (machine.get("eligible_channel_ids") or []) if d}
     try:
         from agents_relay import channel as _ch
 
@@ -3975,18 +3977,26 @@ def _machine_online(machine: dict) -> bool:
 
 
 def _canonical_machine_rows(host, uid: str, *, strict: bool = True) -> list[dict]:
-    """Deduplicated canonical machine rows in the stable devices API shape."""
-    from .ownership import list_user_machines, read_device_sync
+    """Deduplicated canonical execution-machine rows in the devices API shape.
+
+    ``credential_ids``/``binding_ids`` are historical machine evidence only;
+    transport selection and liveness use ``eligible_channel_ids``. Reset hub
+    spellings stay in typed ``host_id_aliases`` and are never credentials.
+    """
+    from .fleet import _dismissed
+    from .ownership import project_user_fleet, read_device_sync
 
     cfg = read_device_sync(host).get("devices", {})
     own_host = str(host.host_id() or "")
     rows = []
-    for machine in list_user_machines(host, uid, strict=strict):
-        if machine.get("dismissed"):
+    machines = list(project_user_fleet(host, uid, strict=strict).get("machines") or [])
+    for machine in machines:
+        if _dismissed(machine) or machine.get("execution_alias_of"):
             continue
         host_id = str(machine.get("host_id") or "")
-        credentials = [str(d) for d in (machine.get("credential_ids") or []) if str(d)]
-        device_id = credentials[0] if credentials else host_id
+        credentials = [str(d) for d in (machine.get("binding_ids") or machine.get("credential_ids") or []) if str(d)]
+        eligible = [str(d) for d in (machine.get("eligible_channel_ids") or []) if str(d)]
+        device_id = eligible[0] if eligible else (credentials[0] if credentials else host_id)
         display = str(machine.get("display_name") or host_id or device_id)
         local_cfg = {}
         for key in [host_id, *credentials]:
@@ -4022,6 +4032,9 @@ def _canonical_machine_rows(host, uid: str, *, strict: bool = True) -> list[dict
             "os": str(machine.get("os") or ""),
             "pubkey": str(machine.get("pubkey") or ""),
             "credential_ids": credentials,
+            "binding_ids": list(credentials),
+            "host_id_aliases": sorted(str(item) for item in (machine.get("host_id_aliases") or []) if str(item)),
+            "eligible_channel_ids": list(eligible),
             "capabilities": machine.get("capabilities") if isinstance(machine.get("capabilities"), (list, dict)) else [],
             "status": str(machine.get("status") or "active"),
             "sync_mode": str(local_cfg.get("sync_mode") or machine.get("sync_mode") or "full"),
@@ -4077,7 +4090,10 @@ def _canonical_device_row(host, uid: str, target: str) -> dict | None:
         return None
     for row in _canonical_machine_rows(host, uid, strict=False):
         if target in (row.get("host_id"), row.get("device_id")) \
-                or target in (row.get("credential_ids") or []):
+                or target in (row.get("credential_ids") or []) \
+                or target in (row.get("binding_ids") or []) \
+                or target in (row.get("host_id_aliases") or []) \
+                or target in (row.get("eligible_channel_ids") or []):
             return row
     return None
 
@@ -4092,10 +4108,11 @@ def _device_identity_ids(target: str, *rows: dict) -> set[str]:
             value = str(row.get(key) or "").strip()
             if value:
                 ids.add(value)
-        for cid in (row.get("credential_ids") or []):
-            cid = str(cid or "").strip()
-            if cid:
-                ids.add(cid)
+        for key in ("credential_ids", "binding_ids", "host_id_aliases", "eligible_channel_ids"):
+            for cid in (row.get(key) or []):
+                cid = str(cid or "").strip()
+                if cid:
+                    ids.add(cid)
     return ids
 
 
@@ -4216,31 +4233,46 @@ _RAW_HOST_LABEL_RE = re.compile(r"^(?:dev-|host_)?[0-9a-f]{8,}$", re.IGNORECASE)
 
 
 def _owner_device_liveness(host) -> dict[str, bool] | None:
-    """Every known owner-fleet id (credential and host id) -> active?
+    """Every classified owner-fleet credential/host spelling -> active?
 
-    Same effective rows the ACL compiler reads, so a freshly paired machine is
-    active immediately and a revoked one never is. ``None`` means there is no
-    owner or the directory is unreadable: liveness is unknown, not negative.
+    Liveness is machine/credential projection state, not authority. Canonical
+    host ids and typed reset aliases follow their machine; credential aliases
+    follow only their own credential row, so a live sibling never resurrects a
+    revoked or historical credential. ``None`` means there is no owner or the
+    projection is unreadable: liveness is unknown, not negative.
     """
-    from .ownership import owner_uid, read_user_devices_with_machines
+    from .fleet import _machine_active
+    from .ownership import owner_uid, project_user_fleet
 
     try:
         uid = owner_uid(host, create=False)
         if not uid:
             return None
-        rows = read_user_devices_with_machines(host, uid, strict=True)
+        projection = project_user_fleet(host, uid, strict=True)
     except Exception as exc:  # noqa: BLE001 - never hide hosts on missing evidence
         log.warning("host liveness unavailable: %s", exc)
         return None
     out: dict[str, bool] = {}
+
+    def mark(key, active: bool) -> None:
+        key = str(key or "").strip()
+        if key:
+            out[key] = out.get(key, False) or bool(active)
+
+    rows = list(projection.get("channel_credentials") or []) \
+        + list(projection.get("historical_credentials") or [])
     for row in rows:
         active = str(row.get("status") or "active") == "active" \
+            and bool(row.get("eligible")) and bool(row.get("channel_eligible")) \
             and not row.get("dismissed")
-        for key in (row.get("device_id"), row.get("host_id")):
-            key = str(key or "").strip()
-            if key:
-                # One active credential keeps a re-paired machine alive.
-                out[key] = out.get(key, False) or active
+        mark(row.get("device_id"), active)
+    for machine in projection.get("machines") or []:
+        if machine.get("execution_alias_of"):
+            continue
+        active = _machine_active(machine)
+        mark(machine.get("host_id"), active)
+        for alias in machine.get("host_id_aliases") or []:
+            mark(alias, active)
     return out
 
 
@@ -4261,6 +4293,7 @@ def _mark_stale_hosts(payload: dict, liveness: dict[str, bool] | None) -> dict:
         row = dict(raw)
         row.pop("stale", None)
         ids = [str(row.get(key) or "").strip() for key in ("device_id", "host_id")]
+        ids.extend(str(item or "").strip() for item in (row.get("aliases") or []))
         ids = [value for value in ids if value]
         known = [liveness[value] for value in ids if value in liveness]
         label = str(row.get("label") or "").strip()
@@ -5250,11 +5283,21 @@ def _dispatch(h: Any, method: str) -> bool:
                         if isinstance(row, dict)
                     ]
                 if isinstance(payload, dict) and isinstance(payload.get("hosts_by_workspace"), dict):
+                    from .ownership import project_workspace_host_payload
+
                     liveness = _owner_device_liveness(host_obj)
-                    payload = {**payload, "hosts_by_workspace": {
-                        ws_id: _mark_stale_hosts(ws_hosts, liveness)
-                        for ws_id, ws_hosts in payload["hosts_by_workspace"].items()
-                    }}
+                    hosts_by_workspace = {}
+                    for ws_id, ws_hosts in payload["hosts_by_workspace"].items():
+                        ws_obj = host_obj.workspace(str(ws_id))
+                        projected = project_workspace_host_payload(
+                            host_obj,
+                            {"workspace": str(ws_id), "hosts": list(ws_hosts or [])},
+                            ws=ws_obj,
+                        )
+                        marked = _mark_stale_hosts(
+                            {"hosts": list(projected.get("hosts") or [])}, liveness)
+                        hosts_by_workspace[str(ws_id)] = list(marked.get("hosts") or [])
+                    payload = {**payload, "hosts_by_workspace": hosts_by_workspace}
                 return status_code, payload
 
             status_code, payload = adapter.relay_read_cache.get_or_load(
@@ -5296,8 +5339,11 @@ def _dispatch(h: Any, method: str) -> bool:
             fn = getattr(h.server, "spoke_hosts_fn", None) or adapter.spoke_hosts_fn
             payload = adapter._ws_hosts_payload(ws, ctx, spoke_hosts_fn=fn)
             if isinstance(payload, dict):
+                from .ownership import project_workspace_host_payload
+
                 payload = dict(payload)
                 host_obj = Host.from_env()
+                payload = project_workspace_host_payload(host_obj, payload, ws=ws)
                 payload["sync_state"] = _workspace_live_sync_state(
                     ws_ref, str(getattr(ws, "sync_policy", "local") or "local"))
                 payload = _mark_stale_hosts(payload, _owner_device_liveness(host_obj))

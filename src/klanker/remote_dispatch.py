@@ -368,16 +368,504 @@ def _execution_policy(ws_id: str) -> dict:
     return pol
 
 
-def _fleet_route(host_id: str) -> str:
-    """Routable id of one of the owner's machines, "" when it is not one.
+# A persisted binding that proves nothing routable must still fail loud as a
+# remote binding.  Returning "" would be interpreted as unbound/local by both
+# the legacy wire dispatcher and the abi kernel, so strict resolution uses an
+# impossible route id and refuses it before any transport lookup.
+_BLOCKED_ROUTE = "blocked-unresolved-historic-host"
 
-    A machine is named by its ``host_id`` in projected messages and by a
-    channel ``device_id`` in bindings, and a re-pairing replaces the latter.
-    The connected credential wins, then an active one.
+# None is a valid explicit "no owner fleet context" reuse value; the
+# sentinel preserves that distinction for hot paths which already probed.
+_FLEET_CONTEXT_UNSET = object()
+
+
+def _owner_fleet_context():
+    """``(host, uid, projection)`` when owner fleet evidence exists locally."""
+    try:
+        from agents_workspace import Host
+
+        from .ownership import owner_uid, project_user_fleet
+
+        host = Host.from_env()
+        uid = owner_uid(host, create=False)
+        if not uid:
+            return None
+        try:
+            projection = project_user_fleet(host, uid, strict=True)
+        except Exception:  # noqa: BLE001 - present-but-unreadable proof closes
+            projection = {"projection_error": True}
+    except Exception:  # noqa: BLE001 - no owner plane keeps legacy compatibility
+        return None
+    if projection.get("projection_error"):
+        return host, uid, projection
+    if any(projection.get(key) for key in (
+            "machines", "channel_credentials", "historical_credentials",
+            "bindings")):
+        return host, uid, projection
+    return None
+
+
+def _active_fleet_machines(projection: dict) -> list[dict]:
+    return [
+        dict(row or {}) for row in (projection.get("machines") or [])
+        if str((row or {}).get("status") or "active") == "active"
+        and not (row or {}).get("dismissed")
+        and not str((row or {}).get("dismissed_at") or "")
+        and not str((row or {}).get("revoked_at") or "")
+        and str((row or {}).get("host_id") or "")
+    ]
+
+
+def fleet_positive_channel_ids(projection: dict) -> set[str]:
+    """Active eligible channel credentials in one fleet projection.
+
+    Machine bindings and execution aliases explain history only; this is the
+    one positive transport set shared by routing, sync ACLs and schedules.
     """
-    host_id = str(host_id or "").strip()
-    if not host_id or host_id in _own_device_ids():
-        return host_id
+    return {
+        str(row.get("device_id") or "")
+        for row in (projection.get("channel_credentials") or [])
+        if str(row.get("device_id") or "")
+        and str(row.get("status") or "active") == "active"
+        and not str(row.get("revoked_at") or "")
+        and not row.get("dismissed")
+        and not str(row.get("dismissed_at") or "")
+        and bool(row.get("eligible"))
+        and bool(row.get("channel_eligible"))
+    }
+
+
+def fleet_transport_negative_ids(projection: dict) -> set[str]:
+    """Spellings typed evidence forbids as user-plane transport authority."""
+    negative = set()
+    alias_proven = {
+        str(row.get("device_id") or "")
+        for row in (projection.get("historical_credentials") or [])
+        if str(row.get("device_id") or "")
+    }
+    for row in projection.get("bindings") or []:
+        if (row or {}).get("host_ids"):
+            alias_proven.add(str((row or {}).get("credential_id") or ""))
+    for item, reason in (projection.get("blocked") or {}).items():
+        item = str(item or "")
+        if not item:
+            continue
+        # With transport fallback disabled a pre-cutover inbound credential can
+        # look structurally alias-only even though user.json remains its closed
+        # compatibility authority.  Typed historical/machine bindings are still
+        # negative transport evidence; only this unclassified compatibility
+        # shape is left to the legacy ACL path.
+        if str(reason or "") == "alias-only-binding" and item not in alias_proven:
+            continue
+        negative.add(item)
+    positive = fleet_positive_channel_ids(projection)
+    for row in projection.get("machines") or []:
+        host_id = str((row or {}).get("host_id") or "")
+        legacy_channel_machine = bool((row or {}).get("legacy_channel_machine")) \
+            or str((row or {}).get("device_id") or "") == host_id
+        if host_id and not (legacy_channel_machine and host_id in positive):
+            negative.add(host_id)
+        for alias in (row or {}).get("host_id_aliases") or ():
+            alias = str(alias or "")
+            # A spelling that is itself a positive channel credential is not
+            # merely an alias.  Contradictory blocked evidence above remains
+            # negative; this only avoids classing proven compatibility channel
+            # machines as bare host-id spellings.
+            if alias and alias not in positive:
+                negative.add(alias)
+    rows = list(projection.get("channel_credentials") or []) \
+        + list(projection.get("historical_credentials") or [])
+    for row in rows:
+        device_id = str((row or {}).get("device_id") or "")
+        if device_id and device_id not in positive:
+            negative.add(device_id)
+    return negative
+
+
+def _fleet_hard_closed_reason(projection: dict, spelling: str) -> str:
+    """Evidence classes that close the exact spelling even for local execution."""
+    spelling = str(spelling or "")
+    reason = str((projection.get("blocked") or {}).get(spelling) or "")
+    if reason in ("revoked", "ambiguous-machine-binding"):
+        return reason
+    for machine in projection.get("machines") or []:
+        if spelling and spelling == str((machine or {}).get("host_id") or ""):
+            if str((machine or {}).get("status") or "active") == "revoked" \
+                    or str((machine or {}).get("revoked_at") or "") \
+                    or (machine or {}).get("dismissed") \
+                    or str((machine or {}).get("dismissed_at") or ""):
+                return "revoked"
+        revoked = {
+            str(item or "")
+            for item in (machine or {}).get("revoked_credential_ids") or ()
+            if str(item or "")
+        }
+        if spelling in revoked:
+            return "revoked"
+    return ""
+
+
+def _trusted_self_reset_aliases(rows: list[dict], canonical: dict[str, dict]) -> set[str]:
+    """Unambiguous scoped proofs for reset spellings of the local self machine.
+
+    A same-DID/server-shaped active hub row is only corroborating shape, not
+    proof.  The projection currently infers such rows into
+    ``execution_alias_of``/``host_id_aliases`` for presentation, so execution
+    routing must distinguish that inference from scoped evidence:
+
+    * an explicit owner-plane hub-transfer request naming the reset id as
+      ``from_host_id`` for the current self machine, or
+    * a typed ``host_id_aliases`` spelling with no separate active machine
+      row (the future folded/explicit alias shape).
+    """
+    machine_host_ids = {str(row.get("host_id") or "") for row in rows if str(row.get("host_id") or "")}
+    trusted: set[str] = set()
+    for machine in canonical.values():
+        if not machine.get("is_self"):
+            continue
+        self_host = str(machine.get("host_id") or "")
+        transfer = machine.get("hub_transfer")
+        if isinstance(transfer, dict):
+            from_host = str(transfer.get("from_host_id") or "").strip()
+            target_host = str(transfer.get("target_host_id") or "").strip()
+            if from_host and (not target_host or target_host == self_host):
+                trusted.add(from_host)
+        for alias in machine.get("host_id_aliases") or ():
+            alias = str(alias or "").strip()
+            # An alias that still exists as its own active machine row is the
+            # projection's DID+server inference, not independent typed proof.
+            if alias and alias not in machine_host_ids:
+                trusted.add(alias)
+    return trusted
+
+
+def _fleet_claim_index(projection: dict) -> tuple[dict[str, set[str]], dict[str, dict], dict[str, str]]:
+    """Map every typed execution spelling to canonical active machine ids.
+
+    ``credential_ids`` and ``host_id_aliases`` are evidence for resolving a
+    historic spelling; they are never channel authority.  A spelling claimed
+    by two active machines is ambiguous and therefore closed.
+    """
+    rows = _active_fleet_machines(projection)
+    canonical: dict[str, dict] = {}
+    for row in rows:
+        host_id = str(row.get("host_id") or "")
+        if not row.get("execution_alias_of"):
+            canonical[host_id] = row
+
+    claims: dict[str, set[str]] = {}
+
+    def claim(alias, target: str) -> None:
+        alias = str(alias or "").strip()
+        if alias and target in canonical:
+            claims.setdefault(alias, set()).add(target)
+
+    trusted_resets = _trusted_self_reset_aliases(rows, canonical)
+    untrusted_inferred_resets = {
+        str(row.get("host_id") or ""): str(row.get("execution_alias_of") or "")
+        for row in rows
+        if str(row.get("host_id") or "")
+        and str(row.get("execution_alias_of") or "")
+        and str(row.get("execution_alias_of") or "") != str(row.get("host_id") or "")
+        and (canonical.get(str(row.get("execution_alias_of") or "")) or {}).get("is_self")
+        and str(row.get("host_id") or "") not in trusted_resets
+    }
+
+    for row in rows:
+        host_id = str(row.get("host_id") or "")
+        target = str(row.get("execution_alias_of") or host_id)
+        if host_id not in untrusted_inferred_resets:
+            claim(host_id, target)
+        if host_id == target:
+            for alias in row.get("host_id_aliases") or ():
+                if str(alias or "") not in untrusted_inferred_resets:
+                    claim(alias, target)
+        for credential_id in row.get("credential_ids") or ():
+            claim(credential_id, target)
+    for row in projection.get("channel_credentials") or ():
+        target = str((row or {}).get("host_id") or "")
+        device_id = str((row or {}).get("device_id") or "")
+        if (target not in canonical and device_id
+                and str((row or {}).get("status") or "active") == "active"
+                and (row or {}).get("eligible")):
+            # A first-class legacy credential with no canonical machine row
+            # is the one-credential-one-machine compatibility shape.  It is
+            # still a current channel row, never evidence for any alias.
+            target = target or device_id
+            canonical.setdefault(target, {
+                "host_id": target,
+                "device_id": device_id,
+                "status": "active",
+                "legacy_channel_machine": True,
+            })
+        claim(device_id, target)
+    for row in projection.get("historical_credentials") or ():
+        target = str((row or {}).get("host_id") or "")
+        claim((row or {}).get("device_id"), target)
+        for alias in (row or {}).get("host_ids") or ():
+            claim(alias, target)
+    return claims, canonical, untrusted_inferred_resets
+
+
+def _fleet_classified_spellings(projection: dict) -> set[str]:
+    """Every spelling the owner projection has typed evidence about.
+
+    This set is negative only when no active canonical claim exists: it keeps
+    revoked/inactive-machine credentials and unresolvable historical bindings
+    out of the mixed-version unknown-device passthrough.  When an active
+    machine does claim the same spelling, the normal claim resolver above it
+    decides (including ambiguity), so aliases can still resolve to their
+    proven canonical machine.
+    """
+    out: set[str] = set()
+
+    def add(value) -> None:
+        value = str(value or "").strip()
+        if value:
+            out.add(value)
+
+    for row in projection.get("machines") or []:
+        add((row or {}).get("host_id"))
+        for key in ("credential_ids", "binding_ids", "host_id_aliases"):
+            for item in (row or {}).get(key) or ():
+                add(item)
+    rows = list(projection.get("channel_credentials") or [])         + list(projection.get("historical_credentials") or [])
+    for row in rows:
+        add((row or {}).get("device_id"))
+        for item in (row or {}).get("host_ids") or ():
+            add(item)
+    for row in projection.get("bindings") or []:
+        add((row or {}).get("credential_id"))
+    return out
+
+
+def _workspace_admitted_channels(host, ws_id: str) -> frozenset[str] | None:
+    """Effective channel set for one workspace; None when not requested."""
+    if not str(ws_id or "").strip():
+        return None
+    ws = _ws_obj(ws_id)
+    if ws is None:
+        return frozenset()
+    try:
+        syncable = getattr(ws, "is_syncable", None)
+        if callable(syncable) and not syncable():
+            return frozenset()
+    except Exception:  # noqa: BLE001 - unknown policy is closed
+        return frozenset()
+    try:
+        from .ownership import compile_workspace_devices
+
+        return frozenset(compile_workspace_devices(host, ws, strict=False))
+    except Exception:  # noqa: BLE001 - compile uncertainty is denial
+        return frozenset()
+
+
+def _eligible_machine_channels(projection: dict, machine_host: str) -> list[dict]:
+    rows = []
+    for row in projection.get("channel_credentials") or ():
+        row_host = str((row or {}).get("host_id") or "")
+        device_id = str((row or {}).get("device_id") or "")
+        legacy_singleton = not row_host and device_id == machine_host
+        if row_host != machine_host and not legacy_singleton:
+            continue
+        if str((row or {}).get("status") or "active") != "active":
+            continue
+        if not (row or {}).get("eligible") or not (row or {}).get("channel_eligible"):
+            continue
+        if device_id:
+            rows.append(dict(row))
+    return sorted(rows, key=lambda row: str(row.get("device_id") or ""))
+
+
+def _choose_channel(rows: list[dict], requested: str, machine: dict) -> str:
+    ids = [str(row.get("device_id") or "") for row in rows]
+    connected = _connected_channel_devices()
+    connected_ids = [device_id for device_id in ids
+                     if connected is not None and device_id in connected]
+    if len(connected_ids) == 1:
+        return connected_ids[0]
+    machine_current = str(machine.get("device_id") or "")
+    for positive in (requested, machine_current):
+        if positive in connected_ids:
+            return positive
+    if len(connected_ids) > 1:
+        return ""
+    if requested in ids:
+        return requested
+    if machine_current in ids:
+        return machine_current
+    # Several unrevoked channel credentials are independent transport proof,
+    # but none of them is evidence that it is *the* spelling a historic
+    # binding meant.  Without connected/exact/current positive proof the
+    # route closes instead of guessing the first row.
+    return ids[0] if len(ids) == 1 else ""
+
+
+def _claimed_in_foreign_user_plane(host, owner_uid: str, spelling: str) -> bool:
+    """Typed non-owner-plane claim for one spelling.
+
+    A foreign user's machine/credential row is negative evidence for owner
+    execution routing.  It never merges identity (DID is deliberately not
+    inspected here); it only prevents the mixed-version exact-device fallback
+    from treating a re-claimed spelling as an unowned opaque route.
+    """
+    spelling = str(spelling or "").strip()
+    if not spelling:
+        return False
+    try:
+        from .ownership import read_user_devices, read_user_machines
+
+        for user in host.list_users():
+            uid = str(getattr(user, "id", "") or "")
+            if not uid or uid == owner_uid:
+                continue
+            try:
+                # Snapshot-backed raw control rows are sufficient for a claim
+                # conflict; compiling every foreign fleet on an unknown-route
+                # hot path would redo transport evidence work without adding
+                # authority (foreign positive proof never authorizes anyway).
+                machines = read_user_machines(host, uid, strict=True)
+                devices = read_user_devices(host, uid, strict=True)
+            except Exception:  # noqa: BLE001 - uncertain foreign plane closes it
+                return True
+            for row in machines:
+                ids = {str((row or {}).get("host_id") or "")}
+                ids.update(str(item or "") for item in (row or {}).get("credential_ids") or ())
+                ids.update(str(item or "") for item in (row or {}).get("host_id_aliases") or ())
+                if spelling in ids - {""}:
+                    return True
+            if any(str((row or {}).get("device_id") or "") == spelling for row in devices):
+                return True
+    except Exception:  # noqa: BLE001 - user-plane read uncertainty is a claim conflict
+        return True
+    return False
+
+
+def _workspace_scoped_execution_spelling(spelling: str, ws_id: str) -> bool:
+    """Exact durable execution use of one spelling inside one workspace.
+
+    A reset-shaped row is not self merely because DID and server kind match.
+    The missing proof must be scoped: this workspace explicitly pinned the
+    same spelling as execution owner/default, or a current durable session
+    binding uses it.  Message metadata and bare member rows are not proof.
+    """
+    spelling = str(spelling or "").strip()
+    ws_id = str(ws_id or "").strip()
+    if not spelling or not ws_id:
+        return False
+    ws = _ws_obj(ws_id)
+    if ws is None:
+        return False
+    owner = str((getattr(ws, "execution", None) or {}).get("owner") or "").strip()
+    default = str(getattr(ws, "default_host", "") or "").strip()
+    if spelling in (owner, default):
+        return True
+    try:
+        store = Path(ws.dir) / "store.db"
+        if not store.is_file():
+            return False
+        from agents_store.db import connect
+
+        conn = connect(store, check_same_thread=False)
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM v_current WHERE a = 'session:host' AND v = ? LIMIT 1",
+                (spelling,),
+            ).fetchone()
+            return bool(row)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - missing/unreadable scope is no proof
+        return False
+
+
+def _fleet_context_parts(context):
+    """Split ``(host, uid, projection[, shared-cache])`` route contexts."""
+    if isinstance(context, tuple) and len(context) >= 4:
+        return context[0], context[1], context[2], context[3]
+    host, uid, projection = context
+    return host, uid, projection, None
+
+
+def _strict_fleet_route_info(host_id: str, ws_id: str, context, *, last_message=False) -> dict:
+    host, uid, projection, route_cache = _fleet_context_parts(context)
+    if projection.get("projection_error"):
+        return {"target": "", "channel": "", "strict": True,
+                "reason": "fleet-projection-error"}
+    hard_reason = _fleet_hard_closed_reason(projection, host_id)
+    if hard_reason:
+        return {"target": "", "channel": "", "strict": True,
+                "reason": hard_reason}
+    claims, canonical, reset_candidates = _fleet_claim_index(projection)
+    targets = set(claims.get(host_id) or set())
+    if not targets and host_id in reset_candidates \
+            and (last_message or _workspace_scoped_execution_spelling(host_id, ws_id)):
+        targets = {reset_candidates[host_id]}
+    if not targets:
+        # Host execution ids are never transport credentials.  An unknown
+        # host-id spelling therefore closes strictly instead of becoming a
+        # DID/local guess.  Opaque exact device spellings remain the
+        # mixed-version remote-binding compatibility path; every spelling the
+        # owner projection can classify (alias-only, revoked, ambiguous or
+        # unauthorized sibling) is already closed above/below.
+        if (host_id.startswith("host")
+                or host_id in _fleet_classified_spellings(projection)
+                or _claimed_in_foreign_user_plane(host, uid, host_id)):
+            return {"target": "", "channel": "", "strict": True,
+                    "reason": "unknown-fleet-identity"}
+        return {"target": host_id, "channel": host_id, "strict": False,
+                "legacy": True, "reason": "unknown-exact-device"}
+    if len(targets) != 1:
+        return {"target": "", "channel": "", "strict": True,
+                "reason": "ambiguous-machine-binding"}
+    machine_host = sorted(targets)[0]
+    machine = canonical.get(machine_host) or {}
+    channels = _eligible_machine_channels(projection, machine_host)
+    cache_key = str(ws_id or "")
+    if isinstance(route_cache, dict) and cache_key in route_cache:
+        admitted = route_cache[cache_key]
+    else:
+        admitted = _workspace_admitted_channels(host, ws_id)
+        if isinstance(route_cache, dict):
+            route_cache[cache_key] = admitted
+    unfiltered = len(channels)
+    if admitted is not None:
+        channels = [row for row in channels
+                    if str(row.get("device_id") or "") in admitted]
+    chosen = _choose_channel(channels, host_id, machine) if channels else ""
+    if machine.get("is_self"):
+        # The canonical physical self machine is local execution regardless
+        # of whether it also has eligible network credentials.  Those
+        # credentials remain useful as sync/membership channels, but choosing
+        # one as the execution target would proxy the host back to itself (or
+        # go offline when the credential is inbound-only).  Exact revoked or
+        # ambiguous credential spellings have already been hard-closed above.
+        return {"target": machine_host, "channel": chosen, "machine": machine_host,
+                "strict": True, "reason": ""}
+    # A spoke reaches its own hub directly. The link credential belongs
+    # to the spoke, not the hub; returning it would route back to self.
+    if machine.get("role") == "hub" and admitted is not None:
+        from .ownership import _owner_link_rows
+
+        link = _owner_link_rows(host).get(machine_host) or {}
+        local_id = str(link.get("device_id") or "")
+        if (local_id and not link.get("revoked") and local_id in admitted
+                and local_id in fleet_positive_channel_ids(projection)):
+            return {"target": machine_host, "channel": "", "machine": machine_host,
+                    "strict": True, "reason": ""}
+    if not channels:
+        reason = "workspace-not-admitted" if unfiltered else "no-eligible-channel"
+        return {"target": "", "channel": "", "machine": machine_host,
+                "strict": True, "reason": reason}
+    if not chosen:
+        return {"target": "", "channel": "", "machine": machine_host,
+                "strict": True, "reason": "no-current-channel"}
+    return {"target": chosen, "channel": chosen, "machine": machine_host,
+            "strict": True, "reason": ""}
+
+
+def _legacy_fleet_route(host_id: str) -> str:
+    """One-release compatibility route when no uid fleet evidence exists."""
     try:
         from agents_workspace import Host
 
@@ -406,10 +894,159 @@ def _fleet_route(host_id: str) -> str:
                     next((i for i in ids if i in active),
                          str(row.get("device_id") or ids[-1])))
     except Exception:  # noqa: BLE001 - unreadable is not "unknown"
-        # The id itself is not reachable, so the prompt is refused with
-        # host_offline instead of running here unnoticed.
-        log.warning("fleet route lookup failed for %s", host_id, exc_info=True)
+        log.warning("legacy fleet route lookup failed for %s", host_id, exc_info=True)
         return host_id
+
+
+def _fleet_route_info(host_id: str, ws_id: str = "", _context=_FLEET_CONTEXT_UNSET,
+                      *, last_message=False) -> dict:
+    """Resolve one historical execution spelling without mutating it.
+
+    With sync-v2 fleet evidence the result is strict: only a canonical
+    machine's eligible, workspace-admitted current channel is routable; typed
+    self host aliases may resolve to local self, and everything else closes.
+    Without that evidence the pre-migration owner-directory behavior remains
+    so mixed-version tests and fleets do not lose their existing bindings.
+    """
+    host_id = str(host_id or "").strip()
+    if not host_id:
+        return {"target": "", "channel": "", "strict": False, "reason": "empty"}
+    own_ids = _own_device_ids()
+    context = _owner_fleet_context() if _context is _FLEET_CONTEXT_UNSET else _context
+    if context is not None:
+        # Channel credentials, bindings, and machines are all typed evidence.
+        # In particular a revoked first-class credential must stay classified
+        # even when it has no machine row and therefore synthesizes no active
+        # compatibility machine.  Exact local spellings are validated through
+        # the same projection first: revocation/ambiguity is stronger than the
+        # fact that a stale hubs.json row still carries the id locally.
+        info = _strict_fleet_route_info(host_id, ws_id, context, last_message=last_message)
+        info["fleet"] = True
+        if str(info.get("reason") or "") == "unknown-exact-device":
+            if host_id in own_ids:
+                # A stale local hubs.json spelling is negative operational
+                # evidence once fleet projection exists: it is exactly the
+                # unsafe standalone-local fallback this strict mode removes.
+                # Fail closed until owner-link/machine evidence replicates
+                # into the projection as positive authority.
+                return {"target": "", "channel": "", "strict": True,
+                        "fleet": True, "reason": "unproven-local-identity"}
+            # Owner-machine directories from the rolling pre-projection release
+            # can still explain a spelling the new projection has not replicated
+            # yet.  Use that positive compatibility proof when present; the
+            # opaque passthrough below remains only for truly unknown devices.
+            legacy = _legacy_fleet_route(host_id)
+            if legacy and legacy != host_id:
+                return {"target": legacy, "channel": legacy, "strict": False,
+                        "legacy": True, "fleet": True, "reason": "legacy-owner-machine"}
+        return info
+    if host_id in own_ids:
+        return {"target": host_id, "channel": host_id, "strict": False,
+                "reason": "own"}
+    # First-class legacy user_device rows may exist before any canonical
+    # user_machine row.  They are still routed through the one-release
+    # machine-directory compatibility reader; once typed machines exist the
+    # strict projection above is authoritative.
+    legacy = _legacy_fleet_route(host_id)
+    return {"target": legacy, "channel": legacy, "strict": False,
+            "legacy": True, "reason": "" if legacy else "unknown-legacy-identity"}
+
+
+def _route_or_blocked(host_id: str, ws_id: str = "") -> str:
+    info = _fleet_route_info(host_id, ws_id=ws_id)
+    if str(info.get("target") or ""):
+        return str(info.get("target") or "")
+    if info.get("strict"):
+        return _BLOCKED_ROUTE
+    # Pre-control-plane fleets have no authorization model richer than the
+    # binding itself; keep the opaque remote spelling so it fails offline
+    # rather than silently executing locally.
+    return str(host_id or "").strip()
+
+
+def _object_host_id(host_obj) -> str:
+    if host_obj is None:
+        return ""
+    try:
+        value = getattr(host_obj, "host_id", "")
+        return str(value() if callable(value) else value or "")
+    except Exception:  # noqa: BLE001 - no usable local host proof
+        return ""
+
+
+def execution_spelling_is_local(host_id: str, ws_id: str = "", *, host_obj=None, _context=_FLEET_CONTEXT_UNSET) -> bool:
+    """Whether one execution spelling proves THIS machine as executor.
+
+    This is the schedule-side counterpart of route resolution: historic
+    credentials may identify the local canonical machine, but revoked,
+    ambiguous, unproven reset and foreign spellings never fall back to local
+    execution merely because a stale local id string matches.
+    """
+    host_id = str(host_id or "").strip()
+    if not host_id:
+        return False
+    try:
+        info = _fleet_route_info(host_id, ws_id=ws_id, _context=_context)
+    except Exception:  # noqa: BLE001 - execution authority uncertainty closes
+        return False
+    own = _own_device_ids()
+    own_host = _object_host_id(host_obj)
+    if own_host:
+        own.add(own_host)
+    if not info.get("strict"):
+        if info.get("fleet"):
+            # Once typed fleet evidence exists, a stale local hubs.json row or
+            # an unreplicated compatibility spelling is not execution proof.
+            # Positive authority must come through the strict projection path;
+            # legacy non-strict identity remains remote/offline, never local.
+            return False
+        target = str(info.get("target") or "") or host_id
+        return target in own or host_id in own
+    if not str(info.get("target") or ""):
+        return False
+    machine = str(info.get("machine") or "")
+    if machine:
+        local_machine = own_host
+        if not local_machine and host_obj is None:
+            try:
+                from agents_workspace import Host
+
+                local_machine = str(Host.from_env().host_id() or "")
+            except Exception:  # noqa: BLE001
+                local_machine = ""
+        if machine == local_machine:
+            return True
+    target = str(info.get("target") or "")
+    return bool(target and target in own)
+
+
+def fleet_channel_for_identity(host_id: str, ws_id: str = "", *, _context=_FLEET_CONTEXT_UNSET) -> str:
+    """Current channel credential for an owner-fleet spelling, or "".
+
+    Sync ACL code uses this narrower helper: execution self fallback may be a
+    bare host_id, but workspace membership is channel credentials only.  In
+    legacy mode the input spelling is preserved for rolling compatibility.
+    """
+    host_id = str(host_id or "").strip()
+    if not host_id:
+        return ""
+    info = _fleet_route_info(host_id, ws_id=ws_id, _context=_context)
+    if info.get("strict"):
+        return str(info.get("channel") or "") if info.get("target") else ""
+    return str(info.get("target") or "") or host_id
+
+
+def _fleet_route(host_id: str, ws_id: str = "") -> str:
+    """Routable id of one of the owner's machines, "" when it is not one.
+
+    A machine is named by its ``host_id`` in projected messages and by a
+    channel ``device_id`` in bindings, and a re-pairing replaces the latter.
+    The connected credential wins, then the deterministic current one.  The
+    compatibility return contract intentionally stays stringly typed; strict
+    callers use ``_fleet_route_info``/``_route_or_blocked`` so an unresolved
+    binding cannot become a silent local fallback.
+    """
+    return str(_fleet_route_info(host_id, ws_id=ws_id).get("target") or "")
 
 
 def chat_owner_enforced() -> bool:
@@ -460,16 +1097,30 @@ def _resolve_target(session_id: str, ws_id: str, *,
     state = _session_state(session_id, ws_id)
     bound = str(state.get("host") or "").strip()
     if bound:
-        return _fleet_route(bound) or bound
+        return _route_or_blocked(bound, ws_id)
     ws = _ws_obj(ws_id)
     if derived and _owner_applies(ws):
-        owner = _fleet_route(_last_message_host(session_id, ws_id))
+        # Derived ownership is only a positive hint.  When the newest message
+        # names an unknown or now-ineligible machine there is no durable
+        # binding to enforce, so the chat simply remains unowned/local.
+        # The newest message is a hint for this chat only, not evidence
+        # for other sessions, switches or workspace membership.
+        owner = _fleet_route_info(
+            _last_message_host(session_id, ws_id), ws_id=ws_id, last_message=True
+        ).get("target")
         if owner:
             return owner
     default = str(getattr(ws, "default_host", "") or "").strip() \
         if ws else ""
-    if default and default not in _own_device_ids():
-        return default
+    if default:
+        routed = _route_or_blocked(default, ws_id)
+        if routed == _BLOCKED_ROUTE:
+            return routed
+        # A valid spelling of this same machine is local, but only after the
+        # fleet proof above.  The raw exact-own shortcut must not resurrect a
+        # revoked or ambiguous stale hubs.json spelling into local execution.
+        if routed and routed not in _own_device_ids():
+            return routed
     return ""
 
 
@@ -748,6 +1399,14 @@ def remote_turn_dispatch(handler, path: str, body: dict) -> bool:
         return False  # unbound or bound here: execute locally
     state = _session_state(session, ws_id)
     failover = str(_execution_policy(ws_id).get("failover") or "none")
+    if bound == _BLOCKED_ROUTE:
+        if state.get("wip_unpushed"):
+            return _fail(handler, 409, error="wip_unpushed",
+                         bound_host=bound, failover=failover,
+                         route_blocked=True)
+        return _fail(handler, 503, error="host_offline",
+                     bound_host=bound, failover=failover,
+                     route_blocked=True)
     hop += 1
     # Hub side: hubs.json is empty — route straight over ChannelHub.
     try:
@@ -818,6 +1477,16 @@ def remote_query_dispatch(handler, path: str, query: dict) -> bool:
     bound = _resolve_query_target(session, ws_id)
     if not bound or bound in _own_device_ids():
         return False
+    if bound == _BLOCKED_ROUTE:
+        state = _session_state(session, ws_id)
+        failover = str(_execution_policy(ws_id).get("failover") or "none")
+        if state.get("wip_unpushed"):
+            return _fail(handler, 409, error="wip_unpushed",
+                         bound_host=bound, failover=failover,
+                         route_blocked=True)
+        return _fail(handler, 503, error="host_offline",
+                     bound_host=bound, failover=failover,
+                     route_blocked=True)
     qs = urllib.parse.urlencode({k: v for k, v in query.items() if v})
     full = f"{path}?{qs}" if qs else path
     hop += 1
@@ -1247,6 +1916,8 @@ def forward_abi_call(host_id: str, envelope: dict, hop_count: int) -> dict:
     host_id = str(host_id or "").strip()
     if not host_id:
         raise HostUnreachable("empty forward target")
+    if host_id == _BLOCKED_ROUTE:
+        raise HostUnreachable("historic host binding is not routable")
     try:
         from agents_relay.channel import hub as _channel_hub
 

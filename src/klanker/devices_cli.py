@@ -25,42 +25,65 @@ def cmd_device_pair(args) -> int:
 
 
 def cmd_device_list(args) -> int:
+    from .mgmt import _canonical_machine_rows
     from .ownership import (
         owner_uid,
         paired_host_devices,
         read_device_sync,
-        read_user_devices,
+        reconcile_user_device_directory,
+        reconcile_user_machine_directory,
     )
 
     host = _host()
     uid = owner_uid(host, create=False)
-    rows = read_user_devices(host, uid) if uid else []
-    known = paired_host_devices(host)
-    cfg = read_device_sync(host).get("devices", {})
-    by_id = {row["device_id"]: row for row in rows}
-    for device_id in known:
-        by_id.setdefault(device_id, {
-            "device_id": device_id,
-            "label": str(known[device_id].get("label") or device_id),
-            "status": "active",
-            "sync_mode": "full",
-            "excluded_workspaces": [],
-            "paired_at": "",
-            "revoked_at": "",
-        })
-    out = []
-    for device_id, row in sorted(by_id.items()):
-        local_cfg = cfg.get(device_id) if isinstance(cfg.get(device_id), dict) else {}
-        out.append({
-            "device_id": device_id,
-            "label": str(row.get("label") or device_id),
-            "status": str(row.get("status") or "active"),
-            "sync_mode": str(local_cfg.get("sync_mode") or row.get("sync_mode") or "full"),
-            "excluded_workspaces": list(local_cfg.get("excluded_workspaces")
-                                        or row.get("excluded_workspaces") or []),
-            "paired_at": str(row.get("paired_at") or ""),
-            "revoked_at": str(row.get("revoked_at") or ""),
-        })
+    if uid:
+        reconcile_user_machine_directory(host, strict=False)
+        reconcile_user_device_directory(host, strict=False)
+        out = []
+        for row in _canonical_machine_rows(host, uid, strict=True):
+            out.append({
+                "device_id": row["device_id"],
+                "host_id": row["host_id"],
+                "label": row["label"],
+                "status": row["status"],
+                "sync_mode": row["sync_mode"],
+                "excluded_workspaces": list(row.get("excluded_workspaces") or []),
+                "paired_at": row.get("paired_at") or "",
+                "revoked_at": row.get("revoked_at") or "",
+                "machine_host_id": row["host_id"],
+                "binding_ids": list(row.get("binding_ids") or []),
+                "host_id_aliases": list(row.get("host_id_aliases") or []),
+                "eligible_channel_ids": list(row.get("eligible_channel_ids") or []),
+                "eligible": bool(row.get("eligible_channel_ids")),
+                "is_self": bool(row.get("is_self")),
+                "online": bool(row.get("online")),
+            })
+    else:
+        # Legacy pre-owner-plane install: transport rows are all the truth
+        # this host has. They are display evidence only, not fleet projection.
+        known = paired_host_devices(host)
+        cfg = read_device_sync(host).get("devices", {})
+        out = []
+        for device_id in sorted(known):
+            row = known[device_id]
+            local_cfg = cfg.get(device_id) if isinstance(cfg.get(device_id), dict) else {}
+            out.append({
+                "device_id": device_id,
+                "host_id": str(row.get("host_id") or ""),
+                "label": str(row.get("label") or device_id),
+                "status": "active",
+                "sync_mode": str(local_cfg.get("sync_mode") or "full"),
+                "excluded_workspaces": list(local_cfg.get("excluded_workspaces") or []),
+                "paired_at": "",
+                "revoked_at": "",
+                "machine_host_id": str(row.get("host_id") or ""),
+                "binding_ids": [device_id],
+                "host_id_aliases": [],
+                "eligible_channel_ids": [device_id],
+                "eligible": True,
+                "is_self": False,
+                "online": False,
+            })
     if getattr(args, "json", False):
         print(json.dumps({"uid": uid, "devices": out}, indent=2, sort_keys=True))
     else:

@@ -43,7 +43,7 @@ function stubFetch(handler: (url: string, init?: RequestInit) => unknown) {
   return { calls, restore: () => void ((globalThis as { fetch: unknown }).fetch = orig) };
 }
 
-function settingsFetch(patchStatus = 200) {
+function settingsFetch(patchStatus = 200, hostsPayload?: Record<string, unknown>) {
   return stubFetch((url, init) => {
     const method = (init?.method || "GET").toUpperCase();
     if (url.includes("/v1/workspaces/alpha") && method === "PATCH") {
@@ -52,7 +52,7 @@ function settingsFetch(patchStatus = 200) {
       return jsonRes({ workspace: { id: "alpha", label: patch.label || "alpha", sync_policy: patch.sync_policy || "local" } });
     }
     if (url.includes("/v1/workspaces/alpha/hosts")) {
-      return {
+      return hostsPayload || {
         workspace: "alpha",
         sync_policy: "synced",
         owner: "dev-me",
@@ -139,6 +139,49 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
   document.body.innerHTML = "";
+});
+
+describe("WorkspaceSettings execution targets", () => {
+  it("canonicalizes an aliased workspace default host without inventing an edit", async () => {
+    const fx = settingsFetch(200, {
+      workspace: "alpha",
+      sync_policy: "synced",
+      owner: "dev-mac-current",
+      default_host: "dev-mac-old",
+      hub_offline: false,
+      self_device_id: "dev-mac-current",
+      hosts: [
+        {
+          device_id: "dev-mac-current",
+          host_id: "host-mac",
+          aliases: ["dev-mac-old", "host-mac"],
+          label: "mac",
+          role: "owner",
+          self: true,
+          online: true,
+          via: "local",
+          last_seen: 0,
+          status: "online",
+          leases: [],
+        },
+      ],
+    });
+    const r = await renderSettings(
+      "sharing",
+      ws({ sync_policy: "synced", sync_hosts: ["dev-mac-current"], default_host: "dev-mac-old" })
+    );
+    try {
+      await flush(80);
+      const trigger = document.querySelector('[aria-label="default host"]') as HTMLElement | null;
+      assert.ok(trigger, "default host select missing");
+      assert.match(trigger.textContent || "", /mac/, "aliased default host did not resolve to its canonical machine row");
+      assert.ok(!(trigger.textContent || "").includes("select…"), "default host select fell back to the placeholder");
+      assert.ok(!bodyText().includes("Unsaved changes"), "canonicalizing server state must not count as a user edit");
+    } finally {
+      r.unmount();
+      fx.restore();
+    }
+  });
 });
 
 describe("WorkspaceSettings save bar", () => {

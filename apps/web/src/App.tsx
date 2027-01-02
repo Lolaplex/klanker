@@ -73,7 +73,8 @@ import { eventsToMessages, mergeMessages, reconcileChat } from "./chatSync";
 import { artifactsFromTurnEvent, humanSize, mergeArtifacts } from "./artifacts";
 import { sendFilesAhead, UploadError, type OutAttachment } from "./pickedFile";
 import {
-  applyPresence,
+  applyPresenceUpdate,
+  canonicalDeviceIdFor,
   checkpointBranch,
   hostBinding,
   hostEventEffect,
@@ -84,6 +85,7 @@ import {
   ownerOfflineText,
   providerScope,
   runHostSwitch,
+  selfDeviceId,
   takeBackRefused,
 } from "./hostPicker";
 import { applySyncReactivity, workspaceCollisionNotice } from "./syncReactivity";
@@ -1871,21 +1873,37 @@ export function App() {
         if (!eff) return;
         if (eff.presence) {
           const presence = eff.presence;
+          const refreshAfterPresence = new Set<string>();
+          for (const ws of Object.keys(tree.wsHosts)) {
+            const payload = tree.wsHostsOf(ws);
+            if (payload && applyPresenceUpdate(payload, presence.deviceId, presence.online).refresh) {
+              refreshAfterPresence.add(ws);
+            }
+          }
           tree.setWsHosts((prev) => {
             let touched = false;
             const next = { ...prev };
             for (const k of Object.keys(next)) {
               const payload = next[k];
-              if (!payload?.hosts?.some((h) => h.device_id === presence.deviceId)) continue;
-              next[k] = applyPresence(payload, presence.deviceId, presence.online);
+              if (!payload) continue;
+              const update = applyPresenceUpdate(payload, presence.deviceId, presence.online);
+              if (!update.applied) continue;
+              next[k] = update.payload;
               touched = true;
             }
             return touched ? next : prev;
           });
+          for (const ws of refreshAfterPresence) {
+            if (activeInstance) invalidateSWR(swrKey(activeInstance.id, ws, "hosts"));
+            tree.refreshHosts(ws);
+          }
           // Presence flip on the chat's provider host → re-resolve rows
-          // (offline host falls back to its cached manifest).
+          // (offline host falls back to its cached manifest). Alias events
+          // resolve through the scoped machine map before comparison.
           const scope = chatProviderScopeRef.current;
-          if (scope.kind === "remote" && scope.deviceId === presence.deviceId) {
+          const scopeHosts = selWs ? tree.wsHostsOf(selWs) : undefined;
+          const eventCanonical = canonicalDeviceIdFor(scopeHosts, presence.deviceId);
+          if (scope.kind === "remote" && scope.deviceId === eventCanonical) {
             refreshProviders();
           }
         }
@@ -2303,6 +2321,7 @@ export function App() {
       pushToast(tr("A temporary chat stays on the computer you are connected to."), "info");
       return;
     }
+    const targetDeviceId = canonicalDeviceIdFor(wsHosts, deviceId);
     // Draft chat: mint the session now so the bind has a server-side
     // target — the first send then rides the freshly bound host. The item
     // leaves draft state so normBucket keeps the session on reload.
@@ -2313,14 +2332,14 @@ export function App() {
         mapChat(prev, selKey, chat.id, (item) => ({ ...item, session, draft: false }))
       );
     }
-    const label = hostLabelFor(wsHosts, deviceId);
+    const label = hostLabelFor(wsHosts, targetDeviceId);
     setHostSwitching(true);
     setHostNote(`checkpoint → ${checkpointBranch(session)}`);
     try {
       const out = await runHostSwitch({
         ws,
         session,
-        host: deviceId,
+        host: targetDeviceId,
         hostLabel: label,
         post: (w, s, h, f) => api.switchSessionHost(w, s, h, f),
         confirm: (msg) => dialogs.confirm(msg, { danger: true }),
@@ -2330,10 +2349,10 @@ export function App() {
       window.setTimeout(() => setHostNote((cur) => (cur === note ? null : cur)), 10_000);
       if (out.switched && !out.unchanged) {
         // Optimistic mirror; session.bound + the hosts refresh confirm it.
-        setChats((prev) => mapChat(prev, selKey, chat.id, (item) => ({ ...item, host: deviceId })));
+        setChats((prev) => mapChat(prev, selKey, chat.id, (item) => ({ ...item, host: targetDeviceId })));
         tree.setServerSessions((prev) => ({
           ...prev,
-          [selKey]: (prev[selKey] || []).map((s) => (s.id === session ? { ...s, host: deviceId } : s)),
+          [selKey]: (prev[selKey] || []).map((s) => (s.id === session ? { ...s, host: targetDeviceId } : s)),
         }));
         tree.refreshHosts(ws);
       }
@@ -2358,7 +2377,7 @@ export function App() {
       const out = await runHostSwitch({
         ws,
         session: chat.session,
-        host: "self",
+        host: selfDeviceId(wsHosts) || "self",
         hostLabel: tr("this device"),
         post: (w, s, h, f) => api.switchSessionHost(w, s, h, f),
         confirm: (msg) => dialogs.confirm(msg, { danger: true }),

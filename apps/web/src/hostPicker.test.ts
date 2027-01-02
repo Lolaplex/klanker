@@ -12,7 +12,6 @@ import {
   hostLabelFor,
   hostPickerRows,
   hostPickerVisible,
-  hostReplicaGroups,
   friendlyHostName,
   originHostLabel,
   ownerOfflineOf,
@@ -468,19 +467,6 @@ test("online member hosts and hub (VPS) rows count as selectable compute", () =>
 });
 
 
-test("hostReplicaGroups folds rows with the same authenticated uid into one replica group", () => {
-  const rows = [
-    { deviceId: "dev-a", label: "laptop", online: true, self: true, role: "owner", uid: "u_owner", leased: false },
-    { deviceId: "dev-b", label: "phone", online: true, self: false, role: "member", uid: "u_owner", leased: false },
-    { deviceId: "dev-c", label: "guest", online: true, self: false, role: "member", uid: "u_guest", leased: false },
-    { deviceId: "dev-d", label: "legacy", online: true, self: false, role: "member", leased: false },
-  ];
-  const groups = hostReplicaGroups(rows);
-  assert.equal(groups.length, 3);
-  assert.deepEqual(groups.find((g) => g.uid === "u_owner")?.rows.map((r) => r.deviceId), ["dev-a", "dev-b"]);
-  assert.equal(groups.find((g) => g.key === "device:dev-d")?.rows.length, 1);
-});
-
 test("friendlyHostName never leaks raw 37-char hex ids", () => {
   const raw = "host_f3a9c1e7b2d40596813ef7a2c4b6d8e0";
   assert.equal(raw.length, 37);
@@ -555,7 +541,7 @@ async function clickDom(el: Element) {
   });
 }
 
-test("compact HostPicker reuses replica grouping, offline rows, selected disabling and the switch note", async () => {
+test("compact HostPicker stays flat, keeps offline rows disabled and shows the switch note", async () => {
   const rows = [
     { deviceId: "dev-a", label: "laptop", online: true, self: true, role: "owner", uid: "u-owner", leased: false },
     { deviceId: "dev-b", label: "phone", online: true, self: false, role: "member", uid: "u-owner", leased: false },
@@ -576,7 +562,7 @@ test("compact HostPicker reuses replica grouping, offline rows, selected disabli
     await clickDom(trigger);
     const menu = document.querySelector('[data-testid="mobile-host-menu"]');
     assert.ok(menu, "compact host menu missing");
-    assert.ok(document.querySelector('[data-testid="host-replica-group-u-owner"]'), "replica group header missing");
+    assert.equal(document.querySelector('[data-testid^="host-replica-group-"]'), null, "uid replica grouping rendered");
     assert.ok(menu.textContent?.includes("offline"), "offline state missing");
     assert.ok(menu.textContent?.includes("bound: laptop · klanker/s-ses_1"), "switch note missing");
     assert.equal((document.querySelector('button[aria-label="Switch host to laptop"]') as HTMLButtonElement).disabled, true, "selected row is not disabled");

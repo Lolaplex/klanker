@@ -1494,7 +1494,7 @@ pub(crate) fn auth_mismatch_needs_user_choice(force_own: bool, desktop_owned_pid
 fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeStatus, String> {
     let host_dir = crate::desktop_host_dir()?;
     fs::create_dir_all(&host_dir).map_err(|e| format!("create host dir: {e}"))?;
-    let expected_host_id = crate::desktop_host_id_at(&host_dir).ok();
+    let expected_host_id = crate::require_host_id_at(&host_dir)?;
     let relay_host = if hub_mode { "0.0.0.0" } else { "127.0.0.1" };
     let serve_state = app.state::<ServeState>();
 
@@ -1511,11 +1511,9 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
         let Some(health) = probe_health(port) else {
             continue;
         };
-        if let Some(ref hid) = expected_host_id {
-            if !host_id_matches(&health, hid) {
-                foreign_ports.push(port);
-                continue;
-            }
+        if !host_id_matches(&health, &expected_host_id) {
+            foreign_ports.push(port);
+            continue;
         }
         let (token, vault_tok, keyring_tok) = resolved_token();
         if health.is_warming() && !force_own {
@@ -1594,7 +1592,7 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
                 .filter(|(pid, fport)| *fport == port && pid_alive(*pid))
                 .map(|(pid, _)| pid)
                 .or_else(|| {
-                    can_reclaim_by_port(&health, expected_host_id.as_deref())
+                    can_reclaim_by_port(&health, Some(expected_host_id.as_str()))
                         .then(|| pid_on_port(port))
                         .flatten()
                 })
@@ -1725,7 +1723,7 @@ fn do_ensure(app: &AppHandle, hub_mode: bool, force_own: bool) -> Result<ServeSt
                 emit_serve_state(app, &st);
                 return Err(e);
             }
-            write_pid_file(app, pid, port, expected_host_id.as_deref());
+            write_pid_file(app, pid, port, Some(expected_host_id.as_str()));
             let health = probe_health(port);
             let compat = health.as_ref().and_then(|h| {
                 relay_incompatibility(port, &token, h.version.as_deref())
@@ -1802,9 +1800,7 @@ enum ProbeOutcome {
 }
 
 fn status(app: &AppHandle) -> Result<(ServeStatus, bool), String> {
-    let expected_host_id = crate::desktop_host_dir()
-        .ok()
-        .and_then(|d| crate::desktop_host_id_at(&d).ok());
+    let expected_host_id = crate::require_desktop_host_id()?;
     let serve_state = app.state::<ServeState>();
     let (prev, candidates) = {
         let s = serve_lock(&serve_state)?;
@@ -1820,10 +1816,8 @@ fn status(app: &AppHandle) -> Result<(ServeStatus, bool), String> {
         let Some(health) = probe_health(port) else {
             continue;
         };
-        if let Some(ref hid) = expected_host_id {
-            if !host_id_matches(&health, hid) {
-                continue;
-            }
+        if !host_id_matches(&health, &expected_host_id) {
+            continue;
         }
         handled = true;
         let (token, vault_tok, keyring_tok) = resolved_token();
@@ -2035,10 +2029,6 @@ fn stop_serve_blocking(app: &AppHandle) -> Result<ServeStatus, String> {
         )
     };
     let port = if state_port > 0 { state_port } else { DEFAULT_PORT };
-    let expected_host_id = crate::desktop_host_dir()
-        .ok()
-        .and_then(|d| crate::desktop_host_id_at(&d).ok());
-
     let mut target_pid = state_pid.filter(|pid| pid_alive(*pid) && pid_is_ours(*pid));
     // A never-adopted foreign serve is outside Stop serve's mandate. The
     // pid-file and port fallbacks apply only to an owned child or to an
@@ -2063,11 +2053,8 @@ fn stop_serve_blocking(app: &AppHandle) -> Result<ServeStatus, String> {
         // port process when /health proves it belongs to this host and the
         // process image still looks like klanker/python.
         if let Some(health) = probe_health(port) {
-            let host_ok = expected_host_id
-                .as_deref()
-                .map(|id| host_id_matches(&health, id))
-                .unwrap_or(true);
-            if host_ok {
+            let expected_host_id = crate::require_desktop_host_id()?;
+            if host_id_matches(&health, &expected_host_id) {
                 target_pid = pid_on_port(port).filter(|pid| pid_alive(*pid) && pid_is_ours(*pid));
             }
         }
@@ -2139,8 +2126,14 @@ pub async fn serve_adopt(app: AppHandle, token: String) -> Result<ServeStatus, S
             let s = serve_lock(&serve_state)?;
             if s.port > 0 { s.port } else { DEFAULT_PORT }
         };
-        if probe_health(port).is_none() {
+        let expected_host_id = crate::require_desktop_host_id()?;
+        let Some(health) = probe_health(port) else {
             return Err(format!("No local serve answering on port {port}"));
+        };
+        if !host_id_matches(&health, &expected_host_id) {
+            return Err(format!(
+                "local serve host_id mismatch on port {port}; refusing adoption"
+            ));
         }
         if !auth_ok(port, &token) {
             return Err("Token rejected by local serve".into());
@@ -2187,19 +2180,23 @@ fn log_persist_err(app: &AppHandle, res: Result<(), String>) {
 /// when host_id and bearer token verify cleanly.
 pub fn init(app: &AppHandle) {
     app.manage(ServeState(Mutex::new(Serve::default())));
-    let expected_host_id = crate::desktop_host_dir()
-        .ok()
-        .and_then(|d| crate::desktop_host_id_at(&d).ok());
+    let expected_host_id = match crate::require_desktop_host_id() {
+        Ok(id) => id,
+        Err(e) => {
+            let state = app.state::<ServeState>();
+            if let Ok(mut s) = state.0.lock() {
+                s.state = "lost".into();
+                s.detail = Some(e.clone());
+            }
+            eprintln!("[serve] {e}");
+            return;
+        }
+    };
     if let Some((pid, port)) = read_pid_file(app) {
         let desktop_owned_pid = read_desktop_owned_pid_file(app)
             .map(|(owned_pid, owned_port)| owned_pid == pid && owned_port == port)
             .unwrap_or(false);
-        let health = probe_health(port).filter(|h| {
-            expected_host_id
-                .as_deref()
-                .map(|id| host_id_matches(h, id))
-                .unwrap_or(true)
-        });
+        let health = probe_health(port).filter(|h| host_id_matches(h, &expected_host_id));
         let host_ok = health.is_some();
         let (token, vault_tok, keyring_tok) = resolved_token();
         if let Some(health) = health.as_ref() {
@@ -2235,10 +2232,7 @@ pub fn init(app: &AppHandle) {
         }
     }
     if let Some(health) = probe_health(DEFAULT_PORT) {
-        let host_ok = expected_host_id
-            .as_deref()
-            .map(|id| host_id_matches(&health, id))
-            .unwrap_or(true);
+        let host_ok = host_id_matches(&health, &expected_host_id);
         let (token, vault_tok, keyring_tok) = resolved_token();
         if host_ok {
             if let Some(detail) =
@@ -2398,6 +2392,192 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(tmp.0.join("agents.json")).unwrap()).unwrap();
         assert_eq!(saved["default_workspace"], "work");
         assert_eq!(saved["host_id"], id1);
+        assert!(tmp.0.join("run").join("agents.json.lock").exists());
+    }
+
+    #[test]
+    fn desktop_host_id_concurrent_first_boot_converges() {
+        let tmp = TempDir::new("hostid-race");
+        let host = &tmp.0;
+        let ids = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..12)
+                .map(|_| scope.spawn(move || crate::desktop_host_id_at(host)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert!(ids.iter().all(|id| id.is_ok()), "ids: {ids:?}");
+        let first = ids[0].as_ref().unwrap();
+        assert!(first.starts_with("host_"));
+        assert!(ids.iter().all(|id| id.as_ref().unwrap() == first));
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(host.join("agents.json")).unwrap()).unwrap();
+        assert_eq!(saved["host_id"].as_str(), Some(first.as_str()));
+    }
+
+    #[test]
+    fn desktop_host_id_corrupt_config_fails_closed_and_recovers_after_repair() {
+        let tmp = TempDir::new("hostid-corrupt");
+        let agents = tmp.0.join("agents.json");
+        fs::write(&agents, "{corrupt").unwrap();
+        let before = fs::read(&agents).unwrap();
+        let err = crate::desktop_host_id_at(&tmp.0).unwrap_err();
+        assert!(err.contains("malformed host config"), "err: {err}");
+        assert_eq!(fs::read(&agents).unwrap(), before);
+
+        // Recovery is explicit repair, never silent replacement: a valid legacy
+        // id wins and unrelated config survives.
+        fs::write(
+            &agents,
+            r#"{"host_id":"host_legacy","default_workspace":"work"}"#,
+        )
+        .unwrap();
+        assert_eq!(crate::desktop_host_id_at(&tmp.0).unwrap(), "host_legacy");
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&agents).unwrap()).unwrap();
+        assert_eq!(saved["default_workspace"], "work");
+        assert_eq!(saved["host_id"], "host_legacy");
+    }
+
+    #[test]
+    fn desktop_host_id_preserves_did_legacy_identity_exactly() {
+        let tmp = TempDir::new("hostid-did");
+        let agents = tmp.0.join("agents.json");
+        let original = r#"{"host_id":"did:key:zLegacyDevice","custom":"kept"}"#;
+        fs::write(&agents, original).unwrap();
+        assert_eq!(
+            crate::desktop_host_id_at(&tmp.0).unwrap(),
+            "did:key:zLegacyDevice"
+        );
+        assert_eq!(fs::read_to_string(&agents).unwrap(), original);
+    }
+
+    #[test]
+    fn desktop_host_id_uses_host_key_did_before_minting() {
+        let tmp = TempDir::new("hostid-key-did");
+        let keys = tmp.0.join("keys");
+        fs::create_dir_all(&keys).unwrap();
+        let secret = [
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+            0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+            0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+            0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+            0x03, 0xa1, 0x07, 0xbf, 0xf3, 0xce, 0x10, 0xbe,
+            0x1d, 0x70, 0xdd, 0x18, 0xe7, 0x4b, 0xc0, 0x99,
+            0x67, 0xe4, 0xd6, 0x30, 0x9b, 0xa5, 0x0d, 0x5f,
+            0x1d, 0xdc, 0x86, 0x64, 0x12, 0x55, 0x31, 0xb8,
+        ];
+        fs::write(keys.join("host.ed25519"), secret).unwrap();
+        let expected = "did:key:z6MkehRgf7yJbgaGfYsdoAsKdBPE3dj2CYhowQdcjqSJgvVd";
+        assert_eq!(crate::desktop_host_id_at(&tmp.0).unwrap(), expected);
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(tmp.0.join("agents.json")).unwrap()).unwrap();
+        assert_eq!(saved["host_id"].as_str(), Some(expected));
+    }
+
+    #[test]
+    fn desktop_host_id_reads_hex_host_key_public_half_with_crlf() {
+        let tmp = TempDir::new("hostid-key-hex");
+        let keys = tmp.0.join("keys");
+        fs::create_dir_all(&keys).unwrap();
+        let hex_secret = concat!(
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+            "\r\n"
+        );
+        fs::write(keys.join("host.ed25519"), hex_secret).unwrap();
+        assert_eq!(
+            crate::desktop_host_id_at(&tmp.0).unwrap(),
+            "did:key:z6MkehRgf7yJbgaGfYsdoAsKdBPE3dj2CYhowQdcjqSJgvVd"
+        );
+    }
+
+    #[test]
+    fn desktop_host_id_seed_only_key_fails_instead_of_reminting() {
+        let tmp = TempDir::new("hostid-key-seed");
+        let keys = tmp.0.join("keys");
+        fs::create_dir_all(&keys).unwrap();
+        fs::write(keys.join("host.ed25519"), [7u8; 32]).unwrap();
+        let err = crate::desktop_host_id_at(&tmp.0).unwrap_err();
+        assert!(err.contains("unsupported host key format"), "err: {err}");
+        assert!(err.contains("refusing to mint"), "err: {err}");
+        assert!(!tmp.0.join("agents.json").exists());
+    }
+
+    #[test]
+    fn require_host_id_wraps_corrupt_config_as_fatal_identity_error() {
+        let tmp = TempDir::new("hostid-required");
+        let agents = tmp.0.join("agents.json");
+        fs::write(&agents, "{corrupt").unwrap();
+        let before = fs::read(&agents).unwrap();
+        let err = crate::require_host_id_at(&tmp.0).unwrap_err();
+        assert!(err.contains("host identity unavailable"), "err: {err}");
+        assert!(err.contains("malformed host config"), "err: {err}");
+        assert_eq!(fs::read(&agents).unwrap(), before);
+    }
+
+    #[test]
+    fn host_identity_errors_are_fatal_in_serve_and_rpc_consumers() {
+        // Regression guard for the corrupt-config bypass: identity errors must
+        // stay fatal on every adoption/spawn/enroll path, never degrade to None.
+        let serve_src = include_str!("serve.rs");
+        let serve_production = serve_src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let serve_compact: String = serve_production.split_whitespace().collect();
+        assert!(serve_production
+            .contains("let expected_host_id = crate::require_host_id_at(&host_dir)?;"));
+        assert!(serve_production
+            .contains("let expected_host_id = crate::require_desktop_host_id()?;"));
+        assert!(!serve_production.contains("require_desktop_host_id().ok()"));
+        assert!(!serve_compact.contains("desktop_host_id_at(&host_dir).ok()"));
+        assert!(!serve_compact.contains("desktop_host_id_at(&d).ok()"));
+
+        let rpc_src = include_str!("host_rpc.rs");
+        let rpc_production = rpc_src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let rpc_compact: String = rpc_production.split_whitespace().collect();
+        assert!(rpc_production.contains("crate::require_desktop_host_id()"));
+        assert!(rpc_production.contains("host rpc paused"));
+        assert!(!rpc_production.contains("require_desktop_host_id().ok()"));
+        assert!(!rpc_compact.contains("desktop_host_id_at(&d)).unwrap_or_default()"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_host_id_config_and_lock_files_are_private() {
+        use std::os::unix::fs::MetadataExt;
+
+        let tmp = TempDir::new("hostid-private");
+        crate::desktop_host_id_at(&tmp.0).unwrap();
+        assert_eq!(
+            fs::metadata(tmp.0.join("agents.json")).unwrap().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(tmp.0.join("run").join("agents.json.lock"))
+                .unwrap()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn desktop_host_id_non_object_and_bad_host_id_fail_closed() {
+        let tmp = TempDir::new("hostid-shape");
+        let agents = tmp.0.join("agents.json");
+
+        fs::write(&agents, r#"["not","object"]"#).unwrap();
+        let before = fs::read(&agents).unwrap();
+        let err = crate::desktop_host_id_at(&tmp.0).unwrap_err();
+        assert!(err.contains("must contain a JSON object"), "err: {err}");
+        assert_eq!(fs::read(&agents).unwrap(), before);
+
+        fs::write(&agents, r#"{"host_id":""}"#).unwrap();
+        let before = fs::read(&agents).unwrap();
+        let err = crate::desktop_host_id_at(&tmp.0).unwrap_err();
+        assert!(err.contains("malformed host_id"), "err: {err}");
+        assert_eq!(fs::read(&agents).unwrap(), before);
     }
 
     #[test]
@@ -2408,6 +2588,13 @@ mod tests {
         assert_eq!(parsed.port, Some(9010));
         assert!(host_id_matches(&parsed, "host_abc"));
         assert!(!host_id_matches(&parsed, "host_other"));
+
+        let did_health = HealthProbe {
+            host_id: Some("did:key:zLegacyDevice".into()),
+            ..Default::default()
+        };
+        assert!(host_id_matches(&did_health, "did:key:zLegacyDevice"));
+        assert!(!host_id_matches(&did_health, "host_abc"));
 
         // Legacy relay omitting host_id stays compatible.
         let legacy_raw = "HTTP/1.1 200 OK\r\n\r\n{\"ok\":true}";

@@ -800,8 +800,10 @@ def _b_workshop_snapshot(kernel, params, _caller, _scope):
 def _b_workshop_hosts(kernel, _params, _caller, scope):
     ws = _scope_workspace(kernel, scope)
     from . import workshop as _workshop
+    from .ownership import project_workspace_host_payload
 
-    return _workshop.hosts_payload(ws, kernel.host_id)
+    payload = _workshop.hosts_payload(ws, kernel.host_id)
+    return project_workspace_host_payload(kernel.host, payload, ws=ws)
 
 
 def _workshop_map_conn(kernel, scope):

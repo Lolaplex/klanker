@@ -30,3 +30,24 @@ Rulings:
   must be written canonically, or not at all.
 - A `dev-` member already stored is corrupt state: delete or rewrite
   it in the file, don't paper over it in the view.
+
+Evolved 2027-01-02 (execution-fleet): the member id is the channel
+*device* id of the CURRENT pairing, but it is not the execution-machine
+identity. Three different spellings converge on one machine:
+
+- the machine `host_id` (never a channel, never a member),
+- historical pairing credentials still referenced in durable bindings
+  (`session:host`, `execution.owner`, `default_host`),
+- the currently eligible channel credential in `sync_hosts`.
+
+A re-pairing replaces the channel credential, so the old spelling is
+still in workspace files and session history. Klanker resolves these
+spellings through the typed fleet projection (`klanker.fleet`):
+`user_machine:credential_ids` is binding history, never an admission
+list; wire host rows carry a canonical `device_id` plus a scoped
+`aliases` field restricted to already-admitted or pre-bound spellings.
+The rulings above still hold for the member identity itself: a
+`dev-`-prefixed entry, an alias that was never admitted, and a
+revoked credential are all corrupt or closed state — none of them are
+papered over by the projection, they are closed per spelling while the
+machine they belong to stays routable through its canonical channel.

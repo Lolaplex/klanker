@@ -7,6 +7,7 @@
  * workspace did not grant. Pure functions only: no DOM, no fetch — the
  * api/dialog seams are injected so everything runs under node --test.
  */
+import { normalizeWorkspaceHostRows, workspaceHostSpellings } from "./executionTargets.ts";
 import { t } from "./i18n";
 import type {
   ChatMessage,
@@ -31,11 +32,23 @@ export function checkpointBranch(sessionId: string): string {
 
 export function hostRowMatches(h: WorkspaceHost, id: string): boolean {
   const needle = (id || "").trim();
-  return !!needle && (h.device_id === needle || (!!h.host_id && h.host_id === needle));
+  return !!needle && workspaceHostSpellings(h).includes(needle);
 }
 
 function hostRowFor(hosts: WorkspaceHosts | null | undefined, id: string): WorkspaceHost | undefined {
-  return hosts?.hosts?.find((h) => hostRowMatches(h, id));
+  return canonicalWorkspaceHostRows(hosts).find((h) => hostRowMatches(h, id));
+}
+
+/** Canonical execution wire id for any scoped binding spelling. Unknown
+ *  spellings pass through so an old/incomplete hosts payload still renders
+ *  and scopes the binding it already had. */
+export function canonicalDeviceIdFor(hosts: WorkspaceHosts | null | undefined, id: string): string {
+  const needle = (id || "").trim();
+  if (!needle) return "";
+  if (needle === "self") {
+    return canonicalWorkspaceHostRows(hosts).find((h) => h.self)?.device_id || needle;
+  }
+  return hostRowFor(hosts, needle)?.device_id || needle;
 }
 
 export interface HostRow {
@@ -44,10 +57,17 @@ export interface HostRow {
   online: boolean;
   self: boolean;
   role: string;
-  /** Authenticated-user uid for replica grouping when supplied by the relay. */
+  /** Legacy account metadata carried by some relays; never a grouping key. */
   uid?: string;
+  /** Scoped binding spellings resolving to this machine. */
+  aliases?: string[];
   /** This device holds an active execution lease on SOME session. */
   leased: boolean;
+}
+
+export function hostRowTargetMatches(row: Pick<HostRow, "deviceId" | "aliases" | "self">, id: string): boolean {
+  const needle = (id || "").trim();
+  return !!needle && (row.deviceId === needle || (needle === "self" && row.self) || !!(row.aliases || []).includes(needle));
 }
 
 /** Raw relay host ids (`host_` + 32 hex chars) are illegible in any UI
@@ -119,46 +139,11 @@ export function hostPickerVisible(
   return rows.length > 1;
 }
 
-/** Group picker rows by authenticated-user uid. Rows without user-plane
- *  metadata stay singleton groups; rows sharing a uid are replicas of the
- *  same user rather than independent people/devices. */
-export function hostReplicaGroups(rows: HostRow[]): { key: string; uid?: string; rows: HostRow[] }[] {
-  const groups = new Map<string, { key: string; uid?: string; rows: HostRow[] }>();
-  for (const row of rows) {
-    const uid = (row.uid || "").trim();
-    const key = uid ? `uid:${uid}` : `device:${row.deviceId}`;
-    const group = groups.get(key) || { key, uid: uid || undefined, rows: [] };
-    group.rows.push(row);
-    groups.set(key, group);
-  }
-  return [...groups.values()];
-}
-
-/** Fold relayed spoke self aliases into the channel device row. Older
- *  relay builds key the appended local self row by host id even though
- *  workspace membership and remote mounts key the same machine by hub
- *  device id; `self_device_id` is the canonical wire key. */
+/** Execution rows after structural compatibility normalization. New relays
+ *  already emit one row per machine; old relay expansions fold only through
+ *  hard machine identity inside normalizeWorkspaceHostRows. */
 export function canonicalWorkspaceHostRows(payload: WorkspaceHosts | null | undefined): WorkspaceHost[] {
-  const selfId = String(payload?.self_device_id || "");
-  const rows = new Map<string, WorkspaceHost>();
-  for (const raw of payload?.hosts || []) {
-    const h = { ...raw };
-    const key = selfId && h.self && h.device_id !== selfId ? selfId : h.device_id;
-    const prev = rows.get(key);
-    if (!prev) {
-      rows.set(key, { ...h, device_id: key });
-      continue;
-    }
-    rows.set(key, {
-      ...prev,
-      ...Object.fromEntries(Object.entries(h).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0))),
-      device_id: key,
-      self: !!prev.self || !!h.self,
-      online: !!prev.online || !!h.online,
-      leases: [...(prev.leases || []), ...(h.leases || [])],
-    });
-  }
-  return [...rows.values()];
+  return normalizeWorkspaceHostRows(payload);
 }
 
 /** Picker rows: the payload's execution-capable member set (self included);
@@ -174,6 +159,7 @@ export function hostPickerRows(payload: WorkspaceHosts | null | undefined): Host
     self: !!h.self,
     role: h.role || "member",
     uid: h.uid,
+    aliases: workspaceHostSpellings(h),
     leased: (h.leases || []).length > 0,
   }));
   const tier = (r: HostRow) => (r.self ? 0 : r.online ? 1 : 2);
@@ -188,7 +174,7 @@ export function leaseHolderFor(
   hosts: WorkspaceHosts | null | undefined
 ): string {
   if (!session) return "";
-  for (const h of hosts?.hosts || []) {
+  for (const h of canonicalWorkspaceHostRows(hosts)) {
     if ((h.leases || []).some((l) => l.session === session)) return h.device_id;
   }
   return "";
@@ -213,7 +199,13 @@ function hostOnline(
 
 /** Own device id inside the hosts payload ("" when unknown). */
 export function selfDeviceId(hosts: WorkspaceHosts | null | undefined): string {
-  return hosts?.self_device_id || hosts?.hosts?.find((h) => h.self)?.device_id || "";
+  return canonicalWorkspaceHostRows(hosts).find((h) => h.self)?.device_id || hosts?.self_device_id || "";
+}
+
+function defaultDeviceId(hosts: WorkspaceHosts | null | undefined): string {
+  const explicit = canonicalDeviceIdFor(hosts, hosts?.default_host || "");
+  if (explicit) return explicit;
+  return canonicalWorkspaceHostRows(hosts).find((h) => String(h.role || "").toLowerCase() === "default")?.device_id || "";
 }
 
 export type HostBinding =
@@ -239,15 +231,16 @@ export function hostBinding(args: {
   const lease = leaseHolderFor(args.session || "", hosts);
   const locked = !!args.running || !!lease;
   if (bound) {
+    const host = canonicalDeviceIdFor(hosts, bound);
     return {
       kind: locked ? "locked" : "bound",
-      host: bound,
-      label: hostLabelFor(hosts, bound),
-      online: hostOnline(hosts, bound),
+      host,
+      label: hostLabelFor(hosts, host),
+      online: hostOnline(hosts, host),
     };
   }
   if (locked) {
-    const host = lease || selfDeviceId(hosts) || hosts?.default_host || "";
+    const host = lease || defaultDeviceId(hosts) || selfDeviceId(hosts);
     return {
       kind: "locked",
       host,
@@ -255,7 +248,7 @@ export function hostBinding(args: {
       online: hostOnline(hosts, host),
     };
   }
-  const host = hosts?.default_host || selfDeviceId(hosts) || "";
+  const host = defaultDeviceId(hosts) || selfDeviceId(hosts) || "";
   return {
     kind: "unbound",
     host,
@@ -291,14 +284,16 @@ export function providerScope(
 ): ProviderScope {
   const h = (host || "").trim();
   const row = hostRowFor(hosts, h);
-  const selfRow = hosts?.hosts?.find((x) => x.self);
+  const canonicalRows = canonicalWorkspaceHostRows(hosts);
+  const selfRow = canonicalRows.find((x) => x.self);
   const isSelfHost = !!h && (
+    h === "self" ||
+    row?.self === true ||
     h === hosts?.self_device_id ||
-    h === selfRow?.device_id ||
-    (!!selfRow?.host_id && h === selfRow.host_id)
+    h === selfRow?.device_id
   );
   if (!h || isSelfHost) return { kind: "local" };
-  const deviceId = row?.device_id || h;
+  const deviceId = row?.device_id || canonicalDeviceIdFor(hosts, h);
   return {
     kind: "remote",
     deviceId,
@@ -430,6 +425,65 @@ export function presenceDelta(
   return null;
 }
 
+export interface PresenceApplyResult {
+  payload: WorkspaceHosts;
+  /** A row was safe to patch in place. */
+  applied: boolean;
+  /** The hosts payload must be pulled again before changing presence. */
+  refresh: boolean;
+  /** Canonical execution ids the event spelling resolved to. */
+  matches: string[];
+  ambiguous: boolean;
+}
+
+/** Resolve one connectivity event against execution targets. Connect and
+ *  presence frames are positive live evidence, so a unique alias may bring
+ *  its machine online in place. A disconnect is negative evidence only for
+ *  the canonical wire id: historical/ambiguous aliases can belong to dead
+ *  credentials while the machine's current channel is still up, so those
+ *  force an authoritative refresh instead of painting a false offline row. */
+export function applyPresenceUpdate(
+  payload: WorkspaceHosts,
+  deviceId: string,
+  online: boolean
+): PresenceApplyResult {
+  const needle = (deviceId || "").trim();
+  const rows = canonicalWorkspaceHostRows(payload);
+  if (!needle) return { payload, applied: false, refresh: false, matches: [], ambiguous: false };
+  const exact = rows.filter((h) => h.device_id === needle);
+  const aliasOnly = rows.filter((h) => h.device_id !== needle && hostRowMatches(h, needle));
+  const matches = [...exact, ...aliasOnly];
+  const ambiguous = matches.length > 1;
+  const canApply = !ambiguous && (
+    exact.length === 1 || (online && exact.length === 0 && aliasOnly.length === 1)
+  );
+  const refresh = ambiguous || (!online && exact.length === 0 && aliasOnly.length > 0);
+  if (!canApply) {
+    return {
+      payload,
+      applied: false,
+      refresh,
+      matches: matches.map((h) => h.device_id),
+      ambiguous,
+    };
+  }
+  const target = matches[0]?.device_id || needle;
+  const hosts = rows.map((h) =>
+    h.device_id === target ? { ...h, online, status: online ? "online" : "offline" } : h
+  );
+  return {
+    payload: {
+      ...payload,
+      hosts,
+      hub_offline: !hosts.some((h) => h.online),
+    },
+    applied: true,
+    refresh: false,
+    matches: [target],
+    ambiguous: false,
+  };
+}
+
 /** Apply a presence delta to a hosts payload — updates the member row's
  *  online/status and recomputes hub_offline off the member set (same
  *  approximation the relay serves: nothing connected => hub_offline). */
@@ -438,14 +492,7 @@ export function applyPresence(
   deviceId: string,
   online: boolean
 ): WorkspaceHosts {
-  const hosts = (payload.hosts || []).map((h) =>
-    h.device_id === deviceId ? { ...h, online, status: online ? "online" : "offline" } : h
-  );
-  return {
-    ...payload,
-    hosts,
-    hub_offline: !hosts.some((h) => h.online),
-  };
+  return applyPresenceUpdate(payload, deviceId, online).payload;
 }
 
 /** session.bound payload, normalized. */

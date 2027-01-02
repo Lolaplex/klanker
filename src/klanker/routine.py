@@ -1217,10 +1217,11 @@ def user_execution_owner_allows(user=None) -> bool:
     """Whether this host runs the personal schedules.
 
     They run in the home workspace, so the device that runs the schedules of
-    that workspace runs them too. Without such a device the lexicographically
-    first sync host executes. Local planes keep single-host behavior; a synced
-    plane with no proven membership stays closed rather than duplicating. No
-    failover is inferred: an offline host is preferable to duplicated jobs.
+    that workspace runs them too. Without such a device the deterministic
+    fleet-resolved sync spelling executes; invalid first evidence elects no
+    fallback. Local planes keep single-host behavior; a synced plane with no
+    proven membership stays closed rather than duplicating. No failover is
+    inferred: an offline host is preferable to duplicated jobs.
     """
     try:
         host = Host.from_env()
@@ -1235,14 +1236,26 @@ def user_execution_owner_allows(user=None) -> bool:
             # A merely declared synced fleet with no proven membership is not
             # single-host evidence; executing there can duplicate everywhere.
             return str(getattr(user, "sync_policy", "local") or "local") != "synced"
-        ids = _own_channel_device_ids(host)
         try:
-            hid = str(host.host_id() or "")
-            if hid:
-                ids.add(hid)
-        except Exception:  # noqa: BLE001
-            pass
-        return hosts[0] in ids
+            from .remote_dispatch import (
+                _fleet_route_info, _owner_fleet_context,
+                execution_spelling_is_local)
+
+            # The raw user-plane list is historical evidence, not authority.
+            # Keep the old deterministic first-spelling election, but resolve
+            # that spelling through the fleet projection.  Invalid evidence is
+            # not skipped over: skipping to another machine would be a silent
+            # failover and can duplicate execution while revocation evidence
+            # is still converging.
+            fleet_context = _owner_fleet_context()
+            first = hosts[0]
+            info = _fleet_route_info(first, _context=fleet_context)
+            if info.get("strict") and not str(info.get("target") or ""):
+                return False
+            return execution_spelling_is_local(
+                first, host_obj=host, _context=fleet_context)
+        except Exception:  # noqa: BLE001 - fail closed against duplicate execution
+            return False
     except Exception:  # noqa: BLE001 - fail closed against duplicate execution
         return False
 
@@ -1406,16 +1419,6 @@ def _register_failure_handler_once(sched: Any) -> None:
         _FAILURE_HANDLER_READY = True
 
 
-def _own_channel_device_ids(host: Any) -> set[str]:
-    """Channel device ids owned by this host across paired hubs."""
-    try:
-        hubs_path = Path(host.clients) / "hubs.json"
-        rows = (json.loads(hubs_path.read_text(encoding="utf-8")) or {}).get("hubs") or {}
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return set()
-    return {str(row.get("device_id") or "") for row in rows.values() if row.get("device_id")}
-
-
 def _execution_owner_label(ws: "Workspace | None") -> str:
     """Effective execution-owner representation: explicit execution.owner,
     falling back to default_host (klanker#317)."""
@@ -1432,8 +1435,9 @@ def execution_owner_allows(ws: "Workspace | None") -> bool:
 
     Ownerless legacy/local workspaces keep their pre-sync behavior. Once an
     owner is stamped, automatic and manual execution on every other host is
-    refuse-closed; either the durable host id or one of this host's paired
-    channel device ids may be the owner representation.
+    refuse-closed. Historic owner spellings are resolved through the same
+    owner-fleet projection as dispatch; revoked, ambiguous, foreign and
+    unproven reset spellings never fall back to local execution.
     """
     if ws is None:
         return True
@@ -1452,26 +1456,32 @@ def execution_owner_allows(ws: "Workspace | None") -> bool:
         # A workspace that is on this host alone has nobody to collide with.
         policy = str(getattr(ws, "sync_policy", "local") or "local").strip().lower()
         members = {str(x).strip() for x in (getattr(ws, "sync_hosts", None) or ())} - {""}
-        return policy == "local" or (bool(members) and members <= _own_ids(ws))
-    return owner in _own_ids(ws)
-
-
-def _own_ids(ws: "Workspace") -> set[str]:
-    """Every id of this host; empty when its identity cannot be proven."""
-    host = getattr(ws, "host", None)
-    if host is None:
+        if policy == "local":
+            return True
+        if not members:
+            return False
         try:
-            from agents_workspace import Host
+            from .remote_dispatch import (
+                _owner_fleet_context, execution_spelling_is_local)
 
-            host = Host.from_env()
-        except Exception:  # noqa: BLE001
-            return set()
-    ids = _own_channel_device_ids(host)
+            fleet_context = _owner_fleet_context()
+            return all(
+                execution_spelling_is_local(
+                    member, ws_id=str(getattr(ws, "id", "") or ""),
+                    host_obj=getattr(ws, "host", None),
+                    _context=fleet_context)
+                for member in members
+            )
+        except Exception:  # noqa: BLE001 - member proof uncertainty closes
+            return False
     try:
-        ids.add(str(host.host_id() or ""))
-    except Exception:  # noqa: BLE001
-        pass
-    return ids - {""}
+        from .remote_dispatch import execution_spelling_is_local
+
+        return execution_spelling_is_local(
+            owner, ws_id=str(getattr(ws, "id", "") or ""),
+            host_obj=getattr(ws, "host", None))
+    except Exception:  # noqa: BLE001 - owner proof uncertainty refuses execution
+        return False
 
 
 def _assert_execution_owner(ws: "Workspace | None") -> None:

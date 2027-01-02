@@ -41,18 +41,37 @@ def test_unknown_liveness_flags_nothing():
     assert _stale([_row("5f4e3d2c1b0a")], {}) == {"5f4e3d2c1b0a": ""}
 
 
-def test_liveness_reads_effective_owner_directory(monkeypatch):
-    monkeypatch.setattr(ownership, "owner_uid", lambda *_a, **_k: "u1")
-    monkeypatch.setattr(ownership, "read_user_devices_with_machines", lambda *_a, **_k: [
-        {"device_id": "d-old", "host_id": "h1", "status": "revoked"},
-        {"device_id": "d-new", "host_id": "h1", "status": "active"},
-        {"device_id": "d-gone", "host_id": "h2", "status": "revoked"},
-    ])
-    assert mgmt._owner_device_liveness(object()) == {
+def test_liveness_reads_effective_owner_directory(tmp_path, monkeypatch):
+    """Real fleet projection: credentials are granular, host ids machine-level."""
+    import os
+
+    from agents_workspace import Host
+
+    for key in list(os.environ):
+        if key.startswith(("AGENTS_", "KLANKER_")):
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AGENTS_HOST_DIR", str(tmp_path / "host"))
+    host = Host.from_env()
+    host.dir.mkdir(parents=True, exist_ok=True)
+    host.clients.mkdir(parents=True, exist_ok=True)
+    uid = host.ensure_owner_user().id
+
+    ownership.upsert_user_machine(
+        host, uid, "h1", display_name="Machine one",
+        credential_ids=["d-old", "d-new"], status="active")
+    ownership.upsert_user_machine(
+        host, uid, "h2", display_name="Machine two",
+        credential_ids=["d-gone"], status="revoked")
+    ownership.upsert_user_device(host, uid, "d-old", status="revoked")
+    ownership.upsert_user_device(host, uid, "d-new", label="current")
+    ownership.upsert_user_device(host, uid, "d-gone", status="revoked")
+
+    assert mgmt._owner_device_liveness(host) == {
         "d-old": False, "h1": True, "d-new": True, "d-gone": False, "h2": False}
 
     def broken(*_a, **_k):
         raise RuntimeError("store locked")
 
-    monkeypatch.setattr(ownership, "read_user_devices_with_machines", broken)
-    assert mgmt._owner_device_liveness(object()) is None
+    monkeypatch.setattr(ownership, "read_user_machines", broken)
+    assert mgmt._owner_device_liveness(host) is None

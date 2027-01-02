@@ -1565,9 +1565,23 @@ class UserSyncRuntime:
         except Exception:  # noqa: BLE001 - unknown/malformed users fail closed
             return None
 
+    @staticmethod
+    def _fleet_transport_negative_ids(projection: dict) -> set[str]:
+        """Spellings that must never become user-plane transport authority."""
+        from .remote_dispatch import fleet_transport_negative_ids
+
+        return fleet_transport_negative_ids(projection)
+
     @classmethod
-    def _user_allows_device(cls, uid: str, device_id: str) -> bool:
-        """user.json admission only; role proof is hub-local, not spoke-local."""
+    def _user_allows_device(cls, uid: str, device_id: str, *, _projection=None) -> bool:
+        """Fleet-projection user admission; aliases are never authority.
+
+        Before the uid cutover, unknown legacy spellings may still use
+        ``user.json`` exactly as the old closed set did.  Once the projection
+        knows the same spelling, its typed verdict is stronger than that
+        legacy list: alias-only, historical, revoked, ambiguous, local-IPC and
+        credentialless host-id rows close instead of gaining transport.
+        """
         device_id = str(device_id or "").strip()
         if not uid or not device_id:
             return False
@@ -1577,19 +1591,37 @@ class UserSyncRuntime:
         try:
             from agents_workspace import Host
 
-            from .ownership import read_user_devices_with_machines, uid_v2_complete
+            from .ownership import project_user_fleet, uid_v2_complete
 
             host = Host.from_env()
-            rows = [row for row in read_user_devices_with_machines(host, uid, transport_fallback=False)
-                    if row.get("device_id") == device_id]
-            if rows and any(row.get("status") == "revoked" for row in rows):
+            projection = _projection if _projection is not None else project_user_fleet(
+                host, uid, strict=True, transport_fallback=False)
+            if device_id in cls._fleet_transport_negative_ids(projection):
                 return False
-            if not uid_v2_complete(host):
-                # Pre-cutover compatibility: machine/device rows are only a
-                # mirror. user.json sync_hosts remains the legacy authority
-                # until the migration marker makes the uid directory authoritative.
-                return bool(user.allows_device(device_id))
-            return bool(rows) and all(row.get("status") == "active" for row in rows)
+            rows = [
+                row for row in list(projection.get("channel_credentials") or [])
+                + list(projection.get("historical_credentials") or [])
+                if str(row.get("device_id") or "") == device_id
+            ]
+            positive = False
+            if rows:
+                if any(str(row.get("status") or "") == "revoked" for row in rows):
+                    return False
+                positive = any(
+                    str(row.get("status") or "active") == "active"
+                    and bool(row.get("eligible"))
+                    and bool(row.get("channel_eligible"))
+                    for row in rows
+                )
+                if not positive:
+                    return False
+            if uid_v2_complete(host):
+                return positive
+            # Pre-cutover user.json remains the operator's closed set.  Typed
+            # positive evidence never widens it and typed negative evidence has
+            # already closed above; only unclassified unknown spellings use it
+            # exactly as before.
+            return bool(user.allows_device(device_id))
         except Exception:  # noqa: BLE001
             return False
 
@@ -1601,7 +1633,7 @@ class UserSyncRuntime:
         return cls._user_allows_device(uid, device_id)
 
     @classmethod
-    def _allows_user_device(cls, uid: str, device_id: str) -> bool:
+    def _allows_user_device(cls, uid: str, device_id: str, *, _projection=None) -> bool:
         """Transport-role-aware per-user ACL, fail-closed on every proof.
 
         ``host`` devices keep owner-fleet semantics. ``ws_member`` devices are
@@ -1614,7 +1646,7 @@ class UserSyncRuntime:
             return False
         role = _device_role(device_id)
         if role == "host":
-            return cls._user_allows_device(uid, device_id)
+            return cls._user_allows_device(uid, device_id, _projection=_projection)
         if role != "ws_member":
             return False
         try:
@@ -1628,7 +1660,7 @@ class UserSyncRuntime:
                 "user %s: ws_member device %s lacks member-binding proof",
                 uid, device_id)
             return False
-        if not cls._user_allows_device(uid, device_id):
+        if not cls._user_allows_device(uid, device_id, _projection=_projection):
             log.warning(
                 "user %s: ws_member device %s is not in user sync_hosts",
                 uid, device_id)
@@ -1833,17 +1865,32 @@ class UserSyncRuntime:
         try:
             from agents_workspace import Host
 
-            from .ownership import read_user_devices_with_machines, uid_v2_complete
+            from .ownership import project_user_fleet, uid_v2_complete
 
             host = Host.from_env()
-            rows = read_user_devices_with_machines(host, uid, transport_fallback=False)
+            projection = project_user_fleet(host, uid, strict=True, transport_fallback=False)
+            rows = list(projection.get("channel_credentials") or []) \
+                + list(projection.get("historical_credentials") or [])
+            from .remote_dispatch import fleet_positive_channel_ids
+
+            positive = fleet_positive_channel_ids(projection)
+            known = {
+                str(row.get("device_id") or "")
+                for row in rows
+                if str(row.get("device_id") or "")
+            }
+            negative = self._fleet_transport_negative_ids(projection)
             if uid_v2_complete(host):
-                members = {row.get("device_id") for row in rows
-                           if row.get("status") == "active" and row.get("device_id")}
+                members = set(positive)
             else:
-                members = set(user.sync_hosts or ())
-                members -= {row.get("device_id") for row in rows
-                            if row.get("status") == "revoked"}
+                members = {str(d).strip() for d in (user.sync_hosts or ())
+                           if str(d).strip()}
+                # Positive projection rows never widen the pre-cutover
+                # operator list by themselves; reconcile must write them into
+                # user.json first.  Classified non-positive rows are subtracted
+                # immediately so aliases cannot retain authority through the
+                # compatibility path.
+                members = members - ((known | negative) - positive)
         except Exception:  # noqa: BLE001
             return
         hub = self._hub
@@ -1854,7 +1901,8 @@ class UserSyncRuntime:
         except Exception:  # noqa: BLE001
             connected = set()
         for device_id in sorted(members):
-            if device_id not in connected or not self._allows_user_device(uid, device_id):
+            if device_id not in connected or not self._allows_user_device(
+                    uid, device_id, _projection=projection):
                 continue
             worker = self._hub_worker(device_id, uid)
             if worker is not None:

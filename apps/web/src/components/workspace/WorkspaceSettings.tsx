@@ -4,7 +4,7 @@ import type { KlankerInstance, WorkspaceRow } from "../../types/klanker";
 import { api } from "../../services/api";
 import { swrKey, useSWR, writeSWR } from "../../services/swrCache";
 import { buildPolicyPatch, deviceRoleBadge, isHubRow, mergeDeviceRows, normalizeSyncPolicy, shortId, type RepoEditRow } from "../../wsShare";
-import { friendlyHostName } from "../../hostPicker";
+import { canonicalDeviceIdFor, friendlyHostName } from "../../hostPicker";
 import { Select } from "../ui/Select";
 import { FoldersPicker } from "../FoldersPicker";
 import { WsSkillsRoutinesTab, WsMemoryTab, WsJobsTracesTab } from "../WsManageTabs";
@@ -246,8 +246,9 @@ export const WorkspaceSettings: React.FC<Props> = ({
         setSavedSettings((prev) => (prev.syncPolicy === relayed ? prev : { ...prev, syncPolicy: relayed }));
       }
       if (h.default_host) {
-        if (!defaultHostDirty.current) setDefaultHost((prev) => prev || h.default_host);
-        setSavedSettings((prev) => (prev.defaultHost !== "" || prev.defaultHost === h.default_host ? prev : { ...prev, defaultHost: h.default_host }));
+        const canonicalDefault = canonicalDeviceIdFor(h, h.default_host);
+        if (!defaultHostDirty.current) setDefaultHost((prev) => (prev === canonicalDefault ? prev : canonicalDefault));
+        setSavedSettings((prev) => (prev.defaultHost === canonicalDefault ? prev : { ...prev, defaultHost: canonicalDefault }));
       }
     }
     // Host-local checkout paths come from the relay (host_paths.json) —

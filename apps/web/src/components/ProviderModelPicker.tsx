@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Brain, Check, ChevronDown, ChevronRight, Monitor, RefreshCw, Star, Zap } from "lucide-react";
 import type { HostBinding, HostRow } from "../hostPicker";
+import { hostRowTargetMatches } from "../hostPicker";
 import type { ExecutionOptions, ModelPick, ProviderRow } from "../types/klanker";
 import { groupRows, isStarred, parseFreeId, pickerEligible, pickerRows, picksEqual, splitProviderRows, type PickRow } from "../providerPicker";
 import { modelDisplayLabel, prettifyModelId, providerDisplayName } from "../providerDisplay";
@@ -853,13 +854,14 @@ export function ProviderModelPicker({
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1">
             {hostSelector.rows.map((r) => {
-              const selected = hostSelector.binding.kind !== "unbound" && r.deviceId === hostSelector.binding.host;
+              const selected = hostRowTargetMatches(r, hostSelector.binding.host);
               const locked = hostSelector.binding.kind === "locked" || !!hostSelector.switching;
               return (
                 <button
                   type="button"
                   key={r.deviceId}
-                  disabled={locked || selected}
+                  aria-pressed={selected}
+                  disabled={locked || (selected && hostSelector.binding.kind !== "unbound") || !r.online}
                   data-testid={`model-picker-host-${r.deviceId}`}
                   onClick={() => hostSelector.onSwitch(r.deviceId)}
                   className={`inline-flex min-w-0 max-w-[140px] items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] disabled:opacity-60 ${

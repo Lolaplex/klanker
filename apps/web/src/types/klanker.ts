@@ -867,10 +867,14 @@ export interface WorkspaceHosts {
 }
 
 export interface WorkspaceHost {
+  /** Canonical execution wire id. Switch calls use this spelling only. */
   device_id: string;
+  /** Canonical machine identity when the relay serves fleet metadata. */
   host_id?: string;
-  /** Canonical authenticated-user uid when the relay serves user-plane
-   *  membership metadata; devices sharing it are replicas of one user. */
+  /** Scoped historical binding spellings that resolve to this machine. */
+  aliases?: string[];
+  /** Authenticated-user metadata some relays expose for account surfaces.
+   *  It is never an execution-target grouping key. */
   uid?: string;
   label: string;
   role: string;

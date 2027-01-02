@@ -67,6 +67,7 @@ import { t } from "../i18n.ts";
 import { INLINE_BYTES, UploadError, type SentAttachment } from "../pickedFile.ts";
 import { incompatibleRelayDetail } from "../relayCompat.ts";
 import { remoteMountId } from "../hostPicker.ts";
+import { normalizeWorkspaceHosts } from "../executionTargets.ts";
 import { mergeHiddenProviders, readHiddenProviders, setLocalProviderEnvActive, writeHiddenProviders } from "./providerCatalog.ts";
 import { normalizeNotificationItem, normalizeNotificationPrefs } from "../notifications.ts";
 import type { MainClientProfile } from "../mainClient.ts";
@@ -930,6 +931,7 @@ function mapWorkspaceHostRow(row: WireRow): WorkspaceHost {
     ...(row as object),
     device_id: wstr(row.device_id) || wstr(row.id) || "",
     host_id: wstr(row.host_id),
+    aliases: wstrlist(row.aliases),
     label: wstr(row.label) || wstr(row.device_id) || wstr(row.id) || "",
     role: wstr(row.role) || "",
     self: row.self === true,
@@ -945,7 +947,7 @@ function mapWorkspaceHosts(workspace: string, raw: unknown, workspaceRow?: Works
   const arr = Array.isArray(raw) ? raw : undefined;
   const o: WireRow = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as WireRow : {};
   const hostsWire = arr || (Array.isArray(o.hosts) ? o.hosts : []);
-  return {
+  const mapped: WorkspaceHosts = {
     ...(arr ? {} : (o as object)),
     workspace: wstr(o.workspace) || workspace,
     sync_policy: wstr(o.sync_policy) || workspaceRow?.sync_policy || "local",
@@ -965,6 +967,7 @@ function mapWorkspaceHosts(workspace: string, raw: unknown, workspaceRow?: Works
     shared_member_count: wnum(o.shared_member_count),
     sync_state: wstr(o.sync_state),
   };
+  return normalizeWorkspaceHosts(mapped);
 }
 
 function mapInboxCountMap(raw: unknown): Record<string, number | Record<string, WsInboxPersona>> {

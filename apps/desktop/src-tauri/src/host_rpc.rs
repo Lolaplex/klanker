@@ -1131,11 +1131,16 @@ fn device_label() -> String {
 fn supervise(app: tauri::AppHandle, shutdown: Arc<AtomicBool>) {
     let providers = ProviderTable::desktop_default(Some(app.clone()));
     let instance_id = "local";
-    let client_host_id = crate::desktop_host_dir()
-        .and_then(|d| crate::desktop_host_id_at(&d))
-        .unwrap_or_default();
     let mut attempt: u32 = 0;
     while !shutdown.load(Ordering::SeqCst) {
+        let client_host_id = match crate::require_desktop_host_id() {
+            Ok(id) => id,
+            Err(e) => {
+                eprintln!("[host-rpc] {e}; host rpc paused");
+                std::thread::sleep(RETRY_POLL);
+                continue;
+            }
+        };
         let Some(target) = resolve_target(&app) else {
             std::thread::sleep(RETRY_POLL);
             continue;
