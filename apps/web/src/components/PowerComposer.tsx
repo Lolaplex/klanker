@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, AudioLines, Mic, Paperclip, Square, X } from "lucide-react";
 const VoiceRecordingBar = lazy(() => import("./VoiceRecordingBar"));
+const HostPicker = lazy(() => import("./HostPicker").then((m) => ({ default: m.HostPicker })));
 import type { ExecutionOptions, KlankerInstance, ModelPick, ProviderRow, AgentCommand } from "../types/klanker";
 import { api } from "../services/api";
 import {
@@ -792,6 +793,18 @@ export function PowerComposer(props: {
             onPickHelpers={onPickHelpers}
             hostSelector={hostSelector}
           />
+          {hostSelector ? (
+            <Suspense fallback={null}>
+              <HostPicker
+                rows={hostSelector.rows}
+                binding={hostSelector.binding}
+                switching={hostSelector.switching}
+                note={hostSelector.note}
+                onSwitch={hostSelector.onSwitch}
+                placement="composer"
+              />
+            </Suspense>
+          ) : null}
           <div className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1.5">
             {steerNote ? (
               <span className="min-w-0 max-w-28 truncate text-[10px] text-ink-muted md:max-w-40" title={steerNote}>{steerNote}</span>

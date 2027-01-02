@@ -300,6 +300,191 @@ def _device_role(device_id: str) -> str:
         return ""
 
 
+def _owner_fleet_snapshot(host, *, projection=None) -> tuple[bool, set[str], dict]:
+    """Strict owner projection presence plus positive channel credentials.
+
+    The workspace op ACL compiler already consumes this projection.  Control
+    frames need the same distinction here: machine credential/host-id aliases
+    explain history, but only active eligible channel rows can carry sync
+    authority.
+    """
+    try:
+        from .ownership import owner_uid, project_user_fleet
+
+        uid = owner_uid(host, create=False)
+        if not uid:
+            return False, set(), {}
+        if projection is None:
+            try:
+                projection = project_user_fleet(host, uid, strict=True)
+            except Exception:  # noqa: BLE001 - present-but-unreadable proof closes
+                return True, set(), {"projection_error": True}
+    except Exception:  # noqa: BLE001 - no owner plane is legacy mode
+        return False, set(), {}
+    present = any(projection.get(key) for key in (
+        "machines", "channel_credentials", "historical_credentials", "bindings"))
+    from .remote_dispatch import fleet_positive_channel_ids
+
+    channels = fleet_positive_channel_ids(projection)
+    return present, channels, projection
+
+
+def _projection_route_context(host, projection: dict):
+    """Remote-dispatch context for reusing one already-read owner projection."""
+    try:
+        from .ownership import owner_uid
+
+        uid = owner_uid(host, create=False)
+    except Exception:  # noqa: BLE001 - no uid means no foreign-plane context
+        uid = ""
+    return (host, uid, projection, {}) if uid else None
+
+
+def _owner_fleet_negative_ids(host, *, fleet_snapshot=None) -> set[str]:
+    """Spellings with typed negative owner-fleet evidence.
+
+    Unknown legacy member rows stay untouched for mixed-version migration;
+    classified aliases/revoked/ambiguous/credentialless rows must never be
+    reintroduced into ``sync_hosts`` by an announce replay.
+    """
+    present, _channels, projection = fleet_snapshot or _owner_fleet_snapshot(host)
+    if not present:
+        return set()
+    from .remote_dispatch import fleet_transport_negative_ids
+
+    return fleet_transport_negative_ids(projection)
+
+
+def _owner_member_channel(host, owner: str, ws_id: str = "", *, fleet_snapshot=None, _admitted=None) -> str:
+    """Positive workspace-admitted channel for a persisted owner spelling.
+
+    Owner spellings are execution evidence, not members in their own right.
+    In fleet mode an unresolvable/unadmitted spelling adds nothing rather than
+    being copied back into ``sync_hosts`` as raw authority.
+    """
+    owner = str(owner or "").strip()
+    if not owner:
+        return ""
+    fleet_present, _channels, projection = fleet_snapshot or _owner_fleet_snapshot(host)
+    context = _projection_route_context(host, projection) if fleet_present else None
+    try:
+        from .remote_dispatch import fleet_channel_for_identity
+
+        channel = fleet_channel_for_identity(owner, ws_id=ws_id, _context=context)
+    except Exception:  # noqa: BLE001
+        channel = ""
+    if not fleet_present:
+        return channel or owner
+    if not channel:
+        return ""
+    admitted = None
+    if isinstance(context, tuple) and len(context) >= 4 and isinstance(context[3], dict):
+        admitted = context[3].get(str(ws_id or ""))
+    if admitted is None:
+        if _admitted is not None:
+            admitted = frozenset(_admitted)
+        else:
+            try:
+                from .ownership import compile_workspace_devices
+
+                ws = host.workspace(ws_id) if ws_id and host.workspace_exists(ws_id) else None
+                admitted = compile_workspace_devices(host, ws, strict=False) if ws is not None else frozenset()
+            except Exception:  # noqa: BLE001
+                return ""
+    return channel if channel in admitted else ""
+
+
+def _execution_owner_device(host, owner: str, device_id: str, ws_id: str = "", *, fleet_snapshot=None, _admitted=None) -> bool:
+    """True when a channel device is the current owner-machine identity.
+
+    Legacy stores keep exact owner equality.  In fleet mode neither raw alias
+    equality nor DID similarity is enough; both spellings must resolve to the
+    same canonical owner machine, with the current-channel comparison as the
+    normal credential path.
+    """
+    owner = str(owner or "").strip()
+    device_id = str(device_id or "").strip()
+    if not owner or not device_id:
+        return False
+    fleet_present, _channels, projection = fleet_snapshot or _owner_fleet_snapshot(host)
+    if not fleet_present:
+        return device_id == owner
+    try:
+        from .remote_dispatch import _fleet_route_info
+
+        context = _projection_route_context(host, projection)
+        if isinstance(context, tuple) and len(context) >= 4 \
+                and isinstance(context[3], dict) and _admitted is not None:
+            context[3][str(ws_id or "")] = frozenset(_admitted)
+        # The sender side must itself be a strict current channel spelling.
+        # Historical aliases and mixed-version unknown passthroughs may still
+        # route for compatibility, but neither is authenticated owner proof.
+        device_info = _fleet_route_info(device_id, ws_id=ws_id, _context=context)
+        if not device_info.get("strict") \
+                or str(device_info.get("channel") or "") != device_id \
+                or not str(device_info.get("target") or ""):
+            return False
+        owner_info = _fleet_route_info(owner, ws_id=ws_id, _context=context)
+        owner_channel = str(owner_info.get("channel") or "") \
+            if owner_info.get("strict") and owner_info.get("target") else ""
+        if owner_channel and device_id == owner_channel:
+            return True
+        owner_machine = str(owner_info.get("machine") or "") \
+            if owner_info.get("strict") and owner_info.get("target") else ""
+        device_machine = str(device_info.get("machine") or "")
+        return bool(owner_machine and device_machine and owner_machine == device_machine)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _owner_announce_authorized(host, device_id: str, sender_role: str,
+                               owner: str, existing_members: set[str],
+                               ws_id: str = "", *, fleet_snapshot=None,
+                               _admitted=None) -> bool:
+    """Workspace-owner announce authorization without alias authority.
+
+    Mixed-version stores without owner-fleet evidence keep the pre-v2 closed
+    behavior exactly.  Once typed fleet evidence exists, raw equality with a
+    persisted owner spelling is meaningless: the sender must be a host-role,
+    workspace-admitted positive owner channel.  The exact current channel for
+    the owner spelling is authoritative; another already-member co-owner host
+    channel may announce only through the existing overlap rule.
+    """
+    fleet_present, _channels, projection = fleet_snapshot or _owner_fleet_snapshot(host)
+    if not fleet_present:
+        return device_id == owner or _coowner_overlap(
+            host, device_id, sender_role, owner, existing_members, ws_id=ws_id,
+            fleet_snapshot=(fleet_present, _channels, projection))
+    if sender_role != "host":
+        return False
+    try:
+        from .ownership import compile_workspace_devices
+        from .remote_dispatch import fleet_channel_for_identity
+
+        if _admitted is not None:
+            admitted = frozenset(_admitted)
+        else:
+            ws = host.workspace(ws_id) if ws_id and host.workspace_exists(ws_id) else None
+            admitted = compile_workspace_devices(host, ws, strict=False) if ws is not None else frozenset()
+    except Exception:  # noqa: BLE001 - compile uncertainty is denial
+        return False
+    if device_id not in admitted:
+        return False
+    try:
+        context = _projection_route_context(host, projection)
+        if isinstance(context, tuple) and len(context) >= 4 and isinstance(context[3], dict):
+            context[3][str(ws_id or "")] = frozenset(admitted)
+        owner_channel = fleet_channel_for_identity(
+            owner, ws_id=ws_id, _context=context)
+    except Exception:  # noqa: BLE001
+        owner_channel = ""
+    if owner_channel and device_id == owner_channel:
+        return True
+    return _coowner_overlap(
+        host, device_id, sender_role, owner, existing_members, ws_id=ws_id,
+        fleet_snapshot=(fleet_present, _channels, projection), _admitted=admitted)
+
+
 def _ws_control_strict() -> bool:
     """KLANKER_REQUIRE_SIGNED_WS_CONTROL truthy: unsigned ws control
     frames are refused, not just unsigned-but-present signatures."""
@@ -440,7 +625,7 @@ def _ws_control_auth_ok(sender: str, ws_id: str, kind: str,
     return bool(ok)
 
 
-def _sender_scrub_authorizer(device_id: str):
+def _sender_scrub_authorizer(device_id: str, ws_id: str = ""):
     """Live scrub-authority check for one authenticated sender device.
 
     v1 interim gate for klanker#325: a replicated op='scrub' physically
@@ -458,7 +643,31 @@ def _sender_scrub_authorizer(device_id: str):
     device = str(device_id or "")
 
     def _authorize(actor: str, note) -> bool:
-        return bool(device) and _device_role(device) == "host"
+        if not device or _device_role(device) != "host":
+            return False
+        try:
+            from agents_workspace import Host
+
+            host = Host.from_env()
+            present, channels, _projection = _owner_fleet_snapshot(host)
+        except Exception:  # noqa: BLE001 - fleet evidence uncertainty closes
+            return False
+        if present:
+            if device not in channels:
+                return False
+            if ws_id:
+                try:
+                    from .ownership import compile_workspace_devices
+
+                    ws = host.workspace(ws_id) if host.workspace_exists(ws_id) else None
+                    if ws is None or device not in compile_workspace_devices(host, ws, strict=False):
+                        return False
+                except Exception:  # noqa: BLE001 - workspace admission uncertainty closes
+                    return False
+            return True
+        # Pre-control-plane compatibility: the authenticated host-role device
+        # is exactly the old closed scrub authority.
+        return True
 
     return _authorize
 
@@ -475,16 +684,46 @@ def _always_on_host(host) -> str:
 
 
 def _coowner_overlap(host, device_id: str, sender_role: str,
-                     owner: str, existing_members: set[str]) -> bool:
+                     owner: str, existing_members: set[str],
+                     ws_id: str = "", *, fleet_snapshot=None,
+                     _admitted=None) -> bool:
     """True when a non-owner sender may still announce for an existing
     ws because BOTH ends are the same operator's own paired ``host``
     fleet AND the sender is ALREADY a member of ``ws.sync_hosts``.
     Non-member host devices (even paired) can never self-add to an
-    unshared workspace via forged ws:announce (klanker w20b)."""
+    unshared workspace via forged ws:announce (klanker w20b).
+
+    With sync-v2 fleet evidence, raw equality with ``execution.owner`` is not
+    enough: the owner spelling may be a machine id or a historic alias.  The
+    sender must be an eligible workspace-admitted owner channel and the owner
+    spelling must resolve inside that same owner plane.  Aliases themselves
+    still carry no authority.
+    """
     if sender_role != "host":
         return False
     if device_id not in existing_members:
         return False
+    fleet_present, _channels, projection = fleet_snapshot or _owner_fleet_snapshot(host)
+    if fleet_present:
+        try:
+            from .ownership import compile_workspace_devices
+
+            ws = host.workspace(ws_id) if ws_id and host.workspace_exists(ws_id) else None
+            admitted = _admitted if _admitted is not None else (
+                compile_workspace_devices(host, ws, strict=False) if ws is not None else frozenset())
+        except Exception:  # noqa: BLE001 - compile uncertainty is denial
+            return False
+        if device_id not in admitted:
+            return False
+        # An always-on hub takes over scheduling, not the originating
+        # laptop's right to update workspace metadata. Guest membership
+        # alone is insufficient: require a positive owner-plane channel.
+        if device_id in _channels and owner == str(host.host_id()):
+            return True
+        return _execution_owner_device(
+            host, owner, device_id, ws_id=ws_id,
+            fleet_snapshot=(fleet_present, _channels, projection),
+            _admitted=admitted)
     try:
         if owner and owner == str(host.host_id() or ""):
             return True
@@ -3828,6 +4067,12 @@ class SyncRuntime:
                 ws_id, device_id, tombstone.get("source") or "local")
             return
         origin = str(payload.get("origin_host_id") or "").strip()
+        fleet_snapshot = _owner_fleet_snapshot(host)
+        negative = _owner_fleet_negative_ids(host, fleet_snapshot=fleet_snapshot)
+        if device_id in negative or fleet_snapshot[2].get("projection_error"):
+            log.warning("ws %s: ineligible announce sender %s", ws_id, device_id)
+            return
+        admitted = None
         exists = host.workspace_exists(ws_id)
         if exists:
             ws = host.workspace(ws_id)
@@ -3849,13 +4094,25 @@ class SyncRuntime:
                     "set an owner or share it explicitly", ws_id, device_id)
                 return
             existing_members = set(getattr(ws, "sync_hosts", None) or ())
-            if device_id != owner and not _coowner_overlap(
-                    host, device_id, sender_role, owner, existing_members):
+            if fleet_snapshot[0]:
+                try:
+                    from .ownership import compile_workspace_devices
+
+                    admitted = compile_workspace_devices(host, ws, strict=False)
+                except Exception:  # noqa: BLE001 - callers fail closed on empty proof
+                    admitted = frozenset()
+            if not _owner_announce_authorized(
+                    host, device_id, sender_role, owner, existing_members,
+                    ws_id=ws_id, fleet_snapshot=fleet_snapshot,
+                    _admitted=admitted):
                 log.warning(
                     "ws %s: announce from non-owner %s dropped",
                     ws_id, device_id)
                 return
         else:
+            if fleet_snapshot[0] and (sender_role != "host" or device_id not in fleet_snapshot[1]):
+                log.warning("ws %s: provisioning requires an owner channel", ws_id)
+                return
             ws = _create_workspace(
                 host, ws_id, str(payload.get("label") or ws_id), origin,
                 persona=(wire_meta or {}).get("default_persona") or "default",
@@ -3874,6 +4131,13 @@ class SyncRuntime:
             # precedes the owner's real failover/lease claim.
             ws = host.workspace(ws_id)
         ws = _stamp_origin(host, ws_id, ws, origin)
+        if admitted is None and fleet_snapshot[0]:
+            try:
+                from .ownership import compile_workspace_devices
+
+                admitted = compile_workspace_devices(host, ws, strict=False)
+            except Exception:  # noqa: BLE001 - callers fail closed on empty proof
+                admitted = frozenset()
         policy = _payload_policy(payload)
         with self._lock:
             entry = self._ws_lookup.get(ws_id)
@@ -3888,9 +4152,14 @@ class SyncRuntime:
             # us is missing from its list because it cannot know them yet.
             # Only members the sender knew about can be removed by it.
             members |= existing_members - known
+        members -= negative
         members.add(device_id)
         if owner:
-            members.add(owner)
+            owner_member = _owner_member_channel(
+                host, owner, ws_id=ws_id, fleet_snapshot=fleet_snapshot,
+                _admitted=admitted)
+            if owner_member:
+                members.add(owner_member)
         policy = announced_policy(host, ws, policy, members)
         try:
             # label rides the same desired-state frame: a rename on the
@@ -3966,16 +4235,26 @@ class SyncRuntime:
         ws = self._ws_live(ws_id)
         if ws is None or not self._ws_member(ws_id, device_id):
             return
-        if str((getattr(ws, "execution", None) or {}).get("owner") or "") \
-                == device_id:
-            self._hub_owner_leave(hub, device_id, ws_id, ws)
-            return
-        members = set(getattr(ws, "sync_hosts", None) or ())
-        members.discard(device_id)
         try:
             from agents_workspace import Host
 
-            Host.from_env().update_workspace(
+            host = Host.from_env()
+        except Exception:  # noqa: BLE001
+            return
+        owner = str((getattr(ws, "execution", None) or {}).get("owner") or "")
+        if _execution_owner_device(host, owner, device_id, ws_id=ws_id):
+            self._hub_owner_leave(hub, device_id, ws_id, ws)
+            return
+        try:
+            from .ownership import compile_workspace_devices
+
+            members = set(compile_workspace_devices(host, ws, strict=False))
+        except Exception:  # noqa: BLE001 - membership uncertainty never rewrites ACLs
+            log.warning("ws %s: revoke member compile failed", ws_id)
+            return
+        members.discard(device_id)
+        try:
+            host.update_workspace(
                 ws_id, sync_hosts=sorted(members))
         except (TypeError, ValueError) as exc:
             log.warning("ws %s: revoke member write failed: %s", ws_id, exc)
@@ -4005,7 +4284,16 @@ class SyncRuntime:
         recorded so a later re-share by the same owner passes the
         ownership check instead of dying on the unowned-ws hijack guard.
         """
-        members = set(getattr(ws, "sync_hosts", None) or ())
+        try:
+            from agents_workspace import Host
+
+            from .ownership import compile_workspace_devices
+
+            host = Host.from_env()
+            members = set(compile_workspace_devices(host, ws, strict=False))
+        except Exception:  # noqa: BLE001 - membership uncertainty never rewrites ownership
+            log.warning("ws %s: owner-leave member compile failed", ws_id)
+            return
         members.discard(device_id)
         successors = sorted(
             d for d in members if _device_role(d) in ("host", "client"))
@@ -4014,9 +4302,7 @@ class SyncRuntime:
             str(exec_prev.get("owner") or device_id)
         keep = sorted(members) if successors else []
         try:
-            from agents_workspace import Host
-
-            Host.from_env().update_workspace(
+            host.update_workspace(
                 ws_id, sync_hosts=keep,
                 execution={**exec_prev, "owner": new_owner})
         except (TypeError, ValueError) as exc:
@@ -4074,7 +4360,7 @@ class SyncRuntime:
                     book=self._book_for(ws_dir),
                     peer_node=self._device_host(device_id),
                     forward_events=True,
-                    scrub_authorizer=_sender_scrub_authorizer(device_id),
+                    scrub_authorizer=_sender_scrub_authorizer(device_id, ws_id),
                     is_hub=True,
                 )
                 self._hub_workers[key] = w
@@ -4730,8 +5016,8 @@ def sync_workspaces() -> dict:
             from .ownership import compile_workspace_devices
 
             hosts = compile_workspace_devices(Host.from_env(), ws)
-        except Exception:  # noqa: BLE001 - compilation failure stays legacy-closed
-            hosts = frozenset(str(h) for h in hosts if str(h))
+        except Exception:  # noqa: BLE001 - compilation uncertainty closes fan-out
+            hosts = frozenset()
         out[str(ws.id)] = {
             "dir": ws.dir,
             "hosts": frozenset(str(h) for h in hosts),
@@ -4987,12 +5273,20 @@ def _ws_allows_device(ws_id: str, device_id: str) -> bool:
         ws = Host.from_env().workspace(ws_id)
     except Exception:  # noqa: BLE001
         return False
-    allows = getattr(ws, "allows_device", None)
-    if callable(allows):
-        return bool(allows(device_id))
-    if getattr(ws, "sync_policy", "local") == "local":
+    try:
+        syncable = getattr(ws, "is_syncable", None)
+        if callable(syncable) and not syncable():
+            return False
+    except Exception:  # noqa: BLE001
         return False
-    return device_id in (getattr(ws, "sync_hosts", None) or ())
+    try:
+        from agents_workspace import Host
+
+        from .ownership import compile_workspace_devices
+
+        return device_id in compile_workspace_devices(Host.from_env(), ws, strict=False)
+    except Exception:  # noqa: BLE001 - compiler failure closes approval injection
+        return False
 
 
 def approval_apply(kind: str, payload: dict, device_id: str = "") -> None:
@@ -5101,9 +5395,8 @@ def _ws_member_ids(ws_id: str) -> list[str]:
             from .ownership import compile_workspace_devices
 
             return sorted(str(d) for d in compile_workspace_devices(host, ws) if d)
-        except Exception:  # noqa: BLE001
-            return sorted(str(d) for d in
-                          (getattr(ws, "sync_hosts", None) or ()) if d)
+        except Exception:  # noqa: BLE001 - compiler uncertainty closes fan-out
+            return []
     except Exception:  # noqa: BLE001
         return []
 

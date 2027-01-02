@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sharing a workspace with other people as guests is gone, together with the `workspace share/unshare/members/invite/join` commands and the guest execution knobs; pairing and syncing your own devices is unchanged.
 
 ### Fixed
+
+- The chat and model pickers now show one execution target per machine
+  instead of listing old pairing IDs and superseded hub IDs as devices.
+  Offline machines remain visible but cannot be selected. Existing chat
+  bindings can follow a replacement channel without rewriting history.
 - Overview now hydrates instantly on first paint from persistent localStorage SWR cache and preloaded chunks instead of waiting on sequential boot waterfalls.
 - Hub hosts no longer flag offline/sleeping peers as sync errors or warning badges; only real inbound/receiving, hub connectivity, auth, or workspace collision failures surface sync errors.
 - Revoked, dismissed, and orphaned ghost devices are now pruned from workspace hosts, workspace device counts, host pickers, and sync status affected-device lists, and immediately purged from workspace `sync_hosts` on revoke or delete.

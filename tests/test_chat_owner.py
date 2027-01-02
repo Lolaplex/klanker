@@ -21,7 +21,8 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.delenv("KLANKER_CHAT_OWNER", raising=False)
     host = Host.from_env()
     host.dir.mkdir(parents=True, exist_ok=True)
-    host.create("w1")
+    uid = host.ensure_owner_user().id
+    host.create("w1", sync_policy="synced", sync_hosts=["dev-self", "dev-new"])
     (host.dir / "clients").mkdir(parents=True, exist_ok=True)
     (host.dir / "clients" / "hubs.json").write_text(
         json.dumps({"hubs": {"h1": {"device_id": "dev-self",
@@ -29,17 +30,13 @@ def ws(tmp_path, monkeypatch):
         encoding="utf-8")
     monkeypatch.setenv("AGENTS_WORKSPACE", "w1")
     monkeypatch.setattr(rd, "_connected_channel_devices", lambda: None)
-    monkeypatch.setattr(ownership, "owner_uid", lambda *_a, **_k: "u_1")
-    monkeypatch.setattr(ownership, "read_user_devices", lambda *_a, **_k: [
-        {"device_id": "dev-new", "status": "active"}])
-    monkeypatch.setattr(ownership, "list_user_machines", lambda *_a, **_k: [
-        {"host_id": PEER, "credential_ids": ["dev-old", "dev-new"],
-         "device_id": "dev-old", "status": "active"},
-        {"host_id": "host_gone", "credential_ids": ["dev-gone"],
-         "device_id": "dev-gone", "status": "revoked"},
-        {"host_id": "host_me", "credential_ids": ["dev-replaced"],
-         "device_id": "dev-self", "status": "active", "is_self": True},
-    ])
+    for device in ("dev-new", "dev-self"):
+        ownership.upsert_user_device(host, uid, device, status="active")
+    ownership.upsert_user_machine(host, uid, PEER, credential_ids=["dev-old", "dev-new"])
+    ownership.upsert_user_machine(host, uid, "host_gone", credential_ids=["dev-gone"],
+                                  status="revoked")
+    ownership.upsert_user_machine(host, uid, host.host_id(),
+                                  credential_ids=["dev-replaced", "dev-self"])
     return host.workspace("w1")
 
 
@@ -122,7 +119,8 @@ def test_replaced_pairing_of_this_computer_is_still_this_computer(ws):
         bind_session(conn, SID, "dev-replaced")
     finally:
         conn.close()
-    assert rd._resolve_target(SID, "w1") == "dev-self"
+    assert rd._resolve_target(SID, "w1") == ws.host.host_id()
+    assert _host(ws) == "dev-replaced"
     assert session_bind_gate(SID, "git")["bound"] is True
 
 
@@ -132,9 +130,9 @@ def test_take_over_here_binds_the_answering_host(ws):
         bind_session(conn, SID, "dev-new")
     finally:
         conn.close()
-    assert mgmt.session_host_switch("w1", SID, "self")["host"] == "dev-self"
-    assert _host(ws) == "dev-self"
-    assert rd._resolve_target(SID, "w1") == "dev-self"
+    assert mgmt.session_host_switch("w1", SID, "self")["host"] == ws.host.host_id()
+    assert _host(ws) == ws.host.host_id()
+    assert rd._resolve_target(SID, "w1") == ws.host.host_id()
 
 
 def test_claimed_chat_gets_its_worktree_at_the_first_coding_tool(

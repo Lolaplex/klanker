@@ -18,8 +18,13 @@ pub mod updater;
 pub mod watchdog;
 
 use serde_json::{Map, Value};
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 
 // --- opt-in startup tracing -------------------------------------------------
 
@@ -119,45 +124,220 @@ pub(crate) fn desktop_host_dir() -> Result<PathBuf, String> {
     desktop_host_dir_with(raw.as_deref())
 }
 
-/// Read persistent `host_id` from `<host>/agents.json`, minting and atomically
-/// storing `host_<hex>` if absent while preserving existing fields.
-pub(crate) fn desktop_host_id_at(host_dir: &Path) -> Result<String, String> {
-    fs::create_dir_all(host_dir).map_err(|e| format!("create host dir: {e}"))?;
-    let agents_path = host_dir.join("agents.json");
-    let mut map: Map<String, Value> = if agents_path.exists() {
-        let raw = fs::read_to_string(&agents_path).unwrap_or_default();
-        if raw.trim().is_empty() {
-            Map::new()
-        } else {
-            serde_json::from_str::<Value>(&raw)
-                .ok()
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default()
-        }
-    } else {
-        Map::new()
-    };
+// --- canonical cross-process agents.json mutation protocol ------------------
+//
+// This uses the same synchronization protocol as agents-workspace
+// `Host.update_host_config`: writers serialize on
+// `<host>/run/agents.json.lock`, strictly distinguish a
+// missing config from an unreadable/malformed one, then perform one atomic
+// read-merge-write. The lock handle itself is the lock; dropping it after a
+// crash or normal return releases the OS advisory lock. Windows peers can
+// surface ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33), which are
+// retried like a held lock.
+const HOST_CONFIG_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
-    if let Some(existing) = map
-        .get("host_id")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Ok(existing.to_string());
+struct HostConfigLock {
+    _file: File,
+}
+
+fn host_config_lock_path(host_dir: &Path) -> PathBuf {
+    host_dir.join("run").join("agents.json.lock")
+}
+
+fn is_lock_sharing_violation(e: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33))
+}
+
+fn acquire_host_config_lock(host_dir: &Path) -> Result<HostConfigLock, String> {
+    let lock_path = host_config_lock_path(host_dir);
+    if let Some(parent) = lock_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("create host lock dir: {e}"))?;
+    }
+    let deadline = Instant::now() + HOST_CONFIG_LOCK_TIMEOUT;
+    let mut delay = Duration::from_millis(5);
+    loop {
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true).create(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        match opts.open(&lock_path) {
+            Ok(file) => match file.try_lock() {
+                Ok(()) => return Ok(HostConfigLock { _file: file }),
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(e)) => {
+                    if !is_lock_sharing_violation(&e) {
+                        return Err(format!("lock host config: {e}"));
+                    }
+                }
+            },
+            Err(e) => {
+                if !is_lock_sharing_violation(&e) {
+                    return Err(format!("open host config lockfile: {e}"));
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "host config lock timeout ({})",
+                lock_path.display()
+            ));
+        }
+        std::thread::sleep(delay);
+        delay = (delay * 2).min(Duration::from_millis(200));
+    }
+}
+
+fn read_host_config_strict(agents_path: &Path) -> Result<Map<String, Value>, String> {
+    let raw = match fs::read_to_string(agents_path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(e) => {
+            return Err(format!(
+                "unreadable host config: {}: {e}",
+                agents_path.display()
+            ));
+        }
+    };
+    let value: Value = serde_json::from_str(&raw).map_err(|e| {
+        format!("malformed host config: {}: {e}", agents_path.display())
+    })?;
+    value.as_object().cloned().ok_or_else(|| {
+        format!(
+            "host config must contain a JSON object: {}",
+            agents_path.display()
+        )
+    })
+}
+
+const B58_ALPHABET: &[u8; 58] =
+    b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+fn base58_encode(data: &[u8]) -> String {
+    let zeros = data.iter().take_while(|byte| **byte == 0).count();
+    let mut digits: Vec<u8> = Vec::new();
+    for byte in data.iter().skip(zeros) {
+        let mut carry = *byte as u16;
+        for digit in digits.iter_mut() {
+            carry += (*digit as u16) << 8;
+            *digit = (carry % 58) as u8;
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push((carry % 58) as u8);
+            carry /= 58;
+        }
+    }
+    let mut out = "1".repeat(zeros);
+    for digit in digits.iter().rev() {
+        out.push(B58_ALPHABET[*digit as usize] as char);
+    }
+    out
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn read_public_key_half(
+    file: &mut File,
+    offset: u64,
+    hex_encoded: bool,
+) -> Result<Vec<u8>, String> {
+    let len = if hex_encoded { 64 } else { 32 };
+    let mut raw = vec![0u8; len];
+    file.seek(SeekFrom::Start(offset))
+        .and_then(|_| file.read_exact(&mut raw))
+        .map_err(|e| format!("read host key public half: {e}"))?;
+    if !hex_encoded {
+        return Ok(raw);
+    }
+    let mut out = Vec::with_capacity(32);
+    for pair in raw.chunks_exact(2) {
+        let hi = hex_nibble(pair[0]).ok_or_else(|| "host key hex is malformed".to_string())?;
+        let lo = hex_nibble(pair[1]).ok_or_else(|| "host key hex is malformed".to_string())?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
+/// DID fallback for the canonical agents-keys sodium secret layout. The file
+/// stores seed||public-key; only the public half is read. Seed-only legacy
+/// files stay fail-closed because deriving them here would require reading
+/// private key material into the desktop process.
+fn legacy_host_key_did(host_dir: &Path) -> Result<Option<String>, String> {
+    let path = host_dir.join("keys").join("host.ed25519");
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("unreadable host key: {}: {e}", path.display())),
+    };
+    let len = file
+        .metadata()
+        .map_err(|e| format!("stat host key: {}: {e}", path.display()))?
+        .len();
+    if len == 0 {
+        return Ok(None);
     }
 
-    let minted = format!("host_{}", uuid::Uuid::new_v4().simple());
-    map.insert("host_id".to_string(), Value::String(minted.clone()));
-    let mut payload = serde_json::to_string_pretty(&Value::Object(map)).map_err(|e| e.to_string())?;
-    payload.push('\n');
+    let tail_len = len.min(4) as usize;
+    let mut tail = vec![0u8; tail_len];
+    file.seek(SeekFrom::End(-(tail_len as i64)))
+        .and_then(|_| file.read_exact(&mut tail))
+        .map_err(|e| format!("read host key trailer: {}: {e}", path.display()))?;
+    let trailing = tail
+        .iter()
+        .rev()
+        .take_while(|b| matches!(**b, b'\r' | b'\n'))
+        .count() as u64;
+    let effective_len = if matches!(len, 64 | 128) {
+        len
+    } else {
+        len.saturating_sub(trailing)
+    };
+    let (offset, hex_encoded) = match effective_len {
+        64 => (32, false),
+        128 => (64, true),
+        _ => {
+            return Err(format!(
+                "unsupported host key format: {} (len {effective_len}); refusing to mint a replacement host_id",
+                path.display()
+            ))
+        }
+    };
+    let public = read_public_key_half(&mut file, offset, hex_encoded)
+        .map_err(|e| format!("{}: {}", path.display(), e))?;
+    if public.len() != 32 {
+        return Err(format!("host key public half is malformed: {}", path.display()));
+    }
+    let mut prefixed = Vec::with_capacity(34);
+    prefixed.extend_from_slice(&[0xed, 0x01]);
+    prefixed.extend_from_slice(&public);
+    Ok(Some(format!("did:key:z{}", base58_encode(&prefixed))))
+}
 
+fn write_host_config_atomic(host_dir: &Path, map: &Map<String, Value>) -> Result<(), String> {
+    let agents_path = host_dir.join("agents.json");
+    let mut payload = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
+    payload.push('\n');
     let tmp = host_dir.join(format!(
         ".agents.json.{}.{}.tmp",
         std::process::id(),
         uuid::Uuid::new_v4().simple()
     ));
-    if let Err(err) = fs::write(&tmp, payload.as_bytes()) {
+    let write_result = (|| -> std::io::Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut file = opts.open(&tmp)?;
+        file.write_all(payload.as_bytes())
+    })();
+    if let Err(err) = write_result {
         let _ = fs::remove_file(&tmp);
         return Err(format!("write agents.json temp: {err}"));
     }
@@ -165,7 +345,55 @@ pub(crate) fn desktop_host_id_at(host_dir: &Path) -> Result<String, String> {
         let _ = fs::remove_file(&tmp);
         return Err(format!("rename agents.json: {err}"));
     }
+    Ok(())
+}
+
+/// Resolve persistent `host_id` in canonical order: `agents.json`, then the
+/// agents-keys sodium public-half DID, then an atomically persisted `host_<hex>`.
+/// Existing valid legacy ids win; corrupt config or unsupported key material
+/// fails closed and is never overwritten by a replacement identity.
+pub(crate) fn desktop_host_id_at(host_dir: &Path) -> Result<String, String> {
+    fs::create_dir_all(host_dir).map_err(|e| format!("create host dir: {e}"))?;
+    let _guard = acquire_host_config_lock(host_dir)?;
+    let agents_path = host_dir.join("agents.json");
+    let mut map = read_host_config_strict(&agents_path)?;
+
+    if let Some(raw) = map.get("host_id") {
+        if let Some(existing) = raw
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(existing.to_string());
+        }
+        return Err(format!(
+            "host config has malformed host_id: {}",
+            agents_path.display()
+        ));
+    }
+
+    if let Some(did) = legacy_host_key_did(host_dir)? {
+        map.insert("host_id".to_string(), Value::String(did.clone()));
+        write_host_config_atomic(host_dir, &map)?;
+        return Ok(did);
+    }
+
+    let minted = format!("host_{}", uuid::Uuid::new_v4().simple());
+    map.insert("host_id".to_string(), Value::String(minted.clone()));
+    write_host_config_atomic(host_dir, &map)?;
     Ok(minted)
+}
+
+pub(crate) fn require_host_id_at(host_dir: &Path) -> Result<String, String> {
+    desktop_host_id_at(host_dir).map_err(|e| format!("host identity unavailable: {e}"))
+}
+
+/// Canonical local host identity, failing closed when `agents.json` cannot
+/// be trusted. Callers that adopt, spawn, enroll, or kill by identity must
+/// propagate this error instead of degrading it to an absent guard.
+pub(crate) fn require_desktop_host_id() -> Result<String, String> {
+    let host_dir = desktop_host_dir()?;
+    require_host_id_at(&host_dir)
 }
 
 /// abi/v1 §3.4: raw keyring reads are NOT webview-accessible. The webview

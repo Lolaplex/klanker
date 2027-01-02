@@ -1,7 +1,7 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { Check, ChevronDown, Monitor } from "lucide-react";
 import type { HostBinding, HostRow } from "../hostPicker";
-import { bindingText, hostReplicaGroups } from "../hostPicker";
+import { bindingText, hostRowTargetMatches } from "../hostPicker";
 import { t as tr, useI18n } from "../i18n";
 import { AdaptivePopover } from "./ui/AdaptivePopover";
 
@@ -61,10 +61,10 @@ export function HostPicker({
         aria-hidden="true"
       />
       <Monitor className="w-3 h-3 shrink-0" aria-hidden="true" />
-      <span className="truncate">
+      <span className="truncate cq-hide">
         {switching ? tr("switching…") : binding.label || tr("host")}
       </span>
-      <ChevronDown className="w-3 h-3 shrink-0 opacity-60" aria-hidden="true" />
+      <ChevronDown className="w-3 h-3 shrink-0 opacity-60 cq-hide" aria-hidden="true" />
     </button>
   ) : compact ? (
     <button
@@ -123,55 +123,47 @@ export function HostPicker({
       >
         <div data-testid={compact ? "mobile-host-menu" : undefined}>
           <div className="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wider text-ink-muted">
-            {tr("chat host")} · {text}
+            {tr("Execution device")} · {text}
           </div>
           <div className="max-h-64 overflow-y-auto pb-1">
-            {hostReplicaGroups(rows).map((group) => (
-              <Fragment key={group.key}>
-                {group.uid && group.rows.length > 1 ? (
-                  <div className="px-2 pb-0.5 pt-1 text-[9px] uppercase tracking-wider text-ink-dim" data-testid={`host-replica-group-${group.uid}`}>
-                    {tr("replicas")} · {group.uid}
-                  </div>
-                ) : null}
-                {group.rows.map((r) => {
-                  const selected = binding.kind !== "unbound" && r.deviceId === binding.host;
-                  return (
-                    <button
-                      key={r.deviceId}
-                      type="button"
-                      disabled={locked || selected || !r.online}
-                      onClick={() => {
-                        setOpen(false);
-                        onSwitch(r.deviceId);
-                      }}
-                      aria-label={tr("Switch host to {label}", { label: r.label })}
-                      className={`w-full flex items-center gap-2 ${compact ? "min-h-[44px] px-3 py-2" : "min-h-9 px-2 py-1.5"} text-left ${
-                        selected
-                          ? "bg-elevated text-ink-primary"
-                          : !r.online
-                            ? "opacity-50 text-ink-dim cursor-not-allowed"
-                            : "text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-60"
-                      }`}
-                    >
-                      <span className="w-4 shrink-0 text-center">
-                        {selected && <Check className="w-3.5 h-3.5" />}
-                      </span>
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          r.online ? "bg-accent" : "bg-hover"
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate flex-1">{r.label}</span>
-                      <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
-                        {r.self ? tr("this device") : r.online ? tr(r.role) : tr("offline")}
-                        {r.leased ? ` · ${tr("running")}` : ""}
-                      </span>
-                    </button>
-                  );
-                })}
-              </Fragment>
-            ))}
+            {rows.map((r) => {
+              const selected = hostRowTargetMatches(r, binding.host);
+              return (
+                <button
+                  key={r.deviceId}
+                  type="button"
+                  aria-pressed={selected}
+                  disabled={locked || (selected && binding.kind !== "unbound") || !r.online}
+                  onClick={() => {
+                    setOpen(false);
+                    onSwitch(r.deviceId);
+                  }}
+                  aria-label={tr("Switch host to {label}", { label: r.label })}
+                  className={`w-full flex items-center gap-2 ${compact ? "min-h-[44px] px-3 py-2" : "min-h-9 px-2 py-1.5"} text-left ${
+                    selected
+                      ? "bg-elevated text-ink-primary"
+                      : !r.online
+                        ? "opacity-50 text-ink-dim cursor-not-allowed"
+                        : "text-ink-secondary hover:bg-hover hover:text-ink-primary disabled:opacity-60"
+                  }`}
+                >
+                  <span className="w-4 shrink-0 text-center">
+                    {selected && <Check className="w-3.5 h-3.5" />}
+                  </span>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      r.online ? "bg-accent" : "bg-hover"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate flex-1">{r.label}</span>
+                  <span className="shrink-0 text-[9px] uppercase tracking-wider text-ink-dim">
+                    {r.self ? tr("this device") : r.online ? tr(r.role) : tr("offline")}
+                    {r.leased ? ` · ${tr("running")}` : ""}
+                  </span>
+                </button>
+              );
+            })}
             {rows.length === 0 && (
               <div className="px-2 py-3 text-ink-dim">{tr("no member hosts")}</div>
             )}

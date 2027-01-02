@@ -19,6 +19,27 @@ the loop, host-local tools bind the session to this host, and state
 moves between machines only as store op-log envelopes over the relay
 hub channel. Nothing else crosses the wire.
 
+## Execution devices
+
+`ownership.project_user_fleet` separates a user's machines, historical
+bindings and channel credentials. `fleet.compile_fleet_projection` is the
+pure projection. A machine can have several credentials; the local host
+can execute without any. `sync_hosts` represents channel membership, not
+the list of machines to display. Never copy the picker back into the ACL.
+
+Relay combines scoped transport rows. Klanker projects those rows for the
+workspace hosts endpoint, sidebar and `workshop.hosts`. `device_id` is the
+switch target; optional `aliases` describe older spellings of that target.
+An alias is not a grant. Dispatch checks the binding against the current
+fleet and workspace before choosing a channel. An offline target remains
+visible; a rejected binding must not silently run on another machine.
+
+Upgrade `agents-workspace` and `agents-relay` before Klanker. The Python
+and desktop config writers coordinate on `run/agents.json.lock`. If host
+config is malformed, preserve it and recover the known identity rather
+than minting a replacement. The fleet projection does not require deleting
+historical machine rows or revoking every credential on a machine.
+
 ## Wire, attestation, A2A, and control-plane contracts
 
 ### agents-wire — signed bytes at the boundary

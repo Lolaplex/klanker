@@ -693,7 +693,7 @@ export function useSidebarTree(args: {
       });
   };
 
-  const wsHostsOf = (ws: string): WorkspaceHosts | undefined => wsHosts[ws];
+  const wsHostsOf = (ws: string): WorkspaceHosts | undefined => wsHostsRef.current[ws];
 
   const personasOf = (ws: string): PersonaRow[] | undefined => {
     const rows = treePersonas[ws];

@@ -516,11 +516,27 @@ def switch_host(conn, session_id: str, new_host: str, *,
         result["error"] = "wip_unpushed"
         result["status"] = 409
         return result
+    if ws_id and new_host:
+        from .remote_dispatch import _fleet_route_info
+
+        route = _fleet_route_info(new_host, ws_id=ws_id)
+        if route.get("strict"):
+            target = str(route.get("target") or "")
+            if not target:
+                result["error"] = str(route.get("reason") or "invalid_host")
+                result["status"] = 400
+                return result
+            # An explicit switch is the one write path that may canonically
+            # rebind; read-time resolution below never rewrites history.
+            new_host = target
     old = old_host or str(view.get("host") or "")
     if old:
-        from .remote_dispatch import _fleet_route
+        from .remote_dispatch import _route_or_blocked
 
-        old = _fleet_route(old) or old
+        # Historic spellings resolve at use time only.  An invalid strict
+        # route becomes the blocked sentinel, so checkpoint/cleanup RPCs never
+        # probe an alias-only or unauthorized connected credential.
+        old = _route_or_blocked(old, ws_id)
     old_is_remote = bool(old) and old not in _own_device_ids_host()
     if old_is_remote:
         remote = _remote_session_op(old, ws_id, session_id, "checkpoint")
@@ -559,6 +575,7 @@ def switch_host(conn, session_id: str, new_host: str, *,
                              bool(result["checkpoint"]["unpushed"]),
                              node=node)
     result["bound"] = True
+    result["host"] = new_host
     _notify_sync(ws_id)
     if new_host and new_host not in _own_device_ids_host():
         _remote_session_op(new_host, ws_id, session_id, "prepare")
@@ -740,11 +757,28 @@ def session_bind_gate(session_id: str, tool: str = "",
         view = session_view(conn, session_id)
         bound_host = str(view.get("host") or "").strip()
         if bound_host and bound_host != "local":
-            from .remote_dispatch import _fleet_route
+            from .remote_dispatch import _fleet_route_info
 
+            persisted_host = bound_host
+            route = _fleet_route_info(persisted_host, ws_id=ws.id)
+            if route.get("strict") and not route.get("target"):
+                # A typed fleet exists and this spelling did not prove a
+                # canonical eligible target.  In particular the standalone
+                # self-heal below must never promote a bare DID/lookalike or
+                # credentialless reset id into local execution.
+                return _bind_declined(
+                    f"session binding {persisted_host} is not routable")
             # A replaced pairing of this computer still names this computer.
-            bound_host = _fleet_route(bound_host) or bound_host
+            bound_host = str(route.get("target") or "") or persisted_host
             if bound_host not in _own_device_ids(host):
+                if route.get("strict") or route.get("fleet"):
+                    # Fleet evidence exists, so the standalone stale-datom
+                    # repair is no longer a pre-fleet compatibility path.  It
+                    # must never demote a remote or merely unknown execution
+                    # spelling into unsafe local execution while peers are
+                    # offline or evidence is still converging.
+                    return _bind_declined(
+                        f"session bound to {bound_host}")
                 if _standalone_host():
                     # Single-host desktop, no fleet peers: a foreign
                     # bound_host can only be a STALE datom (e.g. synced
@@ -770,7 +804,10 @@ def session_bind_gate(session_id: str, tool: str = "",
                 # Owned since its first message, coding only from now on.
                 repo, branch, workdir_out = _coding_checkout(ws, session_id)
                 if branch:
-                    bind_session(conn, session_id, bound_host,
+                    # Branch/repo metadata may be repaired in place, but the
+                    # historical host spelling itself is not canonicalized or
+                    # rewritten by read-time routing.
+                    bind_session(conn, session_id, persisted_host,
                                  branch=branch, repo=repo)
             out = {"bound": True, "workdir": workdir_out,
                    "already_bound": True}
