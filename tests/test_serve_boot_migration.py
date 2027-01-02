@@ -278,7 +278,8 @@ def test_delegation_watcher_started_and_stopped_with_serve(
             stopped.append(True)
 
     def fake_start(workspaces, **kwargs):
-        calls.append({str(key): dict(value) for key, value in dict(workspaces).items()})
+        assert callable(workspaces)
+        calls.append({str(ws.id) for ws in workspaces()})
         return Handle()
 
     monkeypatch.setattr(

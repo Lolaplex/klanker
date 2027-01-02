@@ -799,15 +799,12 @@ def serve_command(*, no_telegram: bool = False, no_auth: bool = False) -> int:
 
             # Delegation visibility is independent of workspace sync: local
             # workspaces can delegate too, and a detached supervisor cannot
-            # reach this process' in-memory SSE bus. Scan every host workspace
-            # store; sync_workspaces() alone would omit local rooms.
+            # reach this process' in-memory SSE bus. Scan all host workspaces
+            # dynamically so post-boot workspaces join.
             try:
                 from .delegation_watch import start_delegation_event_watcher
 
-                watch_map = dict(ws_map)
-                for workspace in Workspace.list_all():
-                    watch_map.setdefault(str(workspace.id), {"dir": workspace.dir})
-                cleanup_state["delegation_watcher"] = start_delegation_event_watcher(watch_map)
+                cleanup_state["delegation_watcher"] = start_delegation_event_watcher(Workspace.list_all)
             except Exception as exc:  # noqa: BLE001 - SSE visibility never blocks serve
                 log.warning("delegation event watcher unavailable: %s", exc)
 

@@ -147,10 +147,75 @@ class UserSync:
                     lambda did, u=self.uid, d=self.user_dir:
                     record_user_signer_pin(d, u, did)
                 )
+            verifier_kw = {}
+            if expected_did is None:
+                try:
+                    if "trusted_signers" in inspect.signature(make_user_verifier).parameters:
+                        verifier_kw["trusted_signers"] = self._user_op_trusted_signers
+                except (TypeError, ValueError):  # pragma: no cover - exotic callables fail closed old-style
+                    pass
             self._verify_envelope = make_user_verifier(
                 self.conn, self.uid,
                 expected_did=eff_expected,
-                on_verified_signer=on_verified)
+                on_verified_signer=on_verified,
+                **verifier_kw)
+
+    def _user_op_trusted_signers(self) -> set[str]:
+        """Owner-fleet host device DIDs trusted beside the pinned user DID.
+
+        Every source is independent proof of host-role fleet membership.
+        ws_member/client/guest keys never enter this set, even when they are
+        present in the same registry or replicated fleet-key directory.
+        """
+        out: set[str] = set()
+        try:
+            from . import oplog_auth
+
+            all_pubkeys = getattr(oplog_auth, "all_device_pubkeys", None)
+            if callable(all_pubkeys):
+                for did, meta in (all_pubkeys() or {}).items():
+                    if str((meta or {}).get("role") or "") == "host":
+                        did = str(did or "").strip()
+                        if did.startswith("did:key:z"):
+                            out.add(did)
+        except Exception:  # noqa: BLE001 - registry unreadable contributes no trust
+            log.debug("user %s: device registry trust source unavailable", self.uid, exc_info=True)
+        try:
+            from agents_workspace import Host
+
+            from .ownership import _read_hub_link_rows
+
+            row = _read_hub_link_rows(Host.from_env()).get(str(self.peer or ""))
+            if owner_link_state(row) == "owner":
+                hub_did = str((row or {}).get("hub_did") or "").strip()
+                if hub_did.startswith("did:key:z"):
+                    out.add(hub_did)
+        except Exception:  # noqa: BLE001 - hub-link unreadable contributes no trust
+            log.debug("user %s: hub-link trust source unavailable", self.uid, exc_info=True)
+        try:
+            from . import oplog_auth
+
+            secret_bytes = getattr(oplog_auth, "device_secret_bytes", None)
+            if callable(secret_bytes):
+                _secret, did = secret_bytes()
+                did = str(did or "").strip()
+                if did.startswith("did:key:z"):
+                    out.add(did)
+        except Exception:  # noqa: BLE001 - keyless host contributes no trust
+            log.debug("user %s: local device trust source unavailable", self.uid, exc_info=True)
+        try:
+            from . import oplog_auth
+
+            directory = getattr(oplog_auth, "store_fleet_key_directory", None)
+            if callable(directory):
+                for did, row in (directory(self.conn) or {}).items():
+                    if bool((row or {}).get("active")) and str((row or {}).get("role") or "") == "host":
+                        did = str(did or "").strip()
+                        if did.startswith("did:key:z"):
+                            out.add(did)
+        except Exception:  # noqa: BLE001 - directory unreadable contributes no trust
+            log.debug("user %s: fleet-key directory trust source unavailable", self.uid, exc_info=True)
+        return out
 
     def close(self) -> None:
         with self._db:
@@ -1815,7 +1880,16 @@ class UserSyncRuntime:
                 peer_node=_device_host(device_id),
             )
             self._hub_workers[key] = worker
-            return worker
+        try:
+            from . import oplog_auth
+
+            publish = getattr(oplog_auth, "publish_fleet_keys", None)
+            if callable(publish):
+                with worker._db:
+                    publish(worker.conn, ws_members=set(), node=worker.local_node)
+        except Exception:  # noqa: BLE001 - trust-directory publication retries through sync upkeep
+            log.debug("user %s: host-only fleet-key publication skipped", uid, exc_info=True)
+        return worker
 
     def _retire_hub_worker(self, uid: str, device_id: str) -> None:
         with self._lock:

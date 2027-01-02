@@ -2229,6 +2229,47 @@ def workspace_deleted_tombstone(host, ws_id: str) -> dict:
     return {}
 
 
+def workspace_archived_tombstone(host, ws_id: str) -> dict:
+    """Local proof that ``ws_id`` was archived (empty dict when absent).
+
+    A passive ws:announce must never resurrect an archived workspace back
+    into the active plane — or worse, loop it through .trash on every
+    re-announce. The user catalog is primary; archived ws_meta rows are the
+    fallback for peers that have not converged the user plane yet.
+    """
+    ws_id = str(ws_id or "").strip()
+    if not ws_id:
+        return {}
+    try:
+        from .ownership import owner_uid, read_user_workspaces
+
+        uid = owner_uid(host, create=False)
+        if uid:
+            for row in read_user_workspaces(host, uid):
+                if str(row.get("workspace_id") or "") == ws_id and \
+                        str(row.get("status") or "") == "archived":
+                    return {"source": "user_catalog", "row": dict(row)}
+    except Exception:  # noqa: BLE001 - catalog uncertainty falls through to ws truth
+        pass
+    try:
+        from .ws_lifecycle import read_workspace_lifecycle_file
+
+        for row in host.list_archived_workspaces():
+            if str(row.get("id") or "") != ws_id:
+                continue
+            path = Path(str(row.get("dir") or ""))
+            state, ord_key = read_workspace_lifecycle_file(path, ws_id)
+            lifecycle_state = str(state.get("lifecycle_state") or "").lower()
+            archived = str(state.get("archived") or "").lower() == "true"
+            deleted = str(state.get("deleted") or "").lower() == "true"
+            if lifecycle_state == "archived" or \
+                    (not lifecycle_state and archived and not deleted):
+                return {"source": "ws_meta", "dir": path, "state": state, "ord": ord_key}
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
 class SyncRuntime:
     """Serve-lifetime registry of WsSync workers for both roles."""
 
@@ -3441,6 +3482,13 @@ class SyncRuntime:
             return False
         origin = str(payload.get("origin_host_id") or "").strip()
         if not host.workspace_exists(ws_id):
+            archived = workspace_archived_tombstone(host, ws_id)
+            if archived:
+                self._policy_mark_seen(sender, ws_id, payload)
+                log.warning(
+                    "ws %s: announce from %s rejected on spoke — workspace is archived (%s)",
+                    ws_id, sender, archived.get("source") or "local")
+                return False
             ws = _create_workspace(
                 host, ws_id, str(payload.get("label") or ws_id), origin,
                 persona=(wire_meta or {}).get("default_persona") or "default",
@@ -3856,6 +3904,13 @@ class SyncRuntime:
                     ws_id, device_id)
                 return
         else:
+            archived = workspace_archived_tombstone(host, ws_id)
+            if archived:
+                self._policy_mark_seen(device_id, ws_id, payload)
+                log.warning(
+                    "ws %s: announce from %s rejected on hub — workspace is archived (%s)",
+                    ws_id, device_id, archived.get("source") or "local")
+                return
             ws = _create_workspace(
                 host, ws_id, str(payload.get("label") or ws_id), origin,
                 persona=(wire_meta or {}).get("default_persona") or "default",

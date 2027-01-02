@@ -67,6 +67,8 @@ def _brief_summary(text: str) -> str:
 
 def scan_delegation_events(ws_id: str, ws_dir, state: DelegationWatchState) -> int:
     """Scan one workspace once; returns how many delegation messages were seen."""
+    if not (Path(ws_dir) / "store.db").is_file():
+        return 0
     conn = connect(Path(ws_dir) / "store.db", check_same_thread=False)
     seen = 0
     try:
@@ -128,13 +130,21 @@ def start_delegation_event_watcher(
     interval_sec: float = 1.5,
     state: DelegationWatchState | None = None,
 ) -> DelegationWatcherHandle:
-    """Start the best-effort serve-local delegation SSE bridge."""
-    entries = _workspace_entries(workspaces)
+    """Start the best-effort serve-local delegation SSE bridge.
+
+    ``workspaces`` may be a static mapping/list or a zero-arg provider. The
+    provider form is re-resolved every pass, so workspaces created after
+    serve boot join visibility without a restart.
+    """
     watch_state = state or DelegationWatchState()
     stop_event = threading.Event()
 
+    def _entries() -> dict[str, Path]:
+        source = workspaces() if callable(workspaces) else workspaces
+        return _workspace_entries(source)
+
     def _scan_all() -> None:
-        for ws_id, ws_dir in sorted(entries.items()):
+        for ws_id, ws_dir in sorted(_entries().items()):
             if stop_event.is_set():
                 return
             try:
@@ -144,7 +154,10 @@ def start_delegation_event_watcher(
 
     def _run() -> None:
         while not stop_event.is_set():
-            _scan_all()
+            try:
+                _scan_all()
+            except Exception:  # noqa: BLE001 - discovery failure retries next pass
+                log.exception("delegation watcher workspace discovery failed")
             stop_event.wait(max(0.5, float(interval_sec)))
 
     thread = threading.Thread(target=_run, name="klanker-delegation-watch", daemon=True)
